@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, Progress, toast } from "@codeatlasdev/ui";
-	import { Archive, ChevronDown, ChevronRight, Ellipsis, File, Folder, FolderPlus, Inbox, OctagonAlert, RefreshCw, Search, Send, Trash2, UserRoundSearch } from "@lucide/svelte";
+	import { AlarmClock, Archive, ChevronDown, ChevronRight, Ellipsis, File, Folder, FolderPlus, Inbox, OctagonAlert, RefreshCw, Search, Send, Trash2, UserRoundSearch } from "@lucide/svelte";
 	import { screener } from "../../state/screener.svelte";
 	import { call } from "../../api";
 	import { app } from "../../state/app.svelte";
@@ -10,6 +10,8 @@
 	import { errorText, t } from "../../i18n/index.svelte";
 	import { folderLabel, size } from "../../format";
 	import type { Folder as FolderT, FolderRole, Quota, SavedSearch } from "../../types";
+	import LabelsSection from "./LabelsSection.svelte";
+	import ScheduledFolderRow from "./ScheduledFolderRow.svelte";
 
 	let { onnavigate }: { onnavigate?: () => void } = $props();
 
@@ -52,7 +54,7 @@
 		localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsed));
 	}
 
-	const icons: Record<FolderRole, typeof Inbox> = { inbox: Inbox, drafts: File, sent: Send, archive: Archive, junk: OctagonAlert, trash: Trash2 };
+	const icons: Record<FolderRole, typeof Inbox> = { inbox: Inbox, drafts: File, sent: Send, archive: Archive, junk: OctagonAlert, trash: Trash2, snoozed: AlarmClock };
 
 	const visible = $derived.by(() => {
 		const shown = mail.folders.filter((f) => f.subscribed || f.role);
@@ -206,10 +208,10 @@
 			{#each visible as { folder: f, children } (f.path)}
 				{@const screened = screener.isScreener(f.path)}
 				{@const Icon = f.role ? icons[f.role] : screened ? UserRoundSearch : Folder}
-				<li role="treeitem" aria-selected={mail.folder === f.path && !mail.searchEverywhere} aria-expanded={children ? !collapsed.includes(f.path) : undefined}>
+				<li role="treeitem" aria-selected={mail.folder === f.path && !mail.searchEverywhere && !mail.virtual} aria-expanded={children ? !collapsed.includes(f.path) : undefined}>
 					<div
 						class="lm-folder"
-						class:lm-folder--active={mail.folder === f.path && !mail.searchEverywhere}
+						class:lm-folder--active={mail.folder === f.path && !mail.searchEverywhere && !mail.virtual}
 						class:lm-folder--drop={dropTarget === f.path}
 						class:lm-folder--disabled={!f.selectable}
 						style:padding-left="{8 + f.depth * 14}px"
@@ -242,6 +244,7 @@
 				</li>
 			{/each}
 		</ul>
+		<ScheduledFolderRow {onnavigate} />
 		{#if searches.list.length || searches.error}
 			<h2 class="lm-folders__heading" id="lm-saved-searches">{t("savedSearch.group")}</h2>
 			{#if searches.error}
@@ -280,6 +283,7 @@
 				{/each}
 			</ul>
 		{/if}
+		<LabelsSection {onnavigate} />
 	</div>
 	{#if quota && quota.limit > 0}
 		<div class="lm-folders__quota" title={t("quota.title")}>

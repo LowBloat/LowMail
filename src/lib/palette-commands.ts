@@ -5,6 +5,7 @@
 import { tick } from "svelte";
 import { toast } from "@codeatlasdev/ui";
 import {
+	AlarmClock,
 	Archive,
 	CircleArrowUp,
 	Columns2,
@@ -54,9 +55,10 @@ import { app } from "./state/app.svelte";
 import { compose } from "./state/compose.svelte";
 import { keyOf, mail, parseKey } from "./state/mail.svelte";
 import { updates } from "./state/updates.svelte";
+import { labelSnoozeScheduleCommands } from "./palette-timed";
 import type { FolderRole, Settings } from "./types";
 
-const ROLE_ICONS: Record<FolderRole, Command["icon"]> = { inbox: Inbox, drafts: File, sent: Send, archive: Archive, junk: OctagonAlert, trash: Trash2 };
+const ROLE_ICONS: Record<FolderRole, Command["icon"]> = { inbox: Inbox, drafts: File, sent: Send, archive: Archive, junk: OctagonAlert, trash: Trash2, snoozed: AlarmClock };
 const shell = isDesktop ? "desktop" : "web";
 
 /** The state the availability rules (palette-rules.ts) look at. */
@@ -275,4 +277,5 @@ export function registerBuiltinCommands() {
 	registry.registerProvider("settings", settingsCommands);
 	registry.registerProvider("accounts", accountCommands);
 	registry.registerProvider("screener", screenerCommands);
+	registry.registerProvider("labels-snooze-schedule", labelSnoozeScheduleCommands);
 }

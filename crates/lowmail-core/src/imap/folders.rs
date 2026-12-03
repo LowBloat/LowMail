@@ -207,6 +207,7 @@ fn role_by_name(leaf: &str) -> Option<FolderRole> {
         | "excluidos" => FolderRole::Trash,
         "junk" | "spam" | "junk e-mail" | "junk email" | "lixo eletrônico" | "lixo eletronico" | "bulk mail" => FolderRole::Junk,
         "archive" | "archives" | "arquivo" | "arquivos" | "arquivados" => FolderRole::Archive,
+        "snoozed" | "snooze" | "adiados" | "adiadas" => FolderRole::Snoozed,
         _ => return None,
     };
     Some(role)
@@ -220,7 +221,8 @@ fn role_rank(role: Option<FolderRole>) -> u8 {
         Some(FolderRole::Archive) => 3,
         Some(FolderRole::Junk) => 4,
         Some(FolderRole::Trash) => 5,
-        None => 6,
+        Some(FolderRole::Snoozed) => 6,
+        None => 7,
     }
 }
 
@@ -271,7 +273,7 @@ fn build_tree(
         .collect();
 
     // Name-based roles only where the server named none, top level first.
-    for role in [FolderRole::Sent, FolderRole::Drafts, FolderRole::Trash, FolderRole::Junk, FolderRole::Archive] {
+    for role in [FolderRole::Sent, FolderRole::Drafts, FolderRole::Trash, FolderRole::Junk, FolderRole::Archive, FolderRole::Snoozed] {
         if folders.iter().any(|f| f.role == Some(role)) {
             continue;
         }

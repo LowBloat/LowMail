@@ -57,6 +57,9 @@ pub struct Selected {
     pub exists: u32,
     pub uid_next: u32,
     pub read_only: bool,
+    /// New keywords (labels) can be stored: `\*` in PERMANENTFLAGS, or no
+    /// PERMANENTFLAGS at all (then every flag is permanent).
+    pub new_keywords: bool,
 }
 
 /// Whether messages have files attached, by folder, UIDVALIDITY and UID (a
@@ -194,6 +197,8 @@ impl Conn {
             exists: mailbox.exists,
             uid_next: mailbox.uid_next.unwrap_or(0),
             read_only: false,
+            new_keywords: mailbox.permanent_flags.is_empty()
+                || mailbox.permanent_flags.iter().any(|f| matches!(f, async_imap::types::Flag::MayCreate)),
         };
         self.drain_unsolicited();
         self.selected = Some(sel.clone());

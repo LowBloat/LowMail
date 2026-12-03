@@ -2,9 +2,9 @@
 //! `{ kind, message, detail? }`; the UI translates `kind` and shows `detail`
 //! to people who want to know more.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorKind {
     /// Wrong user name or password.
@@ -26,7 +26,7 @@ pub enum ErrorKind {
     Internal,
 }
 
-#[derive(Debug, Clone, Serialize, thiserror::Error)]
+#[derive(Debug, Clone, Serialize, Deserialize, thiserror::Error)]
 #[serde(rename_all = "camelCase")]
 #[error("{message}")]
 pub struct Error {

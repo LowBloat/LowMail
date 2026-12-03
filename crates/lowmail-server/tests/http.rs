@@ -122,6 +122,83 @@ async fn held_message_goes_out_on_shutdown_with_a_tab_open() {
     assert!(env.state.stopping.load(std::sync::atomic::Ordering::SeqCst));
 }
 
+fn now_ms() -> i64 {
+    lowmail_core::outbox::now_ms()
+}
+
+/// Signs in as alice and schedules a message an hour from now; returns its id.
+async fn schedule_message(env: &Env, c: &reqwest::Client, subject: &str) -> String {
+    let (status, _) = post(c, &format!("{}/api/login", env.base), json!({"email": "alice", "password": "alice"})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, mut draft) = post(c, &format!("{}/api/rpc/compose.prepare", env.base), json!({"mode": "new"})).await;
+    draft["to"] = json!([{"email": "carol@example.com"}]);
+    draft["subject"] = json!(subject);
+    draft["html"] = json!("<p>Oi</p>");
+    let body = json!({"draft": draft, "saveCopy": true, "sendAt": now_ms() + 3_600_000});
+    let (status, item) = post(c, &format!("{}/api/rpc/scheduled.create", env.base), body).await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    item["id"].as_str().unwrap().to_string()
+}
+
+/// Waits until a message with `subject` went out (ten seconds at most).
+async fn wait_sent(env: &Env, subject: &str) -> bool {
+    for _ in 0..100 {
+        if sent_out(env, subject) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    false
+}
+
+#[tokio::test]
+async fn scheduled_message_waits_for_a_session_on_the_web() {
+    let env = start().await;
+    let c = client();
+    let id = schedule_message(&env, &c, "Agendada na web").await;
+    // Signing out does not send it (unlike a held message): it waits.
+    let (status, _) = post(&c, &format!("{}/api/logout", env.base), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!sent_out(&env, "Agendada na web"));
+
+    // Its time passes while the user is away: still nothing.
+    env.state.store.reschedule("alice@lowmail.test", &id, now_ms() - 1000).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!sent_out(&env, "Agendada na web"), "no session, no sending");
+
+    // The next sign-in sends it.
+    let (status, _) = post(&c, &format!("{}/api/login", env.base), json!({"email": "alice", "password": "alice"})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(wait_sent(&env, "Agendada na web").await);
+    let (_, list) = post(&c, &format!("{}/api/rpc/scheduled.list", env.base), json!({})).await;
+    assert_eq!(list, json!([]));
+}
+
+#[tokio::test]
+async fn scheduled_message_goes_once_with_two_sessions_open() {
+    let env = start().await;
+    let (a, b) = (client(), client());
+    let id = schedule_message(&env, &a, "Duas sessoes").await;
+    let (status, _) = post(&b, &format!("{}/api/login", env.base), json!({"email": "alice", "password": "alice"})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, list) = post(&b, &format!("{}/api/rpc/scheduled.list", env.base), json!({})).await;
+    assert_eq!(list.as_array().unwrap().len(), 1, "every session sees the list");
+
+    // Due now: each session's client looks; the store lets one send it
+    // (see `scheduled::tests::two_clients_of_one_owner_send_once`).
+    let (status, _) = post(&b, &format!("{}/api/rpc/scheduled.reschedule", env.base), json!({"id": id, "sendAt": now_ms() - 1})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(wait_sent(&env, "Duas sessoes").await);
+    // Signing one out leaves the other working; nothing goes twice.
+    let (status, _) = post(&a, &format!("{}/api/logout", env.base), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let copies = env.mail.outbound().iter().filter(|m| String::from_utf8_lossy(&m.raw).contains("Subject: Duas sessoes")).count();
+    assert_eq!(copies, 1);
+    let (_, list) = post(&b, &format!("{}/api/rpc/scheduled.list", env.base), json!({})).await;
+    assert_eq!(list, json!([]));
+}
+
 fn client() -> reqwest::Client {
     reqwest::Client::builder().cookie_store(true).build().unwrap()
 }

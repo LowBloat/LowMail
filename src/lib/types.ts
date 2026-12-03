@@ -29,7 +29,7 @@ export interface AccountInfo {
 	filters: boolean;
 }
 
-export type FolderRole = "inbox" | "sent" | "drafts" | "trash" | "junk" | "archive";
+export type FolderRole = "inbox" | "sent" | "drafts" | "trash" | "junk" | "archive" | "snoozed";
 
 export interface Folder {
 	path: string;
@@ -80,6 +80,14 @@ export interface MessageSummary {
 	inReplyTo: string | null;
 	references?: string[];
 	listUnsubscribe: boolean;
+	/** Snoozed by LowMail until `until`, or `back` from snooze (timers.rs). */
+	snooze?: SnoozeMark;
+}
+
+export interface SnoozeMark {
+	/** Milliseconds since the epoch. */
+	until: number;
+	back: boolean;
 }
 
 export type SortField = "date" | "arrival" | "from" | "to" | "subject" | "size";
@@ -111,7 +119,7 @@ export type Query =
 	| { kind: "and"; terms: Query[] }
 	| { kind: "or"; terms: Query[] }
 	| { kind: "not"; term: Query }
-	| { kind: "text" | "from" | "to" | "cc" | "subject" | "body"; value: string }
+	| { kind: "text" | "from" | "to" | "cc" | "subject" | "body" | "keyword"; value: string }
 	| { kind: "hasAttachment" | "unread" | "read" | "flagged" | "unflagged" | "answered" | "unanswered" }
 	| { kind: "before" | "after" | "on"; date: string }
 	| { kind: "larger" | "smaller"; bytes: number };
@@ -315,7 +323,41 @@ export type MailEvent =
 	| { type: "counts"; folders: FolderCount[] }
 	| { type: "connection"; online: boolean }
 	| { type: "outboxSent"; id: string; subject: string; result: SendResult }
-	| { type: "outboxFailed"; id: string; subject: string; error: { kind: string; message: string; detail?: string }; savedInDrafts: boolean };
+	| { type: "outboxFailed"; id: string; subject: string; error: { kind: string; message: string; detail?: string }; savedInDrafts: boolean }
+	| { type: "scheduledChanged" }
+	| { type: "scheduledSent"; id: string; subject: string; result: SendResult }
+	| { type: "scheduledFailed"; id: string; subject: string; error: { kind: string; message: string; detail?: string } }
+	| { type: "snoozeWoke"; folder: string; count: number };
+
+/** Label colours (model.rs `LABEL_COLORS`), shown with `--lm-label-*`. */
+export const LABEL_COLORS = ["slate", "crimson", "amber", "emerald", "cyan", "ocean", "violet", "rose"] as const;
+export type LabelColor = (typeof LABEL_COLORS)[number];
+
+/** A label: an IMAP keyword with a name and a colour (model.rs `Label`). */
+export interface Label {
+	id: string;
+	name: string;
+	keyword: string;
+	color: LabelColor;
+}
+
+export interface LabelState {
+	labels: Label[];
+	/** The server keeps new keywords (`\*` in PERMANENTFLAGS). */
+	canCreate: boolean;
+}
+
+/** A message scheduled for a date and time (scheduled.rs). */
+export interface ScheduledItem {
+	id: string;
+	/** Milliseconds since the epoch. */
+	sendAt: number;
+	status: OutboxStatus;
+	subject: string;
+	recipients: Address[];
+	files: number;
+	error?: { kind: string; message: string; detail?: string };
+}
 
 export interface SendResult {
 	messageId: string;

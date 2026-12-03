@@ -187,6 +187,12 @@ impl Server {
         uid
     }
 
+    /// When `locked`, mailboxes announce PERMANENTFLAGS without `\*` and
+    /// STORE refuses keywords the mailbox does not have yet.
+    pub fn lock_keywords(&self, locked: bool) {
+        self.store.lock().keywords_locked = locked;
+    }
+
     /// Messages accepted over SMTP for non-local recipients, oldest first.
     pub fn outbound(&self) -> Vec<OutboundMail> {
         self.store.lock().outbound.clone()

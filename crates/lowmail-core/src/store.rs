@@ -8,7 +8,7 @@ use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::{Error, Result};
-use crate::model::{AccountConfig, Address, Contact, Identity, SavedSearch};
+use crate::model::{AccountConfig, Address, Contact, Draft, Identity, Label, SavedSearch};
 
 pub struct Store {
     db: Mutex<Connection>,
@@ -56,7 +56,134 @@ CREATE TABLE IF NOT EXISTS accounts (
     position INTEGER NOT NULL DEFAULT 0,
     data TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS scheduled (
+    owner TEXT NOT NULL,
+    id TEXT NOT NULL,
+    send_at INTEGER NOT NULL,
+    retry_at INTEGER NOT NULL DEFAULT 0,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL,
+    claimed_at INTEGER,
+    save_copy INTEGER NOT NULL,
+    draft TEXT NOT NULL,
+    error TEXT,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (owner, id)
+);
+CREATE TABLE IF NOT EXISTS scheduled_files (
+    owner TEXT NOT NULL,
+    id TEXT NOT NULL,
+    idx INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (owner, id, idx)
+);
+CREATE TABLE IF NOT EXISTS snoozed (
+    owner TEXT NOT NULL,
+    id TEXT NOT NULL,
+    message_id TEXT,
+    folder TEXT NOT NULL,
+    uid INTEGER NOT NULL,
+    origin TEXT NOT NULL,
+    wake_at INTEGER NOT NULL,
+    retry_at INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL,
+    claimed_at INTEGER,
+    PRIMARY KEY (owner, id)
+);
 "#;
+
+/// The kv key of the label definitions (next to `settings`).
+const LABELS: &str = "labels";
+
+/// A message scheduled to be sent, as stored. The files' bytes are kept
+/// apart (`scheduled_files`), in the order of `draft.attachments`.
+#[derive(Debug, Clone)]
+pub struct ScheduledRecord {
+    pub id: String,
+    pub send_at: i64,
+    /// After a failure that may pass (the server could not be reached), the
+    /// next try; 0 otherwise.
+    pub retry_at: i64,
+    pub attempts: u32,
+    pub state: ScheduledState,
+    pub save_copy: bool,
+    pub draft: Draft,
+    pub error: Option<Error>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScheduledState {
+    Waiting,
+    /// Claimed by a client that is sending it now.
+    Sending,
+    Failed,
+}
+
+impl ScheduledState {
+    fn as_str(self) -> &'static str {
+        match self {
+            ScheduledState::Waiting => "waiting",
+            ScheduledState::Sending => "sending",
+            ScheduledState::Failed => "failed",
+        }
+    }
+
+    fn parse(s: &str) -> ScheduledState {
+        match s {
+            "waiting" => ScheduledState::Waiting,
+            "sending" => ScheduledState::Sending,
+            _ => ScheduledState::Failed,
+        }
+    }
+}
+
+/// A snoozed message, as stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnoozeRecord {
+    pub id: String,
+    pub message_id: Option<String>,
+    /// Where the message is: the Snoozed folder, or its folder once back.
+    pub folder: String,
+    pub uid: u32,
+    /// Where it goes back to.
+    pub origin: String,
+    pub wake_at: i64,
+    pub state: SnoozeState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnoozeState {
+    Snoozed,
+    /// Claimed by a client that is moving it back now.
+    Waking,
+    /// Back in its folder, shown on top until read.
+    Back,
+}
+
+impl SnoozeState {
+    fn as_str(self) -> &'static str {
+        match self {
+            SnoozeState::Snoozed => "snoozed",
+            SnoozeState::Waking => "waking",
+            SnoozeState::Back => "back",
+        }
+    }
+
+    fn parse(s: &str) -> SnoozeState {
+        match s {
+            "waking" => SnoozeState::Waking,
+            "back" => SnoozeState::Back,
+            _ => SnoozeState::Snoozed,
+        }
+    }
+}
+
+/// A claim older than this belongs to a client that stopped half-way.
+pub const STALE_CLAIM_MS: i64 = 15 * 60 * 1000;
+
+/// A `scheduled` row as read: id, send_at, retry_at, attempts, state,
+/// save_copy, draft JSON, error JSON.
+type ScheduledRow = (String, i64, i64, i64, String, bool, String, Option<String>);
 
 impl Store {
     pub fn open(path: &Path) -> Result<Store> {
@@ -448,6 +575,371 @@ impl Store {
         Ok(db.query_row("SELECT at FROM unsubscribed WHERE owner = ?1 AND list = ?2", params![owner, list], |r| r.get(0)).optional()?)
     }
 
+    // ---- labels ------------------------------------------------------------
+
+    pub fn labels(&self, owner: &str) -> Result<Vec<Label>> {
+        Ok(self.get_value(owner, LABELS)?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
+    }
+
+    /// Adds a label, or renames and recolours the one with the same id
+    /// (its keyword stays). See `labels::prepare`.
+    pub fn save_label(&self, owner: &str, label: Label) -> Result<Label> {
+        self.update_value(owner, LABELS, |list: &mut Vec<Label>| {
+            let label = crate::labels::prepare(label, list)?;
+            match list.iter_mut().find(|l| l.id == label.id) {
+                Some(existing) => *existing = label.clone(),
+                None => list.push(label.clone()),
+            }
+            Ok(label)
+        })
+    }
+
+    /// Removes a label's definition; returns it, if it was there.
+    pub fn delete_label(&self, owner: &str, id: &str) -> Result<Option<Label>> {
+        self.update_value(owner, LABELS, |list: &mut Vec<Label>| {
+            let found = list.iter().position(|l| l.id == id).map(|i| list.remove(i));
+            Ok(found)
+        })
+    }
+
+    // ---- scheduled messages ------------------------------------------------
+
+    fn row_to_scheduled(r: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduledRow> {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get::<_, i64>(5)? != 0, r.get(6)?, r.get(7)?))
+    }
+
+    fn scheduled_record((id, send_at, retry_at, attempts, state, save_copy, draft, error): ScheduledRow) -> Option<ScheduledRecord> {
+        Some(ScheduledRecord {
+            id,
+            send_at,
+            retry_at,
+            attempts: attempts.max(0) as u32,
+            state: ScheduledState::parse(&state),
+            save_copy,
+            draft: serde_json::from_str(&draft).ok()?,
+            error: error.and_then(|e| serde_json::from_str(&e).ok()),
+        })
+    }
+
+    const SCHEDULED_COLUMNS: &'static str = "id, send_at, retry_at, attempts, state, save_copy, draft, error";
+
+    /// Keeps a scheduled message and the bytes of its files.
+    pub fn add_scheduled(&self, owner: &str, record: &ScheduledRecord, files: &[Vec<u8>]) -> Result<()> {
+        let mut db = self.db.lock();
+        let tx = db.transaction()?;
+        tx.execute(
+            "INSERT INTO scheduled (owner, id, send_at, retry_at, attempts, state, save_copy, draft, error, created_at)
+             VALUES (?1, ?2, ?3, 0, 0, ?4, ?5, ?6, NULL, ?7)",
+            params![
+                owner,
+                record.id,
+                record.send_at,
+                record.state.as_str(),
+                record.save_copy as i64,
+                serde_json::to_string(&record.draft)?,
+                chrono::Utc::now().timestamp_millis()
+            ],
+        )?;
+        for (i, data) in files.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO scheduled_files (owner, id, idx, data) VALUES (?1, ?2, ?3, ?4)",
+                params![owner, record.id, i as i64, data],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The scheduled messages of `owner`, the next to go first.
+    pub fn scheduled(&self, owner: &str) -> Result<Vec<ScheduledRecord>> {
+        let db = self.db.lock();
+        let mut stmt =
+            db.prepare(&format!("SELECT {} FROM scheduled WHERE owner = ?1 ORDER BY send_at, created_at", Self::SCHEDULED_COLUMNS))?;
+        let rows = stmt.query_map(params![owner], Self::row_to_scheduled)?;
+        Ok(rows.filter_map(|r| r.ok()).filter_map(Self::scheduled_record).collect())
+    }
+
+    /// The bytes of a scheduled message's files, in order.
+    pub fn scheduled_files(&self, owner: &str, id: &str) -> Result<Vec<Vec<u8>>> {
+        let db = self.db.lock();
+        let mut stmt = db.prepare("SELECT data FROM scheduled_files WHERE owner = ?1 AND id = ?2 ORDER BY idx")?;
+        let rows = stmt.query_map(params![owner, id], |r| r.get::<_, Vec<u8>>(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Ids of the waiting messages due at `now`.
+    pub fn due_scheduled(&self, owner: &str, now: i64) -> Result<Vec<String>> {
+        let db = self.db.lock();
+        let mut stmt = db
+            .prepare("SELECT id FROM scheduled WHERE owner = ?1 AND state = 'waiting' AND max(send_at, retry_at) <= ?2 ORDER BY send_at")?;
+        let rows = stmt.query_map(params![owner, now], |r| r.get::<_, String>(0))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// When the next waiting message is due.
+    pub fn next_scheduled(&self, owner: &str) -> Result<Option<i64>> {
+        let db = self.db.lock();
+        Ok(db.query_row(
+            "SELECT min(max(send_at, retry_at)) FROM scheduled WHERE owner = ?1 AND state = 'waiting'",
+            params![owner],
+            |r| r.get::<_, Option<i64>>(0),
+        )?)
+    }
+
+    /// Marks a due waiting message as being sent by the caller. Only one
+    /// caller gets it, whatever the number of clients (web sessions) of the
+    /// same owner looking at the same time.
+    pub fn claim_scheduled(&self, owner: &str, id: &str, now: i64) -> Result<Option<ScheduledRecord>> {
+        let db = self.db.lock();
+        let changed = db.execute(
+            "UPDATE scheduled SET state = 'sending', claimed_at = ?3
+             WHERE owner = ?1 AND id = ?2 AND state = 'waiting' AND max(send_at, retry_at) <= ?3",
+            params![owner, id, now],
+        )?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        let row = db
+            .query_row(
+                &format!("SELECT {} FROM scheduled WHERE owner = ?1 AND id = ?2", Self::SCHEDULED_COLUMNS),
+                params![owner, id],
+                Self::row_to_scheduled,
+            )
+            .optional()?;
+        Ok(row.and_then(Self::scheduled_record))
+    }
+
+    /// Forgets a scheduled message and its files (sent).
+    pub fn delete_scheduled(&self, owner: &str, id: &str) -> Result<()> {
+        let mut db = self.db.lock();
+        let tx = db.transaction()?;
+        tx.execute("DELETE FROM scheduled WHERE owner = ?1 AND id = ?2", params![owner, id])?;
+        tx.execute("DELETE FROM scheduled_files WHERE owner = ?1 AND id = ?2", params![owner, id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A send that did not work: tried again at `retry_at`, or failed for
+    /// good when that is `None`.
+    pub fn fail_scheduled(&self, owner: &str, id: &str, error: &Error, retry_at: Option<i64>) -> Result<()> {
+        let error = serde_json::to_string(error)?;
+        let db = self.db.lock();
+        match retry_at {
+            Some(at) => db.execute(
+                "UPDATE scheduled SET state = 'waiting', retry_at = ?3, attempts = attempts + 1, error = ?4, claimed_at = NULL
+                 WHERE owner = ?1 AND id = ?2",
+                params![owner, id, at, error],
+            )?,
+            None => db.execute(
+                "UPDATE scheduled SET state = 'failed', attempts = attempts + 1, error = ?3, claimed_at = NULL WHERE owner = ?1 AND id = ?2",
+                params![owner, id, error],
+            )?,
+        };
+        Ok(())
+    }
+
+    /// Takes a scheduled message back (cancel): its record and files, now
+    /// deleted. A message being sent stays.
+    pub fn take_scheduled(&self, owner: &str, id: &str) -> Result<(ScheduledRecord, Vec<Vec<u8>>)> {
+        let record = {
+            let db = self.db.lock();
+            db.query_row(
+                &format!("SELECT {} FROM scheduled WHERE owner = ?1 AND id = ?2", Self::SCHEDULED_COLUMNS),
+                params![owner, id],
+                Self::row_to_scheduled,
+            )
+            .optional()?
+            .and_then(Self::scheduled_record)
+        };
+        let record = record.ok_or_else(|| Error::not_found("The message was already sent."))?;
+        if record.state == ScheduledState::Sending {
+            return Err(Error::invalid("The message is being sent."));
+        }
+        let files = self.scheduled_files(owner, id)?;
+        let mut db = self.db.lock();
+        let tx = db.transaction()?;
+        let gone = tx.execute("DELETE FROM scheduled WHERE owner = ?1 AND id = ?2 AND state != 'sending'", params![owner, id])?;
+        tx.execute("DELETE FROM scheduled_files WHERE owner = ?1 AND id = ?2", params![owner, id])?;
+        if gone == 0 {
+            // Claimed between the two reads.
+            return Err(Error::invalid("The message is being sent."));
+        }
+        tx.commit()?;
+        Ok((record, files))
+    }
+
+    /// Changes when a waiting or failed message goes out (a failed one
+    /// waits again).
+    pub fn reschedule(&self, owner: &str, id: &str, send_at: i64) -> Result<()> {
+        let db = self.db.lock();
+        let changed = db.execute(
+            "UPDATE scheduled SET send_at = ?3, state = 'waiting', retry_at = 0, attempts = 0, error = NULL
+             WHERE owner = ?1 AND id = ?2 AND state != 'sending'",
+            params![owner, id, send_at],
+        )?;
+        if changed == 0 {
+            let exists: Option<String> =
+                db.query_row("SELECT state FROM scheduled WHERE owner = ?1 AND id = ?2", params![owner, id], |r| r.get(0)).optional()?;
+            return Err(match exists {
+                Some(_) => Error::invalid("The message is being sent."),
+                None => Error::not_found("The message was already sent."),
+            });
+        }
+        Ok(())
+    }
+
+    /// Sends claimed by a client that stopped half-way (a crash) become
+    /// failures: they may or may not have gone out, so the user decides.
+    pub fn recover_scheduled(&self, owner: &str, now: i64, error: &Error) -> Result<usize> {
+        let db = self.db.lock();
+        Ok(db.execute(
+            "UPDATE scheduled SET state = 'failed', error = ?3, claimed_at = NULL
+             WHERE owner = ?1 AND state = 'sending' AND claimed_at < ?2",
+            params![owner, now - STALE_CLAIM_MS, serde_json::to_string(error)?],
+        )?)
+    }
+
+    // ---- snoozed messages --------------------------------------------------
+
+    fn row_to_snooze(r: &rusqlite::Row<'_>) -> rusqlite::Result<SnoozeRecord> {
+        Ok(SnoozeRecord {
+            id: r.get(0)?,
+            message_id: r.get(1)?,
+            folder: r.get(2)?,
+            uid: r.get::<_, i64>(3)?.clamp(0, u32::MAX as i64) as u32,
+            origin: r.get(4)?,
+            wake_at: r.get(5)?,
+            state: SnoozeState::parse(&r.get::<_, String>(6)?),
+        })
+    }
+
+    const SNOOZE_COLUMNS: &'static str = "id, message_id, folder, uid, origin, wake_at, state";
+
+    /// Keeps a snoozed message, replacing an earlier record of the same
+    /// message (snoozed again, or snoozed after coming back).
+    pub fn add_snooze(&self, owner: &str, record: &SnoozeRecord) -> Result<()> {
+        let mut db = self.db.lock();
+        let tx = db.transaction()?;
+        tx.execute("DELETE FROM snoozed WHERE owner = ?1 AND folder = ?2 AND uid = ?3", params![owner, record.folder, record.uid])?;
+        tx.execute(
+            "INSERT INTO snoozed (owner, id, message_id, folder, uid, origin, wake_at, retry_at, state)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8)
+             ON CONFLICT (owner, id) DO UPDATE SET message_id = excluded.message_id, folder = excluded.folder,
+               uid = excluded.uid, origin = excluded.origin, wake_at = excluded.wake_at, retry_at = 0, state = excluded.state",
+            params![
+                owner,
+                record.id,
+                record.message_id,
+                record.folder,
+                record.uid as i64,
+                record.origin,
+                record.wake_at,
+                record.state.as_str()
+            ],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Records of messages now in `folder` (snoozed there, or back there).
+    pub fn snoozes_in(&self, owner: &str, folder: &str) -> Result<Vec<SnoozeRecord>> {
+        let db = self.db.lock();
+        let mut stmt = db.prepare(&format!("SELECT {} FROM snoozed WHERE owner = ?1 AND folder = ?2", Self::SNOOZE_COLUMNS))?;
+        let rows = stmt.query_map(params![owner, folder], Self::row_to_snooze)?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// Every record of `owner`.
+    pub fn snoozes(&self, owner: &str) -> Result<Vec<SnoozeRecord>> {
+        let db = self.db.lock();
+        let mut stmt = db.prepare(&format!("SELECT {} FROM snoozed WHERE owner = ?1 ORDER BY wake_at", Self::SNOOZE_COLUMNS))?;
+        let rows = stmt.query_map(params![owner], Self::row_to_snooze)?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// Snoozed messages due at `now`, claimed for the caller (one client
+    /// only wakes each).
+    pub fn claim_due_snoozes(&self, owner: &str, now: i64) -> Result<Vec<SnoozeRecord>> {
+        let mut db = self.db.lock();
+        let tx = db.transaction()?;
+        let due: Vec<SnoozeRecord> = {
+            let mut stmt = tx.prepare(&format!(
+                "SELECT {} FROM snoozed WHERE owner = ?1 AND state = 'snoozed' AND max(wake_at, retry_at) <= ?2 ORDER BY wake_at",
+                Self::SNOOZE_COLUMNS
+            ))?;
+            let rows = stmt.query_map(params![owner, now], Self::row_to_snooze)?;
+            rows.filter_map(|r| r.ok()).collect()
+        };
+        for r in &due {
+            tx.execute("UPDATE snoozed SET state = 'waking', claimed_at = ?3 WHERE owner = ?1 AND id = ?2", params![owner, r.id, now])?;
+        }
+        tx.commit()?;
+        Ok(due)
+    }
+
+    /// When the next snoozed message is due.
+    pub fn next_snooze(&self, owner: &str) -> Result<Option<i64>> {
+        let db = self.db.lock();
+        Ok(db.query_row("SELECT min(max(wake_at, retry_at)) FROM snoozed WHERE owner = ?1 AND state = 'snoozed'", params![owner], |r| {
+            r.get::<_, Option<i64>>(0)
+        })?)
+    }
+
+    /// The message is back in `folder` under `uid`.
+    pub fn snooze_back(&self, owner: &str, id: &str, folder: &str, uid: u32) -> Result<()> {
+        self.db.lock().execute(
+            "UPDATE snoozed SET state = 'back', folder = ?3, uid = ?4, claimed_at = NULL WHERE owner = ?1 AND id = ?2",
+            params![owner, id, folder, uid as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Waking failed (the server could not be reached): try again at `at`.
+    pub fn snooze_retry(&self, owner: &str, id: &str, at: i64) -> Result<()> {
+        self.db.lock().execute(
+            "UPDATE snoozed SET state = 'snoozed', retry_at = ?3, claimed_at = NULL WHERE owner = ?1 AND id = ?2",
+            params![owner, id, at],
+        )?;
+        Ok(())
+    }
+
+    /// Forgets the records of messages at `folder`/`uids` (they moved on).
+    pub fn forget_snoozes_at(&self, owner: &str, folder: &str, uids: &[u32]) -> Result<()> {
+        let db = self.db.lock();
+        for uid in uids {
+            db.execute("DELETE FROM snoozed WHERE owner = ?1 AND folder = ?2 AND uid = ?3", params![owner, folder, *uid as i64])?;
+        }
+        Ok(())
+    }
+
+    pub fn delete_snooze(&self, owner: &str, id: &str) -> Result<()> {
+        self.db.lock().execute("DELETE FROM snoozed WHERE owner = ?1 AND id = ?2", params![owner, id])?;
+        Ok(())
+    }
+
+    /// Housekeeping: messages back for longer than `back_ms` lose their
+    /// mark, and wakes claimed by a client that stopped are tried again.
+    pub fn tidy_snoozes(&self, owner: &str, now: i64, back_ms: i64) -> Result<()> {
+        let db = self.db.lock();
+        db.execute("DELETE FROM snoozed WHERE owner = ?1 AND state = 'back' AND wake_at < ?2", params![owner, now - back_ms])?;
+        db.execute(
+            "UPDATE snoozed SET state = 'snoozed', claimed_at = NULL WHERE owner = ?1 AND state = 'waking' AND claimed_at < ?2",
+            params![owner, now - STALE_CLAIM_MS],
+        )?;
+        Ok(())
+    }
+
+    /// Owners with scheduled messages waiting or snoozed messages, so the
+    /// desktop signs them in at startup.
+    pub fn owners_with_timers(&self) -> Result<Vec<String>> {
+        let db = self.db.lock();
+        let mut stmt = db.prepare(
+            "SELECT owner FROM scheduled WHERE state = 'waiting' UNION SELECT owner FROM snoozed WHERE state IN ('snoozed', 'waking')",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
     // ---- desktop accounts --------------------------------------------------
 
     pub fn accounts(&self) -> Result<Vec<AccountConfig>> {
@@ -472,7 +964,7 @@ impl Store {
         let mut db = self.db.lock();
         let tx = db.transaction()?;
         tx.execute("DELETE FROM accounts WHERE id = ?1", params![id])?;
-        for table in ["kv", "identities", "contacts", "unsubscribed"] {
+        for table in ["kv", "identities", "contacts", "unsubscribed", "scheduled", "scheduled_files", "snoozed"] {
             tx.execute(&format!("DELETE FROM {table} WHERE owner = ?1"), params![id])?;
         }
         tx.commit()?;

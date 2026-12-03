@@ -347,6 +347,19 @@ pub fn run() {
             #[cfg(desktop)]
             tray::setup(app.handle())?;
             window::start_fallback(app.handle());
+            // Accounts with scheduled or snoozed messages sign in now (with
+            // their saved password), so overdue ones go at once and the rest
+            // on time while the app runs, even before the window asks.
+            let timed = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let state = timed.state::<AppState>();
+                for id in state.store.owners_with_timers().unwrap_or_default() {
+                    if secrets::stored(&id).is_some() {
+                        // A failure (offline) is retried when the window signs in.
+                        let _ = state.client(Some(&id), None).await;
+                    }
+                }
+            });
             // mailto: links opened while LowMail runs reach the page as `open-url`.
             use tauri_plugin_deep_link::DeepLinkExt;
             let handle = app.handle().clone();

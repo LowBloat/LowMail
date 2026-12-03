@@ -18,6 +18,7 @@ pub use crate::model::SendResult;
 use crate::model::*;
 use crate::outbox::{self, Failure, Outbox};
 use crate::sanitize;
+use crate::scheduled::{self, Scheduled};
 use crate::sieve;
 use crate::smtp;
 use crate::store::Store;
@@ -56,6 +57,10 @@ macro_rules! with_conn {
     }};
 }
 pub(crate) use with_conn;
+
+// Labels, snooze and scheduled sending (they use `with_conn!` above).
+mod labeling;
+mod timers;
 
 /// Raw messages kept in memory so switching between them is instant.
 const CACHE_BYTES: usize = 64 * 1024 * 1024;
@@ -146,6 +151,10 @@ pub struct MailClient {
     unsubscribe_local: AtomicBool,
     /// Messages held before sending ("undo send").
     outbox: Outbox,
+    /// Messages scheduled for a date and time, kept in the store.
+    scheduled: Scheduled,
+    /// Stops the timer loop (scheduled sending, snooze).
+    stop_timers: Mutex<Option<watch::Sender<bool>>>,
 }
 
 impl MailClient {
@@ -160,10 +169,10 @@ impl MailClient {
         let pool = Pool::new(account, password, pool_size);
         drop(pool.get().await?);
         let (events, _) = broadcast::channel(64);
-        Ok(Arc::new_cyclic(|me: &Weak<MailClient>| {
-            let me = me.clone();
+        let client = Arc::new_cyclic(|me: &Weak<MailClient>| {
+            let held = me.clone();
             let deliver = outbox::deliver(move |draft, save_copy| {
-                let me = me.clone();
+                let me = held.clone();
                 async move {
                     match me.upgrade() {
                         Some(client) => client.deliver_held(draft, save_copy).await,
@@ -171,7 +180,18 @@ impl MailClient {
                     }
                 }
             });
+            let timed = me.clone();
+            let send_scheduled = scheduled::sender(move |draft, files, save_copy| {
+                let me = timed.clone();
+                async move {
+                    match me.upgrade() {
+                        Some(client) => client.send_resolved(draft, files, save_copy).await,
+                        None => Err(Error::new(ErrorKind::SessionExpired, "The account was closed.")),
+                    }
+                }
+            });
             MailClient {
+                scheduled: Scheduled::new(store.clone(), owner.clone(), send_scheduled, events.clone()),
                 owner,
                 pool,
                 store,
@@ -182,8 +202,11 @@ impl MailClient {
                 events,
                 stop_watch: Mutex::new(None),
                 unsubscribe_local: AtomicBool::new(false),
+                stop_timers: Mutex::new(None),
             }
-        }))
+        });
+        client.start_timers();
+        Ok(client)
     }
 
     pub fn account(&self) -> &AccountConfig {
@@ -237,7 +260,12 @@ impl MailClient {
     }
 
     /// Signs out: held messages go out first, then the connections close.
+    /// Scheduled messages and snoozed ones stay in the store for the next
+    /// sign-in.
     pub async fn close(&self) {
+        if let Some(tx) = self.stop_timers.lock().take() {
+            let _ = tx.send(true);
+        }
         self.outbox.close().await;
         if let Some(tx) = self.stop_watch.lock().take() {
             let _ = tx.send(true);
@@ -284,6 +312,7 @@ impl MailClient {
             FolderRole::Trash => "Trash",
             FolderRole::Junk => "Junk",
             FolderRole::Archive => "Archive",
+            FolderRole::Snoozed => "Snoozed",
         };
         let list = self.folder_list().await?;
         let path = crate::imap::child_path(&list, None, name)?;
@@ -389,21 +418,37 @@ impl MailClient {
 
     pub async fn list(&self, folder: &str, offset: u32, limit: u32, sort: &Sort, filter: &Filter) -> Result<MessagePage> {
         let limit = limit.clamp(1, 500);
-        with_conn!(self.pool, true, |conn| {
+        // Messages back from snooze go on top of a newest-first list until read.
+        let back = self.back_from_snooze(folder, sort);
+        let mut page = with_conn!(self.pool, true, |conn| {
             let sel = conn.select(folder).await?;
-            let uids = conn.sorted_uids(sort, filter).await?;
+            let mut uids = conn.sorted_uids(sort, filter).await?;
+            if !back.is_empty() {
+                let present: Vec<u32> = uids.iter().filter(|u| back.contains(u)).copied().collect();
+                if !present.is_empty() {
+                    let unread: std::collections::HashSet<u32> =
+                        conn.fetch_summaries(folder, &present).await?.into_iter().filter(|s| !s.flags.seen).map(|s| s.uid).collect();
+                    let (mut top, rest): (Vec<u32>, Vec<u32>) = uids.into_iter().partition(|u| unread.contains(u));
+                    top.extend(rest);
+                    uids = top;
+                }
+            }
             let page: Vec<u32> = uids.iter().skip(offset as usize).take(limit as usize).copied().collect();
             let items = conn.fetch_summaries(folder, &page).await?;
             Ok(MessagePage { folder: folder.to_string(), uid_validity: sel.uid_validity, total: uids.len() as u32, offset, items, uids })
-        })
+        })?;
+        self.mark_snoozed(&mut page.items);
+        Ok(page)
     }
 
     /// Summaries for UIDs the UI already knows (rows scrolled into view).
     pub async fn summaries(&self, folder: &str, uids: &[u32]) -> Result<Vec<MessageSummary>> {
-        with_conn!(self.pool, true, |conn| {
+        let mut items = with_conn!(self.pool, true, |conn| {
             conn.select(folder).await?;
             conn.fetch_summaries(folder, uids).await
-        })
+        })?;
+        self.mark_snoozed(&mut items);
+        Ok(items)
     }
 
     /// Searches every folder; newest first.
@@ -432,6 +477,7 @@ impl MailClient {
         }
         all.sort_by_key(|m| std::cmp::Reverse(m.date));
         all.truncate(SEARCH_ALL_LIMIT);
+        self.mark_snoozed(&mut all);
         Ok(all)
     }
 
@@ -931,9 +977,17 @@ impl MailClient {
         }
     }
 
-    pub async fn send(&self, mut draft: Draft, save_copy: bool) -> Result<SendResult> {
-        let (from, recipients) = self.envelope(&mut draft)?;
+    pub async fn send(&self, draft: Draft, save_copy: bool) -> Result<SendResult> {
+        // Checked before the files are fetched, so a bad address fails fast.
+        self.envelope(&mut draft.clone())?;
         let files = self.resolve_attachments(&draft.attachments).await?;
+        self.send_resolved(draft, files, save_copy).await
+    }
+
+    /// `send` with the files already resolved, in the order of the draft's
+    /// attachments (scheduled messages keep their bytes in the store).
+    pub(crate) async fn send_resolved(&self, mut draft: Draft, files: Vec<ResolvedAttachment>, save_copy: bool) -> Result<SendResult> {
+        let (from, recipients) = self.envelope(&mut draft)?;
         let outgoing = compose::build(&draft, &from, &files, false, None)?;
         draft.message_id = Some(outgoing.message_id.clone());
         smtp::send(self.account(), self.password(), &from.email, &recipients, &outgoing.raw).await?;
@@ -1202,6 +1256,13 @@ mod send_check {
             let _ = c.filters().await;
             let _ = c.quota().await;
             let _ = c.counts(&[]).await;
+            let _ = c.schedule_send(Draft::default(), true, 0).await;
+            let _ = c.snooze("INBOX", &[1], 0).await;
+            let _ = c.unsnooze("INBOX", &[1]).await;
+            let _ = c.labels().await;
+            let _ = c.save_label(Label::default()).await;
+            let _ = c.delete_label("x").await;
+            let _ = c.set_labels("INBOX", &[1], &[], &[]).await;
             let _ = crate::rpc::dispatch(&c, "x", serde_json::Value::Null).await;
         });
     }

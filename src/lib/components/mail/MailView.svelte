@@ -12,6 +12,10 @@
 	import MoveDialog from "./MoveDialog.svelte";
 	import ScreenerList from "./ScreenerList.svelte";
 	import { screener } from "../../state/screener.svelte";
+	import LabelEditDialog from "./LabelEditDialog.svelte";
+	import LabelPicker from "./LabelPicker.svelte";
+	import ScheduledView from "./ScheduledView.svelte";
+	import SnoozeDialog from "./SnoozeDialog.svelte";
 
 	const SIDE_KEY = "lowmail.folders.width";
 	const LIST_KEY = "lowmail.list.width";
@@ -100,6 +104,8 @@
 	<section class="lm-mail__main" bind:this={listEl}>
 		{#if compose.visible && compose.active}
 			<ComposeView />
+		{:else if mail.virtual === "scheduled"}
+			<ScheduledView {narrow} onfolders={() => (foldersOpen = true)} />
 		{:else if layout === "columns"}
 			<div class="lm-mail__columns">
 				<div class="lm-mail__list" style:width="{listWidth}px">
@@ -132,6 +138,9 @@
 </div>
 
 <MoveDialog bind:open={moving} />
+<LabelPicker />
+<LabelEditDialog />
+<SnoozeDialog />
 
 <style>
 	.lm-mail {

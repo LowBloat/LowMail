@@ -141,3 +141,8 @@ export function htmlToText(html: string): string {
 	doc.querySelectorAll("p, div, li, tr, h1, h2, h3, h4, blockquote").forEach((el) => el.append("\n"));
 	return (doc.body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
 }
+
+/** A send or wake time ("qui., 5 de mar., 08:00"): weekday, day and time. */
+export function whenText(ms: number): string {
+	return new Date(ms).toLocaleString(i18n.dateLocale, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}

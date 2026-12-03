@@ -39,6 +39,9 @@ export const SHORTCUTS: ShortcutHelp[] = [
 	{ keys: ["?"], label: "shortcuts.help" },
 	// command-palette
 	{ keys: ["Ctrl+K"], label: "shortcuts.palette" },
+	// labels-snooze-schedule
+	{ keys: ["L"], label: "shortcuts.labels" },
+	{ keys: ["B"], label: "shortcuts.snooze" },
 ];
 
 export { isPaletteKey, keepsCtrlK } from "./palette-keys";
@@ -86,6 +89,8 @@ export function handleShortcut(e: KeyboardEvent) {
 	if (ctrl && k.toLowerCase() === "a") mail.selectAll();
 	else if (ctrl || e.altKey) handled = false;
 	else if (k === "c" || k === "n") void compose.open("new");
+	// The Scheduled list has no messages to move between or act on.
+	else if (mail.virtual) handled = false;
 	else if (k === "r" && source()) void compose.open("reply", source());
 	else if (k === "a" && source()) void compose.open("replyAll", source());
 	else if (k === "f" && source()) void compose.open("forward", source());
@@ -104,6 +109,8 @@ export function handleShortcut(e: KeyboardEvent) {
 	else if (k === "I") void mail.setFlags(mail.targets, { seen: true });
 	else if (k === "s" || k === "*") void mail.toggleFlag();
 	else if (k === "/") window.dispatchEvent(new CustomEvent("lm:search"));
+	else if (k === "l" && mail.targets.length) window.dispatchEvent(new CustomEvent("lm:labels"));
+	else if (k === "b" && mail.targets.length) window.dispatchEvent(new CustomEvent("lm:snooze"));
 	else if (k === "F5" && isDesktop) mail.refresh();
 	else handled = false;
 	if (handled) e.preventDefault();

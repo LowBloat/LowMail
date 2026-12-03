@@ -95,6 +95,7 @@ pub fn summary_from_headers(
                 in_reply_to: ids(msg.in_reply_to()).into_iter().next(),
                 references: ids(msg.references()),
                 list_unsubscribe: headers.contains("List-Unsubscribe"),
+                snooze: None,
             }
         }
         None => MessageSummary {
@@ -113,6 +114,7 @@ pub fn summary_from_headers(
             in_reply_to: None,
             references: vec![],
             list_unsubscribe: false,
+            snooze: None,
         },
     }
 }
@@ -267,6 +269,7 @@ pub fn parse_message(raw: &[u8], folder: &str, uid: u32, flags: Flags, opts: &Re
         in_reply_to: ids(headers.in_reply_to()).into_iter().next(),
         references: ids(headers.references()),
         list_unsubscribe: headers.contains("List-Unsubscribe"),
+        snooze: None,
     };
 
     let receipt_to = headers

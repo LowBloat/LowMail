@@ -5,7 +5,7 @@
  *   has:attachment is:unread|read|flagged|unflagged|answered|unanswered
  *   before:2026-01-31 after:01/01/2026 on:2026-02-14
  *   older_than:7d newer_than:2w (d, w, m, y)   larger:10k smaller:5M
- *   in:Projects in:all   "exact phrase"   -negated   a OR b   (groups)
+ *   in:Projects in:all   label:Work   "exact phrase"   -negated   a OR b   (groups)
  *
  * Words next to each other must all match; OR binds tighter than that, so
  * `a OR b c` is `(a OR b) c`. Words without an operator are matched in the
@@ -18,14 +18,14 @@
  */
 import type { Query } from "./types";
 
-export const OPERATORS = ["from", "to", "cc", "subject", "body", "has", "is", "in", "before", "after", "on", "older_than", "newer_than", "larger", "smaller"] as const;
+export const OPERATORS = ["from", "to", "cc", "subject", "body", "has", "is", "in", "label", "before", "after", "on", "older_than", "newer_than", "larger", "smaller"] as const;
 export type Operator = (typeof OPERATORS)[number];
 
 export const IS_VALUES = ["unread", "read", "flagged", "unflagged", "answered", "unanswered"] as const;
 const HAS_VALUES = ["attachment"] as const;
 
 /** `noFolder` (an `in:` folder that does not exist) is found by the caller. */
-export type QueryErrorCode = "missingValue" | "badDate" | "badAge" | "badSize" | "badIs" | "badHas" | "inPlacement" | "unbalanced" | "danglingOr" | "noFolder";
+export type QueryErrorCode = "missingValue" | "badDate" | "badAge" | "badSize" | "badIs" | "badHas" | "inPlacement" | "unbalanced" | "danglingOr" | "noFolder" | "noLabel";
 
 export interface QueryError {
 	code: QueryErrorCode;
@@ -208,8 +208,21 @@ interface Operand {
 	raw: string;
 }
 
-/** The search tree for `text`. `now` dates `older_than:`/`newer_than:`. */
-export function parseQuery(text: string, now = new Date()): ParsedQuery {
+/** A label as `label:` names it: by name (any case), or by its keyword. */
+export interface LabelLike {
+	name: string;
+	keyword: string;
+}
+
+/** The keyword of the label `value` names, or `null`. */
+export function resolveLabel(value: string, labels: LabelLike[]): string | null {
+	const v = value.toLowerCase();
+	return labels.find((l) => l.name.toLowerCase() === v)?.keyword ?? labels.find((l) => l.keyword.toLowerCase() === v)?.keyword ?? null;
+}
+
+/** The search tree for `text`. `now` dates `older_than:`/`newer_than:`;
+ * `labels` resolves `label:` (an unknown one is a `noLabel` mistake). */
+export function parseQuery(text: string, now = new Date(), labels: LabelLike[] = []): ParsedQuery {
 	const toks = tokenize(text);
 	const errors: QueryError[] = [];
 	const result: ParsedQuery = { query: null, folder: null, everywhere: false, errors };
@@ -255,6 +268,10 @@ export function parseQuery(text: string, now = new Date()): ParsedQuery {
 			}
 			case "in":
 				return t.neg ? fail("inPlacement") : { q: null, dir: value, raw: r };
+			case "label": {
+				const keyword = resolveLabel(value, labels);
+				return keyword ? neg({ kind: "keyword", value: keyword }) : fail("noLabel");
+			}
 		}
 	}
 
@@ -485,6 +502,8 @@ export interface Suggestion {
 export interface SuggestContext {
 	/** Folders for `in:`: what to type and what to show. */
 	folders: { value: string; label: string }[];
+	/** Label names for `label:`. */
+	labels?: string[];
 	now?: Date;
 	/** Show every operator for an empty word (asked with ArrowDown or Ctrl+Space). */
 	explicit?: boolean;
@@ -508,6 +527,7 @@ export const OPERATOR_HINTS: Record<Operator, string> = {
 	has: "searchOps.op.has",
 	is: "searchOps.op.is",
 	in: "searchOps.op.in",
+	label: "searchOps.op.label",
 	before: "searchOps.op.before",
 	after: "searchOps.op.after",
 	on: "searchOps.op.on",
@@ -576,6 +596,13 @@ export function suggest(text: string, caret: number, ctx: SuggestContext): Sugge
 			const items = values
 				.filter((v) => (v.value.toLowerCase().replace(/^"/, "").startsWith(p) || v.label?.toLowerCase().startsWith(p)) && v.value.toLowerCase() !== partial)
 				.map((v) => ({ insert: `in:${v.value} `, label: v.label ?? `in:${v.value}`, hint: v.hint, more: false }));
+			return { ...base, items };
+		}
+		case "label": {
+			const p = partial.replace(/^"/, "");
+			const items = (ctx.labels ?? [])
+				.filter((name) => name.toLowerCase().startsWith(p) && quoteValue(name).toLowerCase() !== partial)
+				.map((name) => ({ insert: `label:${quoteValue(name)} `, label: `label:${name}`, hint: "", more: false }));
 			return { ...base, items };
 		}
 		case "before":

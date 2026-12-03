@@ -64,6 +64,8 @@ pub enum FolderRole {
     Trash,
     Junk,
     Archive,
+    /// Where snoozed messages wait (see `snooze.rs`).
+    Snoozed,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -146,6 +148,19 @@ pub struct MessageSummary {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub references: Vec<String>,
     pub list_unsubscribe: bool,
+    /// Snoozed until a time, or back from snooze (filled from the store).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snooze: Option<SnoozeMark>,
+}
+
+/// A message LowMail snoozed: waiting in the Snoozed folder until `until`,
+/// or `back` in its folder since `until`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnoozeMark {
+    /// Wake time, in milliseconds since the epoch.
+    pub until: i64,
+    pub back: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -292,6 +307,55 @@ pub enum Query {
     Smaller {
         bytes: u64,
     },
+    /// Has the IMAP keyword `value` (a label, `label:<name>`).
+    Keyword {
+        value: String,
+    },
+}
+
+/// Colours a label can have (tokens `--lm-label-<colour>` in the interface).
+pub const LABEL_COLORS: [&str; 8] = ["slate", "crimson", "amber", "emerald", "cyan", "ocean", "violet", "rose"];
+
+/// A label: an IMAP keyword with a name and a colour, kept in the store so
+/// renaming never touches the messages.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Label {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    /// The keyword on the server (`$label_work`); set by the engine.
+    #[serde(default)]
+    pub keyword: String,
+    /// One of [`LABEL_COLORS`].
+    #[serde(default)]
+    pub color: String,
+}
+
+/// The labels of an account and whether the server takes new keywords
+/// (`\*` in PERMANENTFLAGS).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LabelState {
+    pub labels: Vec<Label>,
+    pub can_create: bool,
+}
+
+/// A message scheduled to be sent at a date and time (`scheduled.rs`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledItem {
+    pub id: String,
+    /// When it goes out, in milliseconds since the epoch.
+    pub send_at: i64,
+    pub status: OutboxStatus,
+    pub subject: String,
+    /// Every recipient (To, Cc and Bcc).
+    pub recipients: Vec<Address>,
+    /// Number of attached files.
+    pub files: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<crate::error::Error>,
 }
 
 /// A search the user named, shown under the folders.
@@ -735,6 +799,14 @@ pub enum MailEvent {
     /// copy waits in Drafts too.
     #[serde(rename_all = "camelCase")]
     OutboxFailed { id: String, subject: String, error: crate::error::Error, saved_in_drafts: bool },
+    /// The scheduled messages changed (added, sent, cancelled, failed).
+    ScheduledChanged,
+    /// A scheduled message was sent.
+    ScheduledSent { id: String, subject: String, result: SendResult },
+    /// A scheduled message could not be sent; it stays in the list, failed.
+    ScheduledFailed { id: String, subject: String, error: crate::error::Error },
+    /// Snoozed messages came back to `folder`.
+    SnoozeWoke { folder: String, count: u32 },
 }
 
 #[derive(Debug, Clone, Serialize)]

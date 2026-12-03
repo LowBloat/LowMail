@@ -1,17 +1,21 @@
 <script lang="ts">
 	import { Button, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, IconButton, Select, Spinner, Tooltip } from "@codeatlasdev/ui";
-	import { Ellipsis, File as FileIcon, Minus, Paperclip, Send, Trash2, X } from "@lucide/svelte";
+	import { CalendarClock, Ellipsis, File as FileIcon, Minus, Paperclip, Send, Trash2, X } from "@lucide/svelte";
 	import { isDesktop, uploadFromDisk } from "../../api";
 	import { app } from "../../state/app.svelte";
 	import { compose } from "../../state/compose.svelte";
 	import { t } from "../../i18n/index.svelte";
-	import { size } from "../../format";
+	import { size, whenText } from "../../format";
 	import type { Priority } from "../../types";
 	import RecipientField from "./RecipientField.svelte";
 	import Editor from "./Editor.svelte";
+	import WhenDialog from "../mail/WhenDialog.svelte";
+	import { SCHEDULE_PRESETS, presets } from "../../timing";
 	import { toast } from "@codeatlasdev/ui";
 
 	let fileInput: HTMLInputElement | undefined = $state();
+	let laterChoices = $state(presets(SCHEDULE_PRESETS));
+	let pickingLater = $state(false);
 	let editor: Editor | undefined = $state();
 
 	// Actions (send, save, close) take the last keystrokes from the editor.
@@ -166,6 +170,22 @@
 				{#snippet leading()}<Send size={15} />{/snippet}
 				{t("compose.send")}
 			</Button>
+			<!-- labels-snooze-schedule: send later, at a date and time. -->
+			<DropdownMenu side="top" align="start" onOpenChange={(o) => o && (laterChoices = presets(SCHEDULE_PRESETS))}>
+				{#snippet triggerChild(props)}
+					<IconButton {...props} variant="outlined" aria-label={t("scheduled.schedule")} title={t("scheduled.schedule")} disabled={compose.sending}><CalendarClock size={16} /></IconButton>
+				{/snippet}
+				<DropdownMenuLabel>{t("scheduled.schedule")}</DropdownMenuLabel>
+				{#each laterChoices as p (p.id)}
+					<DropdownMenuItem onclick={() => compose.schedule(p.at)}>{t(`when.${p.id}`)} · {whenText(p.at)}</DropdownMenuItem>
+				{/each}
+				<DropdownMenuSeparator />
+				<DropdownMenuItem onclick={() => (pickingLater = true)}>{t("when.pick")}</DropdownMenuItem>
+				{#if !isDesktop}
+					<DropdownMenuSeparator />
+					<DropdownMenuLabel>{t("scheduled.ruleWebShort")}</DropdownMenuLabel>
+				{/if}
+			</DropdownMenu>
 			<Tooltip content={t("compose.attach")}>
 				<IconButton variant="outlined" aria-label={t("compose.attach")} onclick={attach}><Paperclip size={16} /></IconButton>
 			</Tooltip>
@@ -209,6 +229,15 @@
 {:else if compose.loading}
 	<div class="lm-compose__loading"><Spinner size={24} label={t("app.loading")} /></div>
 {/if}
+
+<WhenDialog
+	bind:open={pickingLater}
+	title={t("scheduled.schedule")}
+	notice={isDesktop ? t("scheduled.ruleDesktop") : t("scheduled.ruleWeb")}
+	ids={SCHEDULE_PRESETS}
+	confirmLabel={t("scheduled.scheduleAction")}
+	onpick={(at) => void compose.schedule(at)}
+/>
 
 <style>
 	.lm-compose {

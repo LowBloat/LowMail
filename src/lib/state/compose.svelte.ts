@@ -3,11 +3,11 @@
  * signature of the chosen identity, attachments, autosave and sending.
  */
 import { toast } from "@codeatlasdev/ui";
-import { call, upload as uploadFiles } from "../api";
+import { call, isDesktop, upload as uploadFiles } from "../api";
 import { errorText, i18n, t } from "../i18n/index.svelte";
-import { escapeHtml, htmlToText } from "../format";
+import { escapeHtml, htmlToText, whenText } from "../format";
 import { SIGNATURE_CLASS, plainToHtml, signatureBlock } from "../editor/html";
-import type { Address, ComposeMode, Draft, DraftAttachment, Identity, MessageRef, SendResult } from "../types";
+import type { Address, ComposeMode, Draft, DraftAttachment, Identity, MessageRef, ScheduledItem, SendResult } from "../types";
 import { app } from "./app.svelte";
 import { choose, confirm } from "./dialogs.svelte";
 import { keyOf, mail } from "./mail.svelte";
@@ -309,20 +309,49 @@ class ComposeState {
 		return /\b(anexo|anexa|anexad[oa]s?|em anexo|segue anexo|attach(ed|ment|ments)?|enclosed)\b/i.test(`${d.subject}\n${body}`);
 	}
 
+	/** The checks before a message goes out: recipients, subject, files. */
+	private async readyToSend(d: Draft): Promise<boolean> {
+		if (!d.to.length && !d.cc.length && !d.bcc.length) {
+			toast.error(t("compose.noRecipients"));
+			return false;
+		}
+		if (!d.subject.trim() && !(await confirm({ title: t("compose.noSubject.title"), description: t("compose.noSubject.body"), confirmLabel: t("compose.sendAnyway") }))) return false;
+		if (!d.attachments.length && this.mentionsAttachment(d) && !(await confirm({ title: t("compose.noAttachment.title"), description: t("compose.noAttachment.body"), confirmLabel: t("compose.sendAnyway") }))) return false;
+		if (this.uploading.length) {
+			toast.info(t("compose.waitUploads"));
+			return false;
+		}
+		return true;
+	}
+
+	/** Schedules the message for `sendAt` (ms since the epoch): the engine
+	 * keeps it with its files and sends it then (scheduled.rs). */
+	async schedule(sendAt: number) {
+		this.flush();
+		const d = this.draft;
+		if (!d || this.sending || !(await this.readyToSend(d))) return;
+		this.sending = true;
+		clearInterval(this.autosaveTimer);
+		try {
+			await this.settle();
+			const item = await call<ScheduledItem>("scheduled.create", { draft: $state.snapshot(d), saveCopy: app.settings.saveSent, sendAt });
+			this.reset(false);
+			// On the web the rule matters: say it every time.
+			toast.success(t("scheduled.done", { when: whenText(item.sendAt) }), { description: isDesktop ? undefined : t("scheduled.ruleWeb"), duration: isDesktop ? 4000 : 8000 });
+			const drafts = mail.folderByRole("drafts");
+			if (drafts) void mail.refreshCounts([drafts.path]);
+		} catch (e) {
+			toast.error(errorText(e), { duration: 10_000 });
+			this.startAutosave();
+		} finally {
+			this.sending = false;
+		}
+	}
+
 	async send() {
 		this.flush();
 		const d = this.draft;
-		if (!d || this.sending) return;
-		if (!d.to.length && !d.cc.length && !d.bcc.length) {
-			toast.error(t("compose.noRecipients"));
-			return;
-		}
-		if (!d.subject.trim() && !(await confirm({ title: t("compose.noSubject.title"), description: t("compose.noSubject.body"), confirmLabel: t("compose.sendAnyway") }))) return;
-		if (!d.attachments.length && this.mentionsAttachment(d) && !(await confirm({ title: t("compose.noAttachment.title"), description: t("compose.noAttachment.body"), confirmLabel: t("compose.sendAnyway") }))) return;
-		if (this.uploading.length) {
-			toast.info(t("compose.waitUploads"));
-			return;
-		}
+		if (!d || this.sending || !(await this.readyToSend(d))) return;
 		this.sending = true;
 		clearInterval(this.autosaveTimer);
 		try {

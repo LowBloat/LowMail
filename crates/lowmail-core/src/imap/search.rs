@@ -118,6 +118,7 @@ pub fn validate(query: &Query) -> Result<()> {
                 Some(_) => Ok(()),
                 None => Err(Error::invalid(format!("Invalid date in the search: {date}"))),
             },
+            Query::Keyword { value } if !crate::labels::valid_keyword(value) => Err(Error::invalid("Unknown label in the search.")),
             _ => Ok(()),
         }
     }
@@ -203,6 +204,9 @@ impl KeyBuilder {
             Query::On { date } => date_key("ON", date),
             Query::Larger { bytes } => format!("LARGER {}", (*bytes).min(u64::from(u32::MAX))),
             Query::Smaller { bytes } => format!("SMALLER {}", (*bytes).min(u64::from(u32::MAX))),
+            // Checked by `validate`: an atom goes as it is.
+            Query::Keyword { value } if crate::labels::valid_keyword(value) => format!("KEYWORD {value}"),
+            Query::Keyword { .. } => "NOT ALL".into(),
         }
     }
 }
@@ -306,6 +310,8 @@ mod tests {
                 Query::Answered,
                 Query::Unanswered,
                 Query::Unread,
+                Query::Keyword { value: "$label_work".into() },
+                Query::Not { term: Box::new(Query::Keyword { value: "$label_home".into() }) },
             ],
         };
         let (c, utf8) = build_criteria(&with(q), false);
@@ -313,8 +319,13 @@ mod tests {
         assert_eq!(
             c,
             "UNDELETED FROM \"ana\" NOT SEEN BEFORE 10-Feb-2026 SINCE 1-Jan-2026 ON 5-Jan-2026 LARGER 10240 SMALLER 5242880 \
-             CC \"bob\" TO \"carla\" SUBJECT \"a b\" BODY \"x\" FLAGGED UNFLAGGED ANSWERED UNANSWERED UNSEEN"
+             CC \"bob\" TO \"carla\" SUBJECT \"a b\" BODY \"x\" FLAGGED UNFLAGGED ANSWERED UNANSWERED UNSEEN \
+             KEYWORD $label_work NOT KEYWORD $label_home"
         );
+        // A keyword that is not an atom never reaches the server.
+        let bad = Query::Keyword { value: "x) UID 1:* (".into() };
+        assert!(validate(&bad).is_err());
+        assert_eq!(build_criteria(&with(bad), false).0, "UNDELETED NOT ALL");
     }
 
     #[test]

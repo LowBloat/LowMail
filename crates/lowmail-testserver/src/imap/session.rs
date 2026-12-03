@@ -553,6 +553,7 @@ impl Connection {
         self.selected = None;
         let store = self.store.clone();
         let mut inner = store.lock();
+        let locked = inner.keywords_locked;
         let Some(mbox) = inner.mailbox_mut(user, &name) else {
             return no("[NONEXISTENT] Mailbox does not exist");
         };
@@ -576,6 +577,8 @@ impl Connection {
         self.untagged(&format!("FLAGS ({system} {keywords})"));
         if read_only {
             self.untagged("OK [PERMANENTFLAGS ()] Read-only mailbox");
+        } else if locked {
+            self.untagged(&format!("OK [PERMANENTFLAGS ({system} {keywords})] Flags permitted"));
         } else {
             self.untagged(&format!("OK [PERMANENTFLAGS ({system} {keywords} \\*)] Flags permitted"));
         }
@@ -1080,6 +1083,18 @@ impl Connection {
         let sel = self.selected.as_mut().expect("selected");
         if sel.read_only {
             return no("Mailbox is read-only");
+        }
+        if !matches!(mode, Mode::Remove) {
+            let inner = store.lock();
+            if inner.keywords_locked {
+                let known = |k: &String| {
+                    DEFAULT_KEYWORDS.contains(&k.as_str())
+                        || inner.mailbox(user, &sel.name).is_some_and(|m| m.messages.iter().any(|msg| msg.has_flag(k)))
+                };
+                if let Some(k) = flags.iter().find(|f| !f.starts_with('\\') && !known(f)) {
+                    return no(format!("[CANNOT] Keyword {k} cannot be stored"));
+                }
+            }
         }
         let mut changed_any = false;
         for (seq, msg_uid) in sel.targets(&set, uid) {

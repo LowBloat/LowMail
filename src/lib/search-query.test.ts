@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { en } from "./i18n/en";
 import { pt } from "./i18n/pt";
 import {
+	OPERATORS,
 	OPERATOR_HINTS,
 	VALUE_HINTS,
 	ageDate,
@@ -356,7 +357,7 @@ describe("suggest", () => {
 		expect(labels("o")).toEqual(["on:", "older_than:"]);
 		expect(labels("-su")).toEqual(["subject:"]);
 		expect(labels("")).toEqual([]);
-		expect(labels("", 0, true)).toHaveLength(15);
+		expect(labels("", 0, true)).toHaveLength(OPERATORS.length);
 		expect(labels("zz")).toEqual([]);
 		expect(labels('"quoted')).toEqual([]);
 	});
@@ -401,5 +402,32 @@ describe("suggest", () => {
 		const keys = [...Object.values(OPERATOR_HINTS), ...Object.values(VALUE_HINTS)];
 		expect(keys.filter((k) => !(k in pt))).toEqual([]);
 		expect(keys.filter((k) => !(k in en))).toEqual([]);
+	});
+});
+
+describe("label:", () => {
+	const defs = [
+		{ name: "Trabalho", keyword: "$label_trabalho" },
+		{ name: "Casa nova", keyword: "$label_casa_nova" },
+	];
+
+	test("names resolve to keywords, any case; keywords work too", () => {
+		expect(parseQuery("label:trabalho", new Date(), defs).query).toEqual({ kind: "keyword", value: "$label_trabalho" });
+		expect(parseQuery('-label:"casa nova" from:ana', new Date(), defs).query).toEqual({
+			kind: "and",
+			terms: [{ kind: "not", term: { kind: "keyword", value: "$label_casa_nova" } }, { kind: "from", value: "ana" }],
+		});
+		expect(parseQuery("label:$label_trabalho", new Date(), defs).query).toEqual({ kind: "keyword", value: "$label_trabalho" });
+	});
+
+	test("an unknown label is a mistake", () => {
+		expect(parseQuery("label:nada", new Date(), defs).errors).toEqual([{ code: "noLabel", term: "label:nada" }]);
+		expect(parseQuery("label:", new Date(), defs).errors[0].code).toBe("missingValue");
+	});
+
+	test("suggestions list the labels, quoted when needed", () => {
+		const s = suggest("label:ca", 8, { folders: [], labels: defs.map((d) => d.name) });
+		expect(s.items.map((i) => i.insert)).toEqual(['label:"Casa nova" ']);
+		expect(suggest("lab", 3, { folders: [] }).items.map((i) => i.insert)).toEqual(["label:"]);
 	});
 });

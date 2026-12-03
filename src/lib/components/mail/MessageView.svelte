@@ -28,6 +28,9 @@
 		Link2Off,
 		ShieldAlert,
 		Undo2,
+		AlarmClock,
+		AlarmClockOff,
+		Tag,
 	} from "@lucide/svelte";
 	import { call, isDesktop, openAttachment, saveAttachment, saveMessage } from "../../api";
 	import { app } from "../../state/app.svelte";
@@ -42,6 +45,9 @@
 	import InviteCard from "./InviteCard.svelte";
 	import { printMessage } from "../../print";
 	import { quoteValue } from "../../search-query";
+	import { labels } from "../../state/labels.svelte";
+	import LabelChips from "./LabelChips.svelte";
+	import SnoozeHint from "./SnoozeHint.svelte";
 
 	let { back = false }: { back?: boolean } = $props();
 
@@ -59,6 +65,8 @@
 	);
 	const unsubscribe = $derived(m?.unsubscribeInfo ?? null);
 	let unsubscribeOpen = $state(false);
+	/** The list row of the open message: its snooze mark (labels-snooze-schedule). */
+	const openRow = $derived(m ? mail.rows.get(keyOf(m.folder, m.uid)) : undefined);
 
 	$effect(() => {
 		void mail.open;
@@ -211,6 +219,12 @@
 				<DropdownMenuItem onclick={() => ref && compose.open("forwardAttachment", ref)}>{t("action.forwardAttachment")}</DropdownMenuItem>
 			</DropdownMenu>
 			<span class="lm-spacer"></span>
+			<Tooltip content={`${t("labels.apply")} (L)`}><IconButton variant="text" size="sm" aria-label={t("labels.apply")} onclick={() => window.dispatchEvent(new CustomEvent("lm:labels"))}><Tag size={16} /></IconButton></Tooltip>
+			{#if inFolder?.role === "snoozed"}
+				<Tooltip content={t("snooze.unsnooze")}><IconButton variant="text" size="sm" aria-label={t("snooze.unsnooze")} onclick={() => mail.unsnooze()}><AlarmClockOff size={16} /></IconButton></Tooltip>
+			{:else}
+				<Tooltip content={`${t("snooze.menu")} (B)`}><IconButton variant="text" size="sm" aria-label={t("snooze.menu")} onclick={() => window.dispatchEvent(new CustomEvent("lm:snooze"))}><AlarmClock size={16} /></IconButton></Tooltip>
+			{/if}
 			<Tooltip content={`${t("action.archive")} (E)`}><IconButton variant="text" size="sm" aria-label={t("action.archive")} onclick={() => mail.archive()}><Archive size={16} /></IconButton></Tooltip>
 			{#if inFolder?.role === "junk"}
 				<Tooltip content={t("action.notJunk")}><IconButton variant="text" size="sm" aria-label={t("action.notJunk")} onclick={() => mail.junk(false)}><MailCheck size={16} /></IconButton></Tooltip>
@@ -251,6 +265,12 @@
 						<Flag size={17} />
 					</button>
 				</div>
+				{#if labels.of(m.flags.keywords).length || openRow?.snooze}
+					<div class="lm-reader__marks">
+						<LabelChips keywords={m.flags.keywords} />
+						{#if openRow}<SnoozeHint message={openRow} long />{/if}
+					</div>
+				{/if}
 				<div class="lm-reader__sender">
 					<Avatar size="md" fallback={initials(m.from[0])} alt="" decorative />
 					<div class="lm-reader__who">
@@ -490,6 +510,13 @@
 		display: flex;
 		align-items: flex-start;
 		gap: var(--ca-space-3-5);
+	}
+	.lm-reader__marks {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--ca-space-2-5);
+		margin-top: var(--ca-space-2);
 	}
 	.lm-reader__subject h1 {
 		flex: 1;
