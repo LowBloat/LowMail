@@ -85,7 +85,7 @@ async fn healthcheck() -> anyhow::Result<()> {
 
 #[cfg(feature = "demo")]
 async fn demo() -> anyhow::Result<()> {
-    let mail = lowmail_testserver::start(lowmail_testserver::Config::default()).await?;
+    let mail = lowmail_testserver::start(demo_mail_config()?).await?;
     let set = |k: &str, v: String| {
         if std::env::var(format!("LOWMAIL_{k}")).is_err() {
             // SAFETY: single-threaded at this point of start-up for these variables.
@@ -107,6 +107,23 @@ async fn demo() -> anyhow::Result<()> {
     let result = serve(Config::from_env()?).await;
     mail.shutdown().await;
     result
+}
+
+/// The demo mail server's ports: `LOWMAIL_DEMO_IMAP_PORT`, `LOWMAIL_DEMO_SMTP_PORT`
+/// and `LOWMAIL_DEMO_SIEVE_PORT` (0 picks a free port), else 1143, 1025 and 4190.
+#[cfg(feature = "demo")]
+fn demo_mail_config() -> anyhow::Result<lowmail_testserver::Config> {
+    let mut config = lowmail_testserver::Config::default();
+    let port = |name: &str, default: u16| -> anyhow::Result<u16> {
+        match std::env::var(format!("LOWMAIL_DEMO_{name}_PORT")).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+            Some(v) => v.parse().with_context(|| format!("LOWMAIL_DEMO_{name}_PORT is not a port number")),
+            None => Ok(default),
+        }
+    };
+    config.imap_port = port("IMAP", config.imap_port)?;
+    config.smtp_port = port("SMTP", config.smtp_port)?;
+    config.sieve_port = port("SIEVE", config.sieve_port)?;
+    Ok(config)
 }
 
 #[cfg(not(feature = "demo"))]

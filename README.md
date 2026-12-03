@@ -160,7 +160,7 @@ bun run dev        # interface with hot reload on http://127.0.0.1:1430 (proxies
 bun run tauri dev  # desktop app
 ```
 
-Demo accounts: `alice@lowmail.test` / `alice` and `bob@lowmail.test` / `bob` (the demo server listens on IMAP 1143, SMTP 1025 and ManageSieve 4190 without TLS, so the desktop app can use it too).
+Demo accounts: `alice@lowmail.test` / `alice` and `bob@lowmail.test` / `bob` (the demo server listens on IMAP 1143, SMTP 1025 and ManageSieve 4190 without TLS, so the desktop app can use it too; `LOWMAIL_DEMO_IMAP_PORT`, `LOWMAIL_DEMO_SMTP_PORT` and `LOWMAIL_DEMO_SIEVE_PORT` change them, `0` picks a free port).
 
 Checks:
 
@@ -170,6 +170,14 @@ cargo clippy --workspace --all-targets
 bun run check              # svelte-check
 bun run lint:ui            # design system guard (@codeatlasdev/ui tokens, no raw colors or sizes)
 bun test src               # translations complete in both languages
+```
+
+Browser tests (Playwright, in `e2e/`) sign in, read, reply, send with attachments, search, move, flag, change settings, add contacts and filter rules in the webmail, against a fresh `lowmail demo` on port 18480 (mail server on 11143, 11025 and 14190):
+
+```sh
+bun run build
+bunx playwright install chromium   # once; or E2E_CHANNEL=chrome / msedge to use an installed browser
+bun run e2e                        # builds the server with --features demo first
 ```
 
 ## License

@@ -20,6 +20,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "lint:ui": "codeatlas-ui lint",
     "test": "bun test src",
+    "e2e": "playwright test",
     "tauri": "tauri",
     "server": "cargo run -p lowmail-server --features demo -- demo"
   },
@@ -42,6 +43,7 @@
     "@tiptap/starter-kit": "^3"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@tauri-apps/cli": "^2.12.4",
     "@tsconfig/svelte": "^5.0.8",

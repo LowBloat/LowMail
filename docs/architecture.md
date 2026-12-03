@@ -78,4 +78,4 @@ The rules are kept as JSON inside the Sieve script LowMail writes (`# lowmail:<b
 
 ## Tests
 
-`lowmail-testserver` is a real IMAP4rev1/SMTP/ManageSieve server in memory (SORT, IDLE, UIDPLUS, MOVE, SPECIAL-USE, QUOTA, LITERAL+), seeded with varied messages. The engine's end-to-end tests (`crates/lowmail-core/tests/e2e.rs`) and the web server's HTTP tests (`crates/lowmail-server/tests/http.rs`) run against it, and `lowmail demo` uses it for local development.
+`lowmail-testserver` is a real IMAP4rev1/SMTP/ManageSieve server in memory (SORT, IDLE, UIDPLUS, MOVE, SPECIAL-USE, QUOTA, LITERAL+), seeded with varied messages. The engine's end-to-end tests (`crates/lowmail-core/tests/e2e.rs`) and the web server's HTTP tests (`crates/lowmail-server/tests/http.rs`) run against it, and `lowmail demo` uses it for local development. The Playwright suite (`e2e/`, `bun run e2e`) drives the real webmail in a browser against `lowmail demo` started on its own ports with an empty data folder.
