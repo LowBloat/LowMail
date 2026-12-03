@@ -6,9 +6,10 @@ import { toast } from "@codeatlasdev/ui";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { call, listen } from "../api";
 import { errorText, t } from "../i18n/index.svelte";
-import { displayName } from "../format";
+import { displayName, folderLabel } from "../format";
 import { notify } from "../notify";
-import type { Filter, Folder, FolderCount, MailEvent, Message, MessagePage, MessageSummary, Sort } from "../types";
+import { parseQuery, resolveFolder, type FolderLike, type QueryError } from "../search-query";
+import type { Filter, Folder, FolderCount, MailEvent, Message, MessagePage, MessageSummary, SearchScope, Sort } from "../types";
 import { app } from "./app.svelte";
 import { confirm } from "./dialogs.svelte";
 
@@ -24,7 +25,12 @@ export function emptyFilter(): Filter {
 }
 
 export function filterActive(f: Filter) {
-	return !!f.text.trim() || f.unread || f.flagged || f.answered || f.unanswered || !!f.since || !!f.before || !!f.larger;
+	return !!f.text.trim() || f.unread || f.flagged || f.answered || f.unanswered || !!f.since || !!f.before || !!f.larger || !!f.query;
+}
+
+/** Folders as the search language names them (`in:`). */
+export function searchFolders(folders: Folder[]): FolderLike[] {
+	return folders.filter((f) => f.selectable).map((f) => ({ path: f.path, name: f.name, displayPath: f.displayPath, role: f.role, label: folderLabel(f) }));
 }
 
 /** UIDs of `keys` grouped by folder. */
@@ -53,6 +59,8 @@ class MailState {
 	folder = $state("INBOX");
 	searchEverywhere = $state(false);
 	filter = $state<Filter>(emptyFilter());
+	/** The text of the search running now, operators included. */
+	query = $state("");
 	sort = $state<Sort>({ field: "date", descending: true });
 
 	keys = $state<RowKey[]>([]);
@@ -134,6 +142,7 @@ class MailState {
 		this.message = null;
 		this.focused = null;
 		this.filter = emptyFilter();
+		this.query = "";
 		this.searchEverywhere = false;
 	}
 
@@ -188,7 +197,10 @@ class MailState {
 	async openFolder(path: string, keepFilter = false) {
 		this.folder = path;
 		this.searchEverywhere = false;
-		if (!keepFilter) this.filter = emptyFilter();
+		if (!keepFilter) {
+			this.filter = emptyFilter();
+			this.query = "";
+		}
 		this.selected.clear();
 		this.anchor = null;
 		this.focused = null;
@@ -262,16 +274,42 @@ class MailState {
 		}
 	}
 
-	search(filter: Filter, everywhere = false) {
-		this.filter = filter;
-		this.searchEverywhere = everywhere;
+	/**
+	 * Runs the text of the search box (`search-query.ts`): `in:` picks the
+	 * folder or every folder, the rest becomes the filter. Text with mistakes
+	 * does not run; the mistakes are returned for the interface to show.
+	 */
+	runQuery(text: string, scope: SearchScope = this.filter.scope): QueryError[] {
+		const parsed = parseQuery(text);
+		const errors = [...parsed.errors];
+		let folder = this.folder || "INBOX";
+		if (parsed.folder !== null) {
+			const path = resolveFolder(parsed.folder, searchFolders(this.folders));
+			if (path) folder = path;
+			else errors.push({ code: "noFolder", term: `in:${parsed.folder}` });
+		}
+		if (errors.length) return errors;
+		const trimmed = text.trim();
+		if (!trimmed) {
+			this.clearSearch();
+			return [];
+		}
+		this.query = trimmed;
+		this.folder = folder;
+		this.searchEverywhere = parsed.everywhere;
+		this.filter = { ...emptyFilter(), scope, query: parsed.query };
 		this.selected.clear();
+		this.anchor = null;
+		this.focused = null;
 		this.closeMessage();
+		app.view = "mail";
 		void this.loadList();
+		return [];
 	}
 
 	clearSearch() {
 		this.filter = emptyFilter();
+		this.query = "";
 		this.searchEverywhere = false;
 		if (!this.folder) this.folder = "INBOX";
 		void this.loadList();

@@ -84,7 +84,8 @@ const rule = (id: string) => ruleFor(id, context);
 export async function searchMail(text?: string) {
 	go("mail");
 	if (compose.visible) compose.hide();
-	if (text !== undefined) mail.search({ ...mail.filter, text }, mail.searchEverywhere);
+	// The palette's text is a search-box query, operators included.
+	if (text !== undefined) mail.runQuery(text);
 	else if (mail.open && app.settings.layout === "list") mail.closeMessage();
 	await tick();
 	window.dispatchEvent(new CustomEvent("lm:search"));

@@ -101,6 +101,27 @@ export interface Filter {
 	since: string | null;
 	before: string | null;
 	larger: number | null;
+	/** Search operators of the search box, parsed by `search-query.ts`. */
+	query?: Query | null;
+}
+
+/** A search expression (model.rs `Query`). Dates are `YYYY-MM-DD`; `before`
+ * is exclusive, `after` inclusive; sizes in bytes. */
+export type Query =
+	| { kind: "and"; terms: Query[] }
+	| { kind: "or"; terms: Query[] }
+	| { kind: "not"; term: Query }
+	| { kind: "text" | "from" | "to" | "cc" | "subject" | "body"; value: string }
+	| { kind: "hasAttachment" | "unread" | "read" | "flagged" | "unflagged" | "answered" | "unanswered" }
+	| { kind: "before" | "after" | "on"; date: string }
+	| { kind: "larger" | "smaller"; bytes: number };
+
+/** A named search shown under the folders (model.rs `SavedSearch`). */
+export interface SavedSearch {
+	id: string;
+	name: string;
+	query: string;
+	scope: SearchScope;
 }
 
 export interface MessagePage {

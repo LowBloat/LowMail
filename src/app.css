@@ -86,6 +86,9 @@
 	--lm-folder-move-w: 150px;
 	--lm-host-min-w: 200px;
 	--lm-port-w: 110px;
+
+	/* search-operators: the autocomplete list of the search box */
+	--lm-suggest-max-h: min(50vh, 340px);
 }
 
 :root.dark {

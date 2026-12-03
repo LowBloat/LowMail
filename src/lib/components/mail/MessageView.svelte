@@ -40,6 +40,7 @@
 	import UnsubscribeDialog from "./UnsubscribeDialog.svelte";
 	import TrustBadge from "./TrustBadge.svelte";
 	import { printMessage } from "../../print";
+	import { quoteValue } from "../../search-query";
 
 	let { back = false }: { back?: boolean } = $props();
 
@@ -137,7 +138,7 @@
 	}
 
 	function searchFrom(a: Address) {
-		mail.search({ ...$state.snapshot(mail.filter), text: a.email, scope: "from" }, true);
+		mail.runQuery(`from:${quoteValue(a.email)} in:all`);
 	}
 
 	function warningText(w: TrustWarning): string {

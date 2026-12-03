@@ -80,7 +80,7 @@ async fn watch_inbox(
             last_counts = Instant::now();
         }
         let changed = if conn.caps.has("IDLE") {
-            let Conn { session, caps, selected, last_used } = conn;
+            let Conn { session, caps, selected, last_used, verdicts } = conn;
             let mut handle = session.idle();
             handle.init().await?;
             let outcome = {
@@ -91,7 +91,7 @@ async fn watch_inbox(
                 }
             };
             let session = handle.done().await?;
-            conn = Conn { session, caps, selected, last_used };
+            conn = Conn { session, caps, selected, last_used, verdicts };
             match outcome {
                 None => {
                     conn.logout().await;

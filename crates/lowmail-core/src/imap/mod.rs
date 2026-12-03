@@ -7,7 +7,7 @@ mod messages;
 mod search;
 pub mod watch;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -21,7 +21,7 @@ use crate::model::{AccountConfig, Security};
 use crate::net::{self, MailStream};
 
 pub use folders::{FolderList, child_path};
-pub use search::build_criteria;
+pub use search::{build_criteria, validate as validate_query};
 
 pub type Session = async_imap::Session<MailStream>;
 
@@ -59,12 +59,50 @@ pub struct Selected {
     pub read_only: bool,
 }
 
+/// Whether messages have files attached, by folder, UIDVALIDITY and UID (a
+/// message under one UID never changes), shared by an account's connections
+/// so `has:attachment` checks each message's BODYSTRUCTURE once.
+#[derive(Default)]
+pub struct Verdicts {
+    folders: HashMap<String, (u32, HashMap<u32, bool>)>,
+    len: usize,
+}
+
+/// Most verdicts kept; beyond that the cache starts over.
+const MAX_VERDICTS: usize = 200_000;
+
+impl Verdicts {
+    pub fn get(&self, folder: &str, uid_validity: u32, uid: u32) -> Option<bool> {
+        self.folders.get(folder).filter(|(v, _)| *v == uid_validity && uid_validity != 0).and_then(|(_, m)| m.get(&uid).copied())
+    }
+
+    pub fn put(&mut self, folder: &str, uid_validity: u32, uid: u32, files: bool) {
+        if uid_validity == 0 {
+            return;
+        }
+        if self.len >= MAX_VERDICTS {
+            self.folders.clear();
+            self.len = 0;
+        }
+        let entry = self.folders.entry(folder.to_string()).or_insert_with(|| (uid_validity, HashMap::new()));
+        if entry.0 != uid_validity {
+            self.len -= entry.1.len();
+            *entry = (uid_validity, HashMap::new());
+        }
+        if entry.1.insert(uid, files).is_none() {
+            self.len += 1;
+        }
+    }
+}
+
 /// One signed-in IMAP connection.
 pub struct Conn {
     pub session: Session,
     pub caps: Caps,
     pub selected: Option<Selected>,
     last_used: Instant,
+    /// The account's attachment verdicts (see [`Verdicts`]).
+    verdicts: Arc<Mutex<Verdicts>>,
 }
 
 impl Conn {
@@ -102,7 +140,7 @@ impl Conn {
                 return Err(Error::new(ErrorKind::Auth, "Wrong user name or password.").with_detail(detail));
             }
         };
-        let mut conn = Conn { session, caps: Caps::default(), selected: None, last_used: Instant::now() };
+        let mut conn = Conn { session, caps: Caps::default(), selected: None, last_used: Instant::now(), verdicts: Arc::default() };
         conn.refresh_caps().await?;
         if conn.caps.has("ID") {
             // Some servers (and their logs) like to know the client.
@@ -329,6 +367,7 @@ pub struct Pool {
     idle: Mutex<Vec<Conn>>,
     permits: Arc<Semaphore>,
     caps: Mutex<Option<Caps>>,
+    verdicts: Arc<Mutex<Verdicts>>,
 }
 
 impl Pool {
@@ -339,6 +378,7 @@ impl Pool {
             idle: Mutex::new(Vec::new()),
             permits: Arc::new(Semaphore::new(size.max(1))),
             caps: Mutex::new(None),
+            verdicts: Arc::default(),
         })
     }
 
@@ -380,7 +420,8 @@ impl Pool {
             }
             return Ok(Pooled { conn: Some(conn), pool: self.clone(), _permit: permit, broken: false });
         }
-        let conn = Conn::open(&self.account, &self.password).await?;
+        let mut conn = Conn::open(&self.account, &self.password).await?;
+        conn.verdicts = self.verdicts.clone();
         *self.caps.lock() = Some(conn.caps.clone());
         Ok(Pooled { conn: Some(conn), pool: self.clone(), _permit: permit, broken: false })
     }
@@ -415,5 +456,32 @@ impl Drop for Pooled {
             conn.last_used = Instant::now();
             self.pool.idle.lock().push(conn);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verdicts_follow_uidvalidity() {
+        let mut v = Verdicts::default();
+        v.put("INBOX", 7, 1, true);
+        v.put("INBOX", 7, 2, false);
+        v.put("INBOX", 7, 2, false);
+        assert_eq!((v.get("INBOX", 7, 1), v.get("INBOX", 7, 2), v.get("INBOX", 7, 3)), (Some(true), Some(false), None));
+        assert_eq!(v.len, 2);
+        // Another UIDVALIDITY: the old verdicts no longer apply.
+        assert_eq!(v.get("INBOX", 8, 1), None);
+        v.put("INBOX", 8, 5, true);
+        assert_eq!((v.get("INBOX", 7, 1), v.get("INBOX", 8, 5), v.len), (None, Some(true), 1));
+        // Servers without UIDVALIDITY are not cached.
+        v.put("Sent", 0, 1, true);
+        assert_eq!(v.get("Sent", 0, 1), None);
+        // Bounded.
+        for uid in 0..(MAX_VERDICTS as u32 + 10) {
+            v.put("Big", 1, uid, false);
+        }
+        assert!(v.len <= MAX_VERDICTS);
     }
 }

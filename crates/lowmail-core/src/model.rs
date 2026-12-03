@@ -214,6 +214,10 @@ pub struct Filter {
     /// Size in bytes.
     #[serde(default)]
     pub larger: Option<u32>,
+    /// Search operators typed in the search box (`from:ana -is:read`),
+    /// parsed by the interface; ANDed with the fields above.
+    #[serde(default)]
+    pub query: Option<Query>,
 }
 
 impl Filter {
@@ -226,7 +230,81 @@ impl Filter {
             && self.since.is_none()
             && self.before.is_none()
             && self.larger.is_none()
+            && self.query.is_none()
     }
+}
+
+/// A search expression: any combination of terms with AND, OR and NOT.
+/// Built by `src/lib/search-query.ts` from the text of the search box.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Query {
+    And {
+        terms: Vec<Query>,
+    },
+    Or {
+        terms: Vec<Query>,
+    },
+    Not {
+        term: Box<Query>,
+    },
+    /// Words without an operator, matched in the filter's `scope`.
+    Text {
+        value: String,
+    },
+    From {
+        value: String,
+    },
+    To {
+        value: String,
+    },
+    Cc {
+        value: String,
+    },
+    Subject {
+        value: String,
+    },
+    Body {
+        value: String,
+    },
+    /// Has files attached (the paperclip of the list).
+    HasAttachment,
+    Unread,
+    Read,
+    Flagged,
+    Unflagged,
+    Answered,
+    Unanswered,
+    /// Dates as `YYYY-MM-DD`. `before` is exclusive, `after` inclusive.
+    Before {
+        date: String,
+    },
+    After {
+        date: String,
+    },
+    On {
+        date: String,
+    },
+    /// Sizes in bytes.
+    Larger {
+        bytes: u64,
+    },
+    Smaller {
+        bytes: u64,
+    },
+}
+
+/// A search the user named, shown under the folders.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedSearch {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    /// The text of the search box, operators included.
+    pub query: String,
+    #[serde(default)]
+    pub scope: SearchScope,
 }
 
 #[derive(Debug, Clone, Serialize)]

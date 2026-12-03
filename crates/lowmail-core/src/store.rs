@@ -8,11 +8,15 @@ use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::{Error, Result};
-use crate::model::{AccountConfig, Address, Contact, Identity};
+use crate::model::{AccountConfig, Address, Contact, Identity, SavedSearch};
 
 pub struct Store {
     db: Mutex<Connection>,
 }
+
+/// The kv key of the saved searches (next to `settings`).
+const SAVED_SEARCHES: &str = "savedSearches";
+const MAX_SAVED_SEARCHES: usize = 100;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS kv (
@@ -91,6 +95,73 @@ impl Store {
             params![owner, key, value.to_string()],
         )?;
         Ok(())
+    }
+
+    /// Reads, changes and writes one value under a single lock, so two
+    /// changes at the same time do not lose one another.
+    fn update_value<T, R>(&self, owner: &str, key: &str, change: impl FnOnce(&mut T) -> Result<R>) -> Result<R>
+    where
+        T: serde::de::DeserializeOwned + serde::Serialize + Default,
+    {
+        let db = self.db.lock();
+        let text: Option<String> =
+            db.query_row("SELECT value FROM kv WHERE owner = ?1 AND key = ?2", params![owner, key], |r| r.get(0)).optional()?;
+        let mut value: T = text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let out = change(&mut value)?;
+        db.execute(
+            "INSERT INTO kv (owner, key, value) VALUES (?1, ?2, ?3)
+             ON CONFLICT (owner, key) DO UPDATE SET value = excluded.value",
+            params![owner, key, serde_json::to_string(&value)?],
+        )?;
+        Ok(out)
+    }
+
+    // ---- saved searches ----------------------------------------------------
+
+    pub fn saved_searches(&self, owner: &str) -> Result<Vec<SavedSearch>> {
+        Ok(self.get_value(owner, SAVED_SEARCHES)?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
+    }
+
+    /// Adds a saved search, or replaces the one with the same id (rename).
+    pub fn save_search(&self, owner: &str, mut search: SavedSearch) -> Result<SavedSearch> {
+        search.name = search.name.trim().to_string();
+        search.query = search.query.trim().to_string();
+        if search.name.is_empty() {
+            return Err(Error::invalid("Give the search a name."));
+        }
+        if search.name.chars().count() > 100 {
+            return Err(Error::invalid("The name is too long."));
+        }
+        if search.query.is_empty() {
+            return Err(Error::invalid("The search is empty."));
+        }
+        if search.query.len() > 2000 {
+            return Err(Error::invalid("The search is too long."));
+        }
+        self.update_value(owner, SAVED_SEARCHES, |list: &mut Vec<SavedSearch>| {
+            let name = search.name.to_lowercase();
+            if list.iter().any(|s| s.id != search.id && s.name.to_lowercase() == name) {
+                return Err(Error::invalid("A saved search with this name already exists."));
+            }
+            match list.iter_mut().find(|s| !search.id.is_empty() && s.id == search.id) {
+                Some(existing) => *existing = search.clone(),
+                None => {
+                    if list.len() >= MAX_SAVED_SEARCHES {
+                        return Err(Error::invalid(format!("Keep at most {MAX_SAVED_SEARCHES} saved searches.")));
+                    }
+                    search.id = uuid::Uuid::new_v4().to_string();
+                    list.push(search.clone());
+                }
+            }
+            Ok(search)
+        })
+    }
+
+    pub fn delete_search(&self, owner: &str, id: &str) -> Result<()> {
+        self.update_value(owner, SAVED_SEARCHES, |list: &mut Vec<SavedSearch>| {
+            list.retain(|s| s.id != id);
+            Ok(())
+        })
     }
 
     // ---- identities --------------------------------------------------------
@@ -461,6 +532,39 @@ mod tests {
         assert!(again >= at);
         s.delete_account("me").unwrap();
         assert_eq!(s.unsubscribed_at("me", "list:news.example").unwrap(), None);
+    }
+
+    #[test]
+    fn saved_searches() {
+        let s = Store::memory().unwrap();
+        assert!(s.saved_searches("me").unwrap().is_empty());
+        let search = |name: &str, query: &str| SavedSearch {
+            id: String::new(),
+            name: name.into(),
+            query: query.into(),
+            scope: crate::model::SearchScope::Headers,
+        };
+        let a = s.save_search("me", search(" Clientes ", "from:cliente is:unread")).unwrap();
+        assert!(!a.id.is_empty());
+        assert_eq!(a.name, "Clientes");
+        let b = s.save_search("me", search("Grandes", "larger:5M")).unwrap();
+        assert_eq!(s.saved_searches("me").unwrap().len(), 2);
+        assert!(s.saved_searches("other").unwrap().is_empty());
+        // Names are unique, ignoring case; renaming keeps the id and position.
+        assert!(s.save_search("me", search("clientes", "x")).is_err());
+        let renamed = s.save_search("me", SavedSearch { name: "Clientes VIP".into(), ..a.clone() }).unwrap();
+        assert_eq!(renamed.id, a.id);
+        let list = s.saved_searches("me").unwrap();
+        assert_eq!(list[0].name, "Clientes VIP");
+        assert_eq!(list[0].query, "from:cliente is:unread");
+        assert!(s.save_search("me", search("", "x")).is_err());
+        assert!(s.save_search("me", search("Vazia", "   ")).is_err());
+        s.delete_search("me", &b.id).unwrap();
+        assert_eq!(s.saved_searches("me").unwrap(), vec![renamed]);
+        // The settings next to them are untouched.
+        s.set_value("me", "settings", &serde_json::json!({ "density": "compact" })).unwrap();
+        s.delete_search("me", "missing").unwrap();
+        assert_eq!(s.get_value("me", "settings").unwrap().unwrap()["density"], "compact");
     }
 
     #[test]
