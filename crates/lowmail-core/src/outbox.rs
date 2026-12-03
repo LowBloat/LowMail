@@ -37,7 +37,8 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(120);
 /// Drafts (with its `draft_ref`), when that worked.
 pub struct Failure {
     pub error: Error,
-    pub rescued: Option<Draft>,
+    /// Boxed: a `Draft` is large and travels in an `Err`.
+    pub rescued: Option<Box<Draft>>,
 }
 
 pub type Delivered = std::result::Result<SendResult, Failure>;
@@ -212,7 +213,7 @@ impl Outbox {
                 );
                 if let Some(entry) = self.0.entries.lock().get_mut(id) {
                     if let Some(rescued) = failure.rescued {
-                        entry.draft = rescued;
+                        entry.draft = *rescued;
                     }
                     entry.state = State::Failed { error: failure.error.clone(), saved_in_drafts, at: tokio::time::Instant::now() };
                 }
@@ -358,7 +359,7 @@ mod tests {
         let send = deliver(|d: Draft, _| async move {
             let mut rescued = d.clone();
             rescued.draft_ref = Some(MessageRef { folder: "Drafts".into(), uid: 42 });
-            Err(Failure { error: Error::new(ErrorKind::Network, "The server cannot be reached."), rescued: Some(rescued) })
+            Err(Failure { error: Error::new(ErrorKind::Network, "The server cannot be reached."), rescued: Some(Box::new(rescued)) })
         });
         let outbox = Outbox::new(send, events);
         let item = outbox.hold(draft("Falhou"), true, in_secs(5)).unwrap();

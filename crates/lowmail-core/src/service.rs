@@ -868,7 +868,7 @@ impl MailClient {
             Ok(result) => Ok(result),
             Err(error) => {
                 let rescued = match self.save_draft(draft).await {
-                    Ok(saved) => Some(saved),
+                    Ok(saved) => Some(Box::new(saved)),
                     Err(e) => {
                         tracing::warn!("unsent message not saved in Drafts: {}", e.detail.unwrap_or(e.message));
                         None
