@@ -55,6 +55,7 @@ macro_rules! with_conn {
         }
     }};
 }
+pub(crate) use with_conn;
 
 /// Raw messages kept in memory so switching between them is instant.
 const CACHE_BYTES: usize = 64 * 1024 * 1024;
@@ -197,6 +198,10 @@ impl MailClient {
         &self.store
     }
 
+    pub(crate) fn pool(&self) -> &Arc<Pool> {
+        &self.pool
+    }
+
     pub fn password(&self) -> &str {
         self.pool.password()
     }
@@ -268,7 +273,7 @@ impl MailClient {
     }
 
     /// The folder with `role`, created with a default name when missing.
-    async fn ensure_role(&self, role: FolderRole) -> Result<String> {
+    pub(crate) async fn ensure_role(&self, role: FolderRole) -> Result<String> {
         if let Some(path) = self.role_path(role).await? {
             return Ok(path);
         }
@@ -477,6 +482,7 @@ impl MailClient {
         if let Some(info) = message.unsubscribe_info.as_mut() {
             info.unsubscribed_at = self.store.unsubscribed_at(&self.owner, &info.list)?;
         }
+        self.annotate_invites(&mut message);
         if mark_seen && !message.summary.flags.seen {
             self.set_flags(folder, &[uid], &FlagChange { seen: Some(true), ..Default::default() }).await?;
             message.summary.flags.seen = true;
@@ -784,7 +790,7 @@ impl MailClient {
     /// connection the server dropped is retried once on a new one, after
     /// checking by Message-ID that the first try did not land, so the
     /// message is never stored twice.
-    async fn append_unique(&self, folder: &str, flags: &[&str], raw: &[u8], message_id: &str) -> Result<Option<u32>> {
+    pub(crate) async fn append_unique(&self, folder: &str, flags: &[&str], raw: &[u8], message_id: &str) -> Result<Option<u32>> {
         let mut retry = false;
         loop {
             let result = with_conn!(self.pool, false, |conn| {

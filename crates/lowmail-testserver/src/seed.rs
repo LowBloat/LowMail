@@ -382,6 +382,7 @@ impl Gen {
         mails.extend(self.special_headers());
         mails.extend(self.other_folders());
         mails.extend(self.trust_signals());
+        mails.extend(self.invitations());
         mails
     }
 
@@ -1319,6 +1320,187 @@ impl Gen {
             "<h1>Black Friday</h1><img src=\"https://img.lojaexemplo.example/black-friday.jpg\" width=\"600\" alt=\"Black Friday\"><p>Tudo pela metade até domingo.</p><p><a href=\"https://lojaexemplo.example/ofertas\">Ver ofertas</a></p><img src=\"https://u1234.ct.sendgrid.net/wf/open?upn=abc\" width=\"1\" height=\"1\" alt=\"\"><img src=\"https://lojaexemplo.example/px.gif?id=42\" style=\"display:none\" alt=\"\">",
         );
         mails.push(self.mail("INBOX", date, UNREAD, head + &html_part(&html)));
+        mails
+    }
+
+    /// Calendar invitations (iMIP): a request, a cancellation, an answer, an
+    /// all-day event, a recurring one and one in another time zone, for
+    /// events a few days ahead.
+    fn invitations(&self) -> Vec<Mail> {
+        let me = self.me_addr();
+        let mut mails = Vec::new();
+        let day = |days: i64| (self.now + Duration::days(days)).format("%Y%m%d").to_string();
+        let stamp = self.now.with_timezone(&Utc).format("%Y%m%dT%H%M%SZ").to_string();
+        let calendar = |method: &str, body: &str| {
+            let method_line = if method.is_empty() { String::new() } else { format!("METHOD:{method}\n") };
+            crlf(&format!(
+                "BEGIN:VCALENDAR\nPRODID:-//LowMail demo//EN\nVERSION:2.0\nCALSCALE:GREGORIAN\n{method_line}{body}END:VCALENDAR\n"
+            ))
+        };
+        let calendar_part = |method: &str, ics: &str| {
+            format!("Content-Type: text/calendar; charset=utf-8; method={method}\r\nContent-Transfer-Encoding: 8bit\r\n\r\n{ics}")
+        };
+        const SAO_PAULO: &str = "BEGIN:VTIMEZONE\nTZID:America/Sao_Paulo\nBEGIN:STANDARD\nTZOFFSETFROM:-0300\nTZOFFSETTO:-0300\nTZNAME:-03\nDTSTART:19700101T000000\nEND:STANDARD\nEND:VTIMEZONE\n";
+        const NEW_YORK: &str = "BEGIN:VTIMEZONE\nTZID:America/New_York\nBEGIN:DAYLIGHT\nTZOFFSETFROM:-0500\nTZOFFSETTO:-0400\nTZNAME:EDT\nDTSTART:19700308T020000\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU\nEND:DAYLIGHT\nBEGIN:STANDARD\nTZOFFSETFROM:-0400\nTZOFFSETTO:-0500\nTZNAME:EST\nDTSTART:19701101T020000\nRRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU\nEND:STANDARD\nEND:VTIMEZONE\n";
+
+        // An invitation to answer.
+        let date = self.at(1, 20);
+        let ics = calendar(
+            "REQUEST",
+            &format!(
+                "{SAO_PAULO}BEGIN:VEVENT\nUID:roadmap-q1.seed@acme.com.br\nSEQUENCE:0\nDTSTAMP:{stamp}\nDTSTART;TZID=America/Sao_Paulo:{}T140000\nDTEND;TZID=America/Sao_Paulo:{}T150000\nSUMMARY:Revisão do roadmap Q1\nLOCATION:Sala Atlas\\, 3º andar\nDESCRIPTION:Pauta:\\n- prioridades do Q1\\n- riscos\nORGANIZER;CN=Mariana Costa:mailto:mariana.costa@acme.com.br\nATTENDEE;CN=Mariana Costa;ROLE=CHAIR;PARTSTAT=ACCEPTED:mailto:mariana.costa@acme.com.br\nATTENDEE;CN={};ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{}\nATTENDEE;CN=Pedro Almeida;ROLE=OPT-PARTICIPANT;PARTSTAT=TENTATIVE:mailto:pedro.almeida@acme.com.br\nSTATUS:CONFIRMED\nEND:VEVENT\n",
+                day(3),
+                day(3),
+                self.me_name(),
+                self.me
+            ),
+        );
+        let head = self.head(
+            date,
+            &addr("Mariana Costa", "mariana.costa@acme.com.br"),
+            &me,
+            "Convite: Revisão do roadmap Q1",
+            "invite-request.seed@lowmail.test",
+            "",
+        );
+        let body = multipart(
+            "alternative",
+            "invite-request",
+            &[
+                qp_text_part("Mariana Costa convidou você para Revisão do roadmap Q1.\nSala Atlas, 3º andar.\n"),
+                calendar_part("REQUEST", &ics),
+            ],
+        );
+        mails.push(self.mail("INBOX", date, UNREAD, head + &body));
+
+        // A cancelled meeting.
+        let date = self.at(1, 80);
+        let ics = calendar(
+            "CANCEL",
+            &format!(
+                "BEGIN:VEVENT\nUID:fornecedores.seed@acme.com.br\nSEQUENCE:1\nDTSTAMP:{stamp}\nDTSTART:{}T150000Z\nDTEND:{}T163000Z\nSUMMARY:Almoço com fornecedores\nORGANIZER;CN=Pedro Almeida:mailto:pedro.almeida@acme.com.br\nATTENDEE;CN={};PARTSTAT=ACCEPTED:mailto:{}\nSTATUS:CANCELLED\nEND:VEVENT\n",
+                day(5),
+                day(5),
+                self.me_name(),
+                self.me
+            ),
+        );
+        let head = self.head(
+            date,
+            &addr("Pedro Almeida", "pedro.almeida@acme.com.br"),
+            &me,
+            "Cancelado: Almoço com fornecedores",
+            "invite-cancel.seed@lowmail.test",
+            "",
+        );
+        let body = multipart(
+            "alternative",
+            "invite-cancel",
+            &[qp_text_part("Pedro Almeida cancelou Almoço com fornecedores.\n"), calendar_part("CANCEL", &ics)],
+        );
+        mails.push(self.mail("INBOX", date, SEEN, head + &body));
+
+        // An answer to the user's own invitation.
+        let date = self.at(2, 40);
+        let ics = calendar(
+            "REPLY",
+            &format!(
+                "BEGIN:VEVENT\nUID:partnership-kickoff.seed@lowmail.test\nSEQUENCE:0\nDTSTAMP:{stamp}\nDTSTART:{}T180000Z\nDTEND:{}T190000Z\nSUMMARY:Partnership kickoff\nORGANIZER;CN={}:mailto:{}\nATTENDEE;CN=Sarah Johnson;PARTSTAT=ACCEPTED:mailto:sarah@northwind.example\nEND:VEVENT\n",
+                day(6),
+                day(6),
+                self.me_name(),
+                self.me
+            ),
+        );
+        let head = self.head(
+            date,
+            &addr("Sarah Johnson", "sarah@northwind.example"),
+            &me,
+            "Accepted: Partnership kickoff",
+            "invite-reply.seed@lowmail.test",
+            "",
+        );
+        let body = multipart(
+            "alternative",
+            "invite-reply",
+            &[text_part("Sarah Johnson has accepted this invitation.\n"), calendar_part("REPLY", &ics)],
+        );
+        mails.push(self.mail("INBOX", date, SEEN, head + &body));
+
+        // An all-day event sent as a file to add to a calendar.
+        let date = self.at(3, 15);
+        let ics = calendar(
+            "PUBLISH",
+            &format!(
+                "BEGIN:VEVENT\nUID:recesso.seed@acme.com.br\nDTSTAMP:{stamp}\nDTSTART;VALUE=DATE:{}\nDTEND;VALUE=DATE:{}\nSUMMARY:Recesso de fim de ano\nTRANSP:TRANSPARENT\nEND:VEVENT\n",
+                day(20),
+                day(22)
+            ),
+        );
+        let head = self.head(date, &addr("RH Acme", "rh@acme.com.br"), &me, "Recesso de fim de ano", "invite-allday.seed@lowmail.test", "");
+        let body = multipart(
+            "mixed",
+            "invite-allday",
+            &[
+                qp_text_part("Pessoal,\n\nSegue o recesso para adicionar à agenda.\n\nRH\n"),
+                attachment("text/calendar", "recesso.ics", ics.as_bytes()),
+            ],
+        );
+        mails.push(self.mail("INBOX", date, SEEN, head + &body));
+
+        // A recurring meeting.
+        let date = self.at(4, 60);
+        let ics = calendar(
+            "REQUEST",
+            &format!(
+                "{SAO_PAULO}BEGIN:VEVENT\nUID:daily.seed@acme.com.br\nSEQUENCE:0\nDTSTAMP:{stamp}\nDTSTART;TZID=America/Sao_Paulo:{}T093000\nDURATION:PT15M\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=24\nSUMMARY:Daily do time\nLOCATION:https://meet.acme.example/daily\nORGANIZER;CN=Gabriel Lima:mailto:gabriel.lima@acme.com.br\nATTENDEE;CN={};PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{}\nATTENDEE;CN=Fernanda Dias;PARTSTAT=ACCEPTED:mailto:fernanda.dias@acme.com.br\nEND:VEVENT\n",
+                day(2),
+                self.me_name(),
+                self.me
+            ),
+        );
+        let head = self.head(
+            date,
+            &addr("Gabriel Lima", "gabriel.lima@acme.com.br"),
+            &me,
+            "Convite: Daily do time",
+            "invite-recurring.seed@lowmail.test",
+            "",
+        );
+        let body = multipart(
+            "alternative",
+            "invite-recurring",
+            &[qp_text_part("Gabriel Lima convidou você para Daily do time.\n"), calendar_part("REQUEST", &ics)],
+        );
+        mails.push(self.mail("INBOX", date, SEEN, head + &body));
+
+        // An invitation in another time zone, also attached as a file.
+        let date = self.at(5, 30);
+        let ics = calendar(
+            "REQUEST",
+            &format!(
+                "{NEW_YORK}BEGIN:VEVENT\nUID:partner-sync.seed@fabrikam.example\nSEQUENCE:1\nDTSTAMP:{stamp}\nDTSTART;TZID=America/New_York:{}T100000\nDTEND;TZID=America/New_York:{}T110000\nSUMMARY:Partner sync\nLOCATION:Fabrikam HQ\\, New York\nORGANIZER;CN=Emily Chen:mailto:emily.chen@fabrikam.example\nATTENDEE;CN=Emily Chen;PARTSTAT=ACCEPTED:mailto:emily.chen@fabrikam.example\nATTENDEE;CN={};PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{}\nEND:VEVENT\n",
+                day(8),
+                day(8),
+                self.me_name(),
+                self.me
+            ),
+        );
+        let head = self.head(
+            date,
+            &addr("Emily Chen", "emily.chen@fabrikam.example"),
+            &me,
+            "Invitation: Partner sync",
+            "invite-timezone.seed@lowmail.test",
+            "",
+        );
+        let alternative = multipart(
+            "alternative",
+            "invite-tz-alt",
+            &[text_part("Emily Chen invited you to Partner sync (10:00 New York time).\n"), calendar_part("REQUEST", &ics)],
+        );
+        let body = multipart("mixed", "invite-tz", &[alternative, attachment("application/ics", "invite.ics", ics.as_bytes())]);
+        mails.push(self.mail("INBOX", date, UNREAD, head + &body));
         mails
     }
 }
