@@ -285,7 +285,7 @@ pub struct Message {
 }
 
 /// How the engine unsubscribes from a mailing list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UnsubscribeMethod {
     /// RFC 8058: the engine sends an HTTPS POST; nothing is opened.
@@ -319,10 +319,27 @@ pub struct UnsubscribeInfo {
     pub subject: Option<String>,
     /// The body of the e-mail, for `Mail` (may be empty).
     pub body: Option<String>,
+    /// The other ways the message offers, best first, for when the chosen
+    /// one fails (a refused or failed one-click, a failed e-mail).
+    pub alternatives: Vec<UnsubscribeOption>,
     /// The list: `list:<List-Id>`, else `from:<sender's address>`.
     pub list: String,
     /// When the user unsubscribed from this list, in milliseconds since the epoch.
     pub unsubscribed_at: Option<i64>,
+}
+
+/// One way to unsubscribe, with what the interface shows before using it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnsubscribeOption {
+    pub method: UnsubscribeMethod,
+    /// The host the request goes to, or the address the e-mail goes to.
+    pub target: String,
+    /// The page to open, for `Browser`.
+    pub url: Option<String>,
+    /// The subject and body of the e-mail, for `Mail`.
+    pub subject: Option<String>,
+    pub body: Option<String>,
 }
 
 /// What `messages.unsubscribe` did.

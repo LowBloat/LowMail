@@ -147,9 +147,20 @@ export interface UnsubscribeInfo {
 	/** Subject and body of the e-mail, for "mail": chosen by the message, so shown before sending. */
 	subject: string | null;
 	body: string | null;
+	/** The other ways the message offers, best first, for when the chosen one fails. */
+	alternatives: UnsubscribeOption[];
 	/** `list:<List-Id>` or `from:<sender address>`. */
 	list: string;
 	unsubscribedAt: number | null;
+}
+
+/** One way to unsubscribe, with what the dialog shows before using it. */
+export interface UnsubscribeOption {
+	method: UnsubscribeMethod;
+	target: string;
+	url: string | null;
+	subject: string | null;
+	body: string | null;
 }
 
 export interface UnsubscribeResult {

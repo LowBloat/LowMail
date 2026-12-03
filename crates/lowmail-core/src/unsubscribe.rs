@@ -19,7 +19,7 @@ use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::redirect;
 
 use crate::error::{Error, ErrorKind, Result};
-use crate::model::{Address, UnsubscribeInfo, UnsubscribeMethod};
+use crate::model::{Address, UnsubscribeInfo, UnsubscribeMethod, UnsubscribeOption};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -90,19 +90,29 @@ fn web_url(uri: &str) -> Option<Url> {
     Url::parse(uri).ok().filter(|u| matches!(u.scheme(), "https" | "http") && u.host_str().is_some_and(|h| !h.is_empty()))
 }
 
+/// Every way the message offers, best first: one-click when offered with an
+/// https URI, then the e-mail address, then the page. At most one of each.
+pub fn plans(header: &str, one_click: bool) -> Vec<Plan> {
+    let uris = uris(header);
+    let https = || uris.iter().filter(|u| has_scheme(u, "https:")).filter_map(|u| web_url(u));
+    let mut out = Vec::new();
+    if one_click && let Some(url) = https().next() {
+        out.push(Plan::OneClick { url });
+    }
+    if let Some(mail) = uris.iter().filter(|u| has_scheme(u, "mailto:")).find_map(|u| parse_mailto(u)) {
+        out.push(mail);
+    }
+    let http = uris.iter().filter(|u| has_scheme(u, "http:")).filter_map(|u| web_url(u));
+    if let Some(url) = https().chain(http).next() {
+        out.push(Plan::Browser { url: url.to_string() });
+    }
+    out
+}
+
 /// Picks the method: one-click when offered with an https URI, else the
 /// e-mail address, else the page.
 pub fn plan(header: &str, one_click: bool) -> Option<Plan> {
-    let uris = uris(header);
-    let https = || uris.iter().filter(|u| has_scheme(u, "https:")).filter_map(|u| web_url(u));
-    if one_click && let Some(url) = https().next() {
-        return Some(Plan::OneClick { url });
-    }
-    if let Some(mail) = uris.iter().filter(|u| has_scheme(u, "mailto:")).find_map(|u| parse_mailto(u)) {
-        return Some(mail);
-    }
-    let http = uris.iter().filter(|u| has_scheme(u, "http:")).filter_map(|u| web_url(u));
-    https().chain(http).next().map(|url| Plan::Browser { url: url.to_string() })
+    plans(header, one_click).into_iter().next()
 }
 
 /// `%XX` escapes decoded; `+` stays a plus sign, as RFC 6068 wants.
@@ -175,24 +185,36 @@ pub fn list_key(list_id: Option<&str>, from: &[Address]) -> Option<String> {
     (!local.is_empty() && !domain.is_empty()).then(|| format!("from:{email}"))
 }
 
-/// What the reading pane shows about unsubscribing, if the message offers it.
-pub fn info(header: Option<&str>, one_click: bool, list_id: Option<&str>, from: &[Address]) -> Option<UnsubscribeInfo> {
-    let plan = plan(header?, one_click)?;
-    let target = plan.target();
-    let list = list_key(list_id, from).unwrap_or_else(|| format!("target:{}", target.to_ascii_lowercase()));
-    let (subject, body) = match &plan {
+fn option(plan: &Plan) -> UnsubscribeOption {
+    let (subject, body) = match plan {
         Plan::Mail { subject, body, .. } => (Some(subject.clone()), Some(body.clone())),
         _ => (None, None),
     };
-    Some(UnsubscribeInfo {
+    UnsubscribeOption {
         method: plan.method(),
-        url: match &plan {
+        target: plan.target(),
+        url: match plan {
             Plan::Browser { url } => Some(url.clone()),
             _ => None,
         },
         subject,
         body,
-        target,
+    }
+}
+
+/// What the reading pane shows about unsubscribing, if the message offers
+/// it: the engine's choice, and the other ways to fall back on.
+pub fn info(header: Option<&str>, one_click: bool, list_id: Option<&str>, from: &[Address]) -> Option<UnsubscribeInfo> {
+    let plans = plans(header?, one_click);
+    let first = option(plans.first()?);
+    let list = list_key(list_id, from).unwrap_or_else(|| format!("target:{}", first.target.to_ascii_lowercase()));
+    Some(UnsubscribeInfo {
+        method: first.method,
+        url: first.url,
+        subject: first.subject,
+        body: first.body,
+        target: first.target,
+        alternatives: plans[1..].iter().map(option).collect(),
         list,
         unsubscribed_at: None,
     })
@@ -201,17 +223,18 @@ pub fn info(header: Option<&str>, one_click: bool, list_id: Option<&str>, from: 
 // ---- the one-click POST ---------------------------------------------------
 
 /// Which addresses the POST may reach. Only tests loosen it, to talk to a
-/// local plain-HTTP server.
+/// local server over plain HTTP or with a self-signed certificate (see
+/// `MailClient::allow_local_unsubscribe_for_tests`).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Guard {
     allow_http: bool,
     allow_private: bool,
+    accept_invalid_certs: bool,
 }
 
 impl Guard {
-    pub(crate) const STRICT: Guard = Guard { allow_http: false, allow_private: false };
-    #[cfg(test)]
-    pub(crate) const LOCAL_TEST: Guard = Guard { allow_http: true, allow_private: true };
+    pub(crate) const STRICT: Guard = Guard { allow_http: false, allow_private: false, accept_invalid_certs: false };
+    pub(crate) const LOCAL_TEST: Guard = Guard { allow_http: true, allow_private: true, accept_invalid_certs: true };
 }
 
 /// Why a request was not sent.
@@ -324,7 +347,11 @@ async fn allowed_addresses(
     host: &str,
     allow_private: bool,
 ) -> std::result::Result<Vec<SocketAddr>, Box<dyn std::error::Error + Send + Sync>> {
-    let found: Vec<SocketAddr> = tokio::net::lookup_host((host, 0)).await?.collect();
+    // The system resolver can block far longer than the request may take.
+    let found: Vec<SocketAddr> = tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::lookup_host((host, 0)))
+        .await
+        .map_err(|_| format!("looking up {host} took too long"))??
+        .collect();
     let allowed: Vec<SocketAddr> = found.iter().copied().filter(|a| allow_private || is_public_ip(a.ip())).collect();
     if allowed.is_empty() {
         if found.is_empty() {
@@ -392,16 +419,26 @@ fn http_error(e: reqwest::Error) -> Error {
     Error::new(ErrorKind::Network, message).with_detail(detail)
 }
 
-/// Sends the one-click unsubscribe POST (RFC 8058) and checks the answer.
+/// Sends the one-click unsubscribe POST (RFC 8058) and checks the answer,
+/// all of it (the name lookups included) within `TIMEOUT`.
 pub(crate) async fn post_one_click(url: &Url, guard: Guard) -> Result<()> {
+    match tokio::time::timeout(TIMEOUT, post_one_click_untimed(url, guard)).await {
+        Ok(result) => result,
+        Err(_) => Err(Error::new(ErrorKind::Network, "The sender's server did not answer in time.")
+            .with_detail(format!("no answer within {} s", TIMEOUT.as_secs()))),
+    }
+}
+
+async fn post_one_click_untimed(url: &Url, guard: Guard) -> Result<()> {
     check_url(url, guard)?;
-    // Checked here too for a clear error; the resolver enforces it.
+    // Checked here too for a clear error; the resolver enforces it (and
+    // looks the name up again, so an answer that changed is checked too).
     if let Some(host) = url.host_str().filter(|h| !h.starts_with('[') && h.parse::<IpAddr>().is_err())
         && let Err(e) = allowed_addresses(host, guard.allow_private).await
     {
         return Err(match find_refusal(e.as_ref()) {
             Some(r) => r.into(),
-            None => Error::new(ErrorKind::Network, format!("The server name {host} was not found.")).with_detail(e.to_string()),
+            None => Error::new(ErrorKind::Network, format!("The server name {host} could not be looked up.")).with_detail(e.to_string()),
         });
     }
     let response = client(guard)?
@@ -433,7 +470,7 @@ fn client(guard: Guard) -> Result<reqwest::Client> {
         }
     });
     reqwest::Client::builder()
-        .tls_backend_preconfigured((*crate::net::client_config(false)).clone())
+        .tls_backend_preconfigured((*crate::net::client_config(guard.accept_invalid_certs)).clone())
         .no_proxy()
         .redirect(policy)
         .referer(false)
@@ -480,6 +517,17 @@ mod tests {
         assert_eq!(plan("<http://a.example/u>, <https://b.example/u>", false), Some(Plan::Browser { url: "https://b.example/u".into() }));
         assert_eq!(plan("<ftp://x.example/u>, <javascript:alert(1)>", true), None);
         assert_eq!(plan("", true), None);
+        // Every way, best first, to fall back on when one fails.
+        assert_eq!(
+            plans(both, true),
+            vec![
+                Plan::OneClick { url: https("https://news.example/u/1") },
+                Plan::Mail { to: "leave@news.example".into(), subject: "unsubscribe".into(), body: String::new() },
+                Plan::Browser { url: "https://news.example/u/1".into() },
+            ]
+        );
+        assert_eq!(plans("<https://news.example/u/1>", true).len(), 2, "one-click, else the same page in the browser");
+        assert!(plans("<ftp://x.example/u>", true).is_empty());
         assert!(is_one_click(" list-unsubscribe=one-click "));
         assert!(!is_one_click("List-Unsubscribe=Maybe"));
     }
@@ -524,6 +572,14 @@ mod tests {
         assert_eq!(i.target, "leave@shop.example");
         assert_eq!(i.subject.as_deref(), Some("Stop"));
         assert_eq!(i.body.as_deref(), Some("Remove me"));
+        assert!(i.alternatives.is_empty());
+        // One-click keeps the e-mail and the page as fallbacks.
+        let i = info(Some("<mailto:leave@shop.example?subject=Stop>, <https://shop.example/u>"), true, None, &from).unwrap();
+        assert_eq!(i.method, UnsubscribeMethod::OneClick);
+        assert_eq!(i.alternatives.iter().map(|a| a.method).collect::<Vec<_>>(), [UnsubscribeMethod::Mail, UnsubscribeMethod::Browser]);
+        assert_eq!(i.alternatives[0].target, "leave@shop.example");
+        assert_eq!(i.alternatives[0].subject.as_deref(), Some("Stop"));
+        assert_eq!(i.alternatives[1].url.as_deref(), Some("https://shop.example/u"));
     }
 
     #[tokio::test]
@@ -544,7 +600,7 @@ mod tests {
         // Plain http allowed, private addresses not: the request skips the
         // pre-check in post_one_click, so only the client's resolver can
         // stop it (as for a redirect, or a DNS answer that changed).
-        let guard = Guard { allow_http: true, allow_private: false };
+        let guard = Guard { allow_http: true, allow_private: false, accept_invalid_certs: false };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let err = client(guard).unwrap().post(format!("http://localhost:{port}/u")).body(ONE_CLICK).send().await.unwrap_err();

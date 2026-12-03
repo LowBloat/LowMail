@@ -42,6 +42,7 @@
 	--lm-label-w: 64px;
 	--lm-menu-min-w: 140px;
 	--lm-notes-max-h: min(50vh, 420px);
+	--lm-preview-max-h: min(30vh, 240px);
 	--lm-popover-w: 320px;
 	--lm-form-w: 560px;
 

@@ -473,6 +473,140 @@ async fn unsubscribe_by_mail_is_sent_and_remembered() {
     let other = extra.replace("rust.lists.example", "go.lists.example");
     let uid = server.deliver("alice@lowmail.test", "INBOX", &list_mail("Lista Go", "g1@lists.example", &other), &[]);
     assert_eq!(c.message("INBOX", uid, false, false).await.unwrap().unsubscribe_info.unwrap().unsubscribed_at, None);
+
+    // With "Keep a copy in Sent" off, the e-mail goes out and Sent is left
+    // alone (the server may keep its own copy).
+    let other = other.replace("subject=bye%20now", "subject=sair%20do%20go");
+    let uid = server.deliver("alice@lowmail.test", "INBOX", &list_mail("Lista Go 2", "g2@lists.example", &other), &[]);
+    let before = server.outbound().len();
+    let result = dispatch(&c, "messages.unsubscribe", json!({ "folder": "INBOX", "uid": uid, "saveCopy": false })).await.unwrap();
+    assert_eq!(result["method"], "mail");
+    assert_eq!(server.outbound().len(), before + 1);
+    assert!(String::from_utf8_lossy(&server.outbound().last().unwrap().raw).contains("Subject: sair do go"));
+    let sent = c.list("Sent", 0, 20, &Sort::default(), &Filter::default()).await.unwrap();
+    assert!(!sent.items.iter().any(|s| s.subject == "sair do go"), "no copy in Sent");
+}
+
+/// An HTTPS server on localhost with a self-signed certificate: answers
+/// one request per connection with each of `answers` in turn, and hands
+/// back the request lines and bodies it read.
+async fn https_server(answers: Vec<&'static str>) -> (u16, tokio::task::JoinHandle<Vec<(String, String)>>) {
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let der = CertificateDer::from(cert.cert.der().to_vec());
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der()));
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![der], key)
+        .unwrap();
+    let tls = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let task = tokio::spawn(async move {
+        let mut seen = Vec::new();
+        for answer in answers {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut stream = tls.accept(tcp).await.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let head_end = loop {
+                let n = stream.read(&mut chunk).await.unwrap();
+                assert!(n > 0, "request ended early");
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break p;
+                }
+            };
+            let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+            let length: usize = head
+                .lines()
+                .filter_map(|l| l.split_once(':'))
+                .find(|(k, _)| k.trim().eq_ignore_ascii_case("content-length"))
+                .map(|(_, v)| v.trim().parse().unwrap())
+                .unwrap_or(0);
+            let mut body = buf[head_end + 4..].to_vec();
+            while body.len() < length {
+                let n = stream.read(&mut chunk).await.unwrap();
+                assert!(n > 0, "body ended early");
+                body.extend_from_slice(&chunk[..n]);
+            }
+            seen.push((head.lines().next().unwrap_or_default().to_string(), String::from_utf8_lossy(&body).to_string()));
+            stream.write_all(answer.as_bytes()).await.unwrap();
+            let _ = stream.shutdown().await;
+        }
+        seen
+    });
+    (port, task)
+}
+
+#[tokio::test]
+async fn unsubscribe_one_click_posts_and_falls_back() {
+    let (server, c) = setup().await;
+    // Production refuses localhost; the engine tests may reach it.
+    c.allow_local_unsubscribe_for_tests();
+    let (port, http) = https_server(vec![
+        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    ])
+    .await;
+
+    // One-click succeeds: the engine POSTs and remembers the list.
+    let extra = format!(
+        "List-Id: Semanal <semanal.local.example>\r\nList-Unsubscribe: <mailto:sair@lists.example>, <https://localhost:{port}/u/1?t=abc>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n"
+    );
+    let uid = server.deliver("alice@lowmail.test", "INBOX", &list_mail("Semanal", "s1@local.example", &extra), &[]);
+    let info = c.message("INBOX", uid, false, false).await.unwrap().unsubscribe_info.unwrap();
+    assert_eq!(info.method, UnsubscribeMethod::OneClick);
+    assert_eq!(info.target, "localhost");
+    assert_eq!(info.alternatives.iter().map(|a| a.method).collect::<Vec<_>>(), [UnsubscribeMethod::Mail, UnsubscribeMethod::Browser]);
+    let before = server.outbound().len();
+    let result = dispatch(&c, "messages.unsubscribe", json!({ "folder": "INBOX", "uid": uid })).await.unwrap();
+    assert_eq!(result["method"], "oneClick");
+    assert_eq!(result["target"], "localhost");
+    let at = result["unsubscribedAt"].as_i64().expect("remembered");
+    assert_eq!(server.outbound().len(), before, "no e-mail for one-click");
+    let later = server.deliver("alice@lowmail.test", "INBOX", &list_mail("Semanal 2", "s2@local.example", &extra), &[]);
+    assert_eq!(c.message("INBOX", later, false, false).await.unwrap().unsubscribe_info.unwrap().unsubscribed_at, Some(at));
+    assert_eq!(c.store().unsubscribed_at(c.owner(), "list:semanal.local.example").unwrap(), Some(at));
+
+    // One-click refused by the sender: nothing remembered, and the other
+    // ways the message offers still work.
+    let extra = extra.replace("semanal.local.example", "diario.local.example");
+    let uid = server.deliver("alice@lowmail.test", "INBOX", &list_mail("Diario", "d1@local.example", &extra), &[]);
+    let err = dispatch(&c, "messages.unsubscribe", json!({ "folder": "INBOX", "uid": uid })).await.unwrap_err();
+    assert_eq!(err.kind, lowmail_core::ErrorKind::Server, "{err:?}");
+    assert_eq!(c.store().unsubscribed_at(c.owner(), "list:diario.local.example").unwrap(), None);
+    let seen = http.await.unwrap();
+    assert_eq!(seen.len(), 2);
+    for (line, body) in &seen {
+        assert_eq!(line, "POST /u/1?t=abc HTTP/1.1");
+        assert_eq!(body, "List-Unsubscribe=One-Click");
+    }
+
+    let page = dispatch(&c, "messages.unsubscribe", json!({ "folder": "INBOX", "uid": uid, "method": "browser" })).await.unwrap();
+    assert_eq!(page["method"], "browser");
+    assert_eq!(page["url"], format!("https://localhost:{port}/u/1?t=abc"));
+    assert!(page["unsubscribedAt"].is_null());
+
+    let mail = dispatch(&c, "messages.unsubscribe", json!({ "folder": "INBOX", "uid": uid, "method": "mail" })).await.unwrap();
+    assert_eq!(mail["method"], "mail");
+    assert_eq!(mail["target"], "sair@lists.example");
+    assert_eq!(server.outbound().last().unwrap().rcpt, vec!["sair@lists.example".to_string()]);
+    assert_eq!(c.store().unsubscribed_at(c.owner(), "list:diario.local.example").unwrap(), mail["unsubscribedAt"].as_i64());
+
+    // A way the message does not offer is refused.
+    let page_only = server.deliver(
+        "alice@lowmail.test",
+        "INBOX",
+        &list_mail("Pagina", "p1@local.example", "List-Unsubscribe: <https://pages.example/u>\r\n"),
+        &[],
+    );
+    let err = dispatch(&c, "messages.unsubscribe", json!({ "folder": "INBOX", "uid": page_only, "method": "mail" })).await.unwrap_err();
+    assert_eq!(err.kind, lowmail_core::ErrorKind::Invalid);
 }
 
 #[tokio::test]

@@ -235,8 +235,20 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
             ok(())
         }
         "messages.unsubscribe" => {
-            let a: MessageArg = params(p)?;
-            ok(client.unsubscribe(&a.folder, a.uid).await?)
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct A {
+                folder: String,
+                uid: u32,
+                /// Another way the message offers, after the first one failed.
+                #[serde(default)]
+                method: Option<UnsubscribeMethod>,
+                /// The "Keep a copy in Sent" setting, for the e-mail.
+                #[serde(default = "yes")]
+                save_copy: bool,
+            }
+            let a: A = params(p)?;
+            ok(client.unsubscribe(&a.folder, a.uid, a.method, a.save_copy).await?)
         }
 
         // ---- composing ----
