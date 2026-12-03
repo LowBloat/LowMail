@@ -39,10 +39,22 @@ export const SHORTCUTS: ShortcutHelp[] = [
 	{ keys: ["?"], label: "shortcuts.help" },
 	// command-palette
 	{ keys: ["Ctrl+K"], label: "shortcuts.palette" },
-	{ keys: ["Ctrl+K"], label: "shortcuts.insertLink" },
 ];
 
 export { isPaletteKey, keepsCtrlK } from "./palette-keys";
+
+/** The compose editor's keys (handled by the editor itself). */
+export const EDITOR_SHORTCUTS: ShortcutHelp[] = [
+	{ keys: ["Ctrl+B", "Ctrl+I", "Ctrl+U"], label: "shortcuts.editorFormat" },
+	{ keys: ["Ctrl+Shift+X"], label: "shortcuts.editorStrike" },
+	{ keys: ["Ctrl+K"], label: "shortcuts.editorLink" },
+	{ keys: ["Ctrl+Shift+7", "Ctrl+Shift+8"], label: "shortcuts.editorLists" },
+	{ keys: ["Ctrl+]", "Ctrl+["], label: "shortcuts.editorIndent" },
+	{ keys: ["Ctrl+Shift+B"], label: "shortcuts.editorQuote" },
+	{ keys: ["Ctrl+Shift+L", "Ctrl+Shift+E", "Ctrl+Shift+R"], label: "shortcuts.editorAlign" },
+	{ keys: ["Ctrl+Z", "Ctrl+Y"], label: "shortcuts.editorUndo" },
+	{ keys: ["Ctrl+S"], label: "shortcuts.editorSave" },
+];
 
 function typing(target: EventTarget | null) {
 	const el = target as HTMLElement | null;

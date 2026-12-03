@@ -1,10 +1,26 @@
 <script lang="ts">
 	/**
-	 * Rich-text editor: an editable document inside a sandboxed frame, so
-	 * quoted mail keeps its look without restyling the app, and nothing pasted
-	 * can run. The toolbar drives it with editing commands.
+	 * Rich-text editor (Tiptap) inside a sandboxed frame of its own: quoted
+	 * mail keeps its look without restyling the app, the app's styles do not
+	 * restyle it, and nothing pasted can run or load (the frame has no
+	 * scripts and its own Content-Security-Policy). The editor's code loads
+	 * when the first editor opens.
 	 */
-	import { Popover, Tooltip } from "@codeatlasdev/ui";
+	import {
+		Button,
+		Dialog,
+		DropdownMenu,
+		DropdownMenuRadioGroup,
+		DropdownMenuRadioItem,
+		DropdownMenuSeparator,
+		Popover,
+		Row,
+		Stack,
+		TextField,
+		Tooltip,
+		colorScheme,
+	} from "@codeatlasdev/ui";
+	import { focusTextField } from "@codeatlasdev/ui/actions";
 	import {
 		AlignCenter,
 		AlignLeft,
@@ -24,9 +40,11 @@
 		Type,
 		Underline,
 	} from "@lucide/svelte";
+	import { IS_MAC, shortcutLabel } from "../../app-menu";
 	import { frameTheme } from "../../frame-theme";
-	import { isModKey, shortcutLabel } from "../../app-menu";
-	import { prompt } from "../../state/dialogs.svelte";
+	import { ROOT_ID, applyFrameTheme, frameShell, frameThemeCss } from "../../editor/frame";
+	import { normalizeLink } from "../../editor/html";
+	import type { Alignment, MailEditor, TextSize, ToolbarCommand, ToolbarState } from "../../editor/mail-editor";
 	import { t } from "../../i18n/index.svelte";
 
 	let {
@@ -36,266 +54,356 @@
 		minHeight = 240,
 		placeholder = "",
 		onkeydown,
+		onfiles,
+		label,
 	}: {
 		html: string;
+		/** Accessible name of the text (the message body by default). */
+		label?: string;
 		/** Bumped when `html` was replaced from outside and must be reloaded. */
 		version?: number;
 		onchange: (html: string) => void;
 		minHeight?: number;
 		placeholder?: string;
 		onkeydown?: (e: KeyboardEvent) => void;
+		/** Files other than images dropped on the body. */
+		onfiles?: (files: File[]) => void;
 	} = $props();
 
+	const COLORS = ["#171a17", "#4f584f", "#b42318", "#c2410c", "#a16207", "#247a48", "#4d7100", "#1f5fa8", "#6d3fa0", "#be185d"];
+	const URL_HINT = "https://";
+	const shell = frameShell();
+
 	let frame: HTMLIFrameElement | undefined = $state();
-	let doc: Document | null = null;
+	let frameDoc = $state.raw<Document | null>(null);
+	let editor: MailEditor | null = null;
+	let ready = $state(false);
+	let failed = $state(false);
+	let destroyed = false;
 	let loadedVersion = -1;
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	let colorsOpen = $state(false);
-	let sizesOpen = $state(false);
+	let changed = false;
+	let placeholderText = "";
 	let fileInput: HTMLInputElement | undefined = $state();
-	let states = $state<Record<string, boolean>>({});
+	let colorsOpen = $state(false);
+	let toolbar = $state<ToolbarState>({
+		bold: false,
+		italic: false,
+		underline: false,
+		strike: false,
+		bulletList: false,
+		orderedList: false,
+		blockquote: false,
+		link: false,
+		align: "left",
+		size: "normal",
+		color: null,
+		inPart: false,
+	});
+	const off = $derived(!ready || toolbar.inPart);
 
-	const COLORS = ["#171a17", "#4f584f", "#b42318", "#c2410c", "#a16207", "#247a48", "#4d7100", "#1f5fa8", "#6d3fa0", "#be185d"];
+	// Link dialog.
+	let linkOpen = $state(false);
+	let linkUrl = $state("");
+	let linkText = $state("");
+	let linkEditing = $state(false);
+	let linkNeedsText = $state(false);
+	let linkError = $state("");
+	let linkInput = $state<HTMLInputElement | null>(null);
 
-	// The message is written on white paper, as most readers will see it.
-	const paper = frameTheme("light");
-	const [padY, padX] = paper.pad.compact;
-	const shell = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob: https: http:; style-src 'unsafe-inline'"><style>
-html{background:white;color:${paper.text}}
-body{margin:0;padding:${padY} ${padX};min-height:calc(100vh - 2 * ${padY});font:${paper.font}/1.55 ${paper.family};outline:none;overflow-wrap:break-word}
-body:empty::before{content:attr(data-placeholder);color:${paper.hint}}
-img{max-width:100%;height:auto}
-p{margin:0 0 .6em}
-blockquote{margin:0 0 0 .8ex;padding-left:1ex;border-left:${paper.stroke} solid ${paper.quote}}
-.lm-signature{color:${paper.muted}}
-a{color:${paper.link}}
-</style></head><body></body></html>`;
+	$effect(() => {
+		placeholderText = placeholder;
+	});
+
+	// The editing surface follows the app's light or dark theme.
+	$effect(() => {
+		const dark = colorScheme.isDark;
+		if (!frameDoc) return;
+		applyFrameTheme(frameDoc, frameThemeCss(frameTheme(dark ? "dark" : "light"), frameTheme("light"), dark));
+	});
+
+	// A changed address clears the error shown for the previous one.
+	$effect(() => {
+		void linkUrl;
+		linkError = "";
+	});
+
+	$effect(() => {
+		const el = linkInput;
+		if (el && linkOpen) requestAnimationFrame(() => focusTextField(el));
+	});
+
+	function scheduleEmit() {
+		changed = true;
+		clearTimeout(timer);
+		timer = setTimeout(emit, 120);
+	}
 
 	function emit() {
 		clearTimeout(timer);
-		timer = setTimeout(() => {
-			if (doc) onchange(doc.body.innerHTML);
-		}, 120);
+		if (!editor || !changed) return;
+		changed = false;
+		onchange(editor.html());
 	}
 
-	function updateStates() {
-		if (!doc) return;
-		const q = (c: string) => {
-			try {
-				return doc!.queryCommandState(c);
-			} catch {
-				return false;
-			}
-		};
-		states = {
-			bold: q("bold"),
-			italic: q("italic"),
-			underline: q("underline"),
-			strikeThrough: q("strikeThrough"),
-			insertUnorderedList: q("insertUnorderedList"),
-			insertOrderedList: q("insertOrderedList"),
-		};
+	/** Ctrl+K (Cmd+K on macOS, where Ctrl+K deletes to the end of the line),
+	 * on any keyboard layout. Keys typed in the frame never reach the app's
+	 * window, so the command palette's Ctrl+K does not see this one. */
+	function isLinkKey(e: KeyboardEvent): boolean {
+		const mod = IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+		if (!mod || e.altKey || e.shiftKey || e.isComposing) return false;
+		return e.key.toLowerCase() === "k" || (e.code === "KeyK" && !/^[a-z]$/i.test(e.key));
 	}
 
-	function load() {
-		doc = frame?.contentDocument ?? null;
-		if (!doc) return;
-		doc.body.contentEditable = "true";
-		doc.body.spellcheck = true;
-		doc.body.dataset.placeholder = placeholder;
-		try {
-			doc.execCommand("styleWithCSS", false, "false");
-			doc.execCommand("defaultParagraphSeparator", false, "p");
-		} catch {
-			// Older engines keep their defaults.
+	function onFrameKeydown(e: KeyboardEvent) {
+		if (isLinkKey(e)) {
+			e.preventDefault();
+			e.stopPropagation();
+			if (!toolbar.inPart) openLink();
+			return;
 		}
-		doc.body.innerHTML = html;
-		loadedVersion = version;
-		doc.addEventListener("input", () => {
+		onkeydown?.(e);
+		// A key the compose window took (Ctrl+Enter sends, Ctrl+S saves) is
+		// not also handled by the editor (Ctrl+Enter would add a line break).
+		if (e.defaultPrevented) e.stopPropagation();
+	}
+
+	async function mount() {
+		const doc = frame?.contentDocument;
+		const root = doc?.getElementById(ROOT_ID);
+		if (!doc || !root) return;
+		// The frame reloads when it is moved in the page: the editor moves to
+		// the new document with the body as it was.
+		let body = html;
+		if (editor) {
 			emit();
-			updateStates();
-		});
-		doc.addEventListener("selectionchange", updateStates);
-		doc.addEventListener("keydown", (e) => {
-			// Ctrl+K (Command+K) inserts a link here; elsewhere it opens the command palette.
-			if (isModKey(e, "k")) {
-				e.preventDefault();
-				void link();
-				return;
-			}
-			onkeydown?.(e);
-		});
-		doc.addEventListener("paste", onPaste);
-		doc.addEventListener("drop", onDrop);
-		doc.addEventListener("click", (e) => {
-			// Links stay editable: never follow them inside the editor.
-			if ((e.target as Element)?.closest?.("a")) e.preventDefault();
-		});
+			body = editor.html();
+			editor.destroy();
+			editor = null;
+			ready = false;
+		}
+		frameDoc = doc;
+		failed = false;
+		try {
+			const { MailEditor } = await import("../../editor/mail-editor");
+			if (destroyed) return;
+			editor = new MailEditor({
+				root,
+				label: () => label ?? t("editor.body"),
+				placeholder: () => placeholderText,
+				partLabel: () => t("editor.quotedPart"),
+				removePartLabel: () => t("editor.removeQuoted"),
+				onChange: scheduleEmit,
+				onState: (s) => (toolbar = s),
+				onKeydown: onFrameKeydown,
+				onFiles: (files) => onfiles?.(files),
+			});
+			editor.load(body);
+			loadedVersion = version;
+			ready = true;
+		} catch {
+			failed = true;
+		}
 	}
 
 	$effect(() => {
 		// Reload the body when it was replaced from outside (identity, format).
-		// Read the props first: `doc` is not reactive, so a first run before
-		// the frame loads would otherwise leave this effect without dependencies.
+		// Read the props first: `editor` is not reactive.
 		const next = { version, html };
-		if (doc && next.version !== loadedVersion) {
-			doc.body.innerHTML = next.html;
+		if (ready && editor && next.version !== loadedVersion) {
+			clearTimeout(timer);
+			changed = false;
+			editor.load(next.html);
 			loadedVersion = next.version;
 		}
 	});
 
 	$effect(() => () => {
-		clearTimeout(timer);
-		if (doc) onchange(doc.body.innerHTML);
+		destroyed = true;
+		try {
+			emit();
+		} finally {
+			editor?.destroy();
+			editor = null;
+		}
 	});
-
-	function exec(command: string, value?: string) {
-		if (!doc) return;
-		frame?.contentWindow?.focus();
-		doc.execCommand(command, false, value);
-		emit();
-		updateStates();
-	}
 
 	/** Hands the current body over now, without waiting for the debounce. */
 	export function flush() {
-		clearTimeout(timer);
-		if (doc) onchange(doc.body.innerHTML);
+		emit();
 	}
 
 	export function focus() {
-		frame?.contentWindow?.focus();
-		doc?.body.focus();
+		editor?.focus();
 	}
 
-	export function insertHtml(fragment: string) {
-		exec("insertHTML", fragment);
+	function run(command: ToolbarCommand) {
+		editor?.run(command);
 	}
 
-	async function link() {
-		const selection = frame?.contentWindow?.getSelection();
-		const range = selection && selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
-		const url = await prompt({ title: t("editor.link"), label: t("editor.linkUrl"), placeholder: "https://", confirmLabel: t("editor.insert") });
-		if (!url) return;
-		const href = /^(https?:|mailto:|tel:)/i.test(url) ? url : url.includes("@") ? `mailto:${url}` : `https://${url}`;
-		frame?.contentWindow?.focus();
-		if (range && selection) {
-			selection.removeAllRanges();
-			selection.addRange(range);
+	function openLink() {
+		if (!editor) return;
+		const info = editor.linkInfo();
+		linkUrl = info.href.replace(/^mailto:/i, "");
+		linkText = "";
+		linkEditing = !!info.href;
+		linkNeedsText = info.needsText;
+		linkError = "";
+		linkOpen = true;
+	}
+
+	/** Puts the caret back in the text after a dialog or menu closes. The
+	 * dialog gives the focus back to the frame once its exit animation ends,
+	 * which would leave the frame focused but not the text. */
+	function refocus() {
+		const f = frame;
+		// Only when nothing in the frame has the focus: a click into a kept
+		// part (or the text) meanwhile places it where the user wants.
+		const go = () => {
+			const active = frameDoc?.activeElement;
+			if (!active || active === frameDoc?.body) editor?.focus();
+		};
+		setTimeout(() => editor?.focus(), 0);
+		if (!f) return;
+		const onFocus = () => {
+			f.removeEventListener("focus", onFocus);
+			setTimeout(go, 0);
+		};
+		f.addEventListener("focus", onFocus);
+		setTimeout(() => f.removeEventListener("focus", onFocus), 1000);
+	}
+
+	function closeLink() {
+		linkOpen = false;
+		refocus();
+	}
+
+	function saveLink(e?: SubmitEvent) {
+		e?.preventDefault();
+		const href = normalizeLink(linkUrl);
+		if (!href) {
+			linkError = t("editor.linkInvalid");
+			return;
 		}
-		if (range && !range.collapsed) exec("createLink", href);
-		else exec("insertHTML", `<a href="${href.replace(/"/g, "&quot;")}">${href.replace(/</g, "&lt;")}</a>`);
+		editor?.setLink(href, linkText);
+		closeLink();
 	}
 
-	function readImage(file: File): Promise<string> {
-		return new Promise((resolve, reject) => {
-			const reader = new FileReader();
-			reader.onload = () => resolve(String(reader.result));
-			reader.onerror = () => reject(reader.error);
-			reader.readAsDataURL(file);
-		});
+	function linkKeydown(e: KeyboardEvent) {
+		if (e.key !== "Enter" || e.isComposing) return;
+		e.preventDefault();
+		if (linkUrl.trim()) saveLink();
 	}
 
-	async function insertImages(files: File[]) {
-		for (const f of files.filter((f) => f.type.startsWith("image/"))) {
-			const url = await readImage(f);
-			exec("insertHTML", `<img src="${url}" alt="">`);
-		}
+	function removeLink() {
+		editor?.unsetLink();
+		closeLink();
 	}
 
-	function onPaste(e: ClipboardEvent) {
-		const files = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith("image/"));
-		if (files.length) {
-			e.preventDefault();
-			void insertImages(files);
-		}
-	}
-
-	function onDrop(e: DragEvent) {
-		const files = Array.from(e.dataTransfer?.files ?? []).filter((f) => f.type.startsWith("image/"));
-		if (files.length) {
-			e.preventDefault();
-			void insertImages(files);
-		}
-	}
-
-	const tools = $derived([
-		{ cmd: "bold", icon: Bold, label: t("editor.bold") },
-		{ cmd: "italic", icon: Italic, label: t("editor.italic") },
-		{ cmd: "underline", icon: Underline, label: t("editor.underline") },
-		{ cmd: "strikeThrough", icon: Strikethrough, label: t("editor.strike") },
+	const marks = $derived([
+		{ cmd: "bold" as const, icon: Bold, label: shortcutLabel(t("editor.bold")), on: toolbar.bold },
+		{ cmd: "italic" as const, icon: Italic, label: shortcutLabel(t("editor.italic")), on: toolbar.italic },
+		{ cmd: "underline" as const, icon: Underline, label: shortcutLabel(t("editor.underline")), on: toolbar.underline },
+		{ cmd: "strike" as const, icon: Strikethrough, label: shortcutLabel(t("editor.strike")), on: toolbar.strike },
 	]);
 	const lists = $derived([
-		{ cmd: "insertUnorderedList", icon: List, label: t("editor.bullets") },
-		{ cmd: "insertOrderedList", icon: ListOrdered, label: t("editor.numbers") },
-		{ cmd: "outdent", icon: IndentDecrease, label: t("editor.outdent") },
-		{ cmd: "indent", icon: IndentIncrease, label: t("editor.indent") },
+		{ cmd: "bulletList" as const, icon: List, label: t("editor.bullets"), on: toolbar.bulletList as boolean | undefined },
+		{ cmd: "orderedList" as const, icon: ListOrdered, label: t("editor.numbers"), on: toolbar.orderedList as boolean | undefined },
+		{ cmd: "outdent" as const, icon: IndentDecrease, label: t("editor.outdent"), on: undefined },
+		{ cmd: "indent" as const, icon: IndentIncrease, label: t("editor.indent"), on: undefined },
 	]);
-	const aligns = $derived([
-		{ cmd: "justifyLeft", icon: AlignLeft, label: t("editor.alignLeft") },
-		{ cmd: "justifyCenter", icon: AlignCenter, label: t("editor.alignCenter") },
-		{ cmd: "justifyRight", icon: AlignRight, label: t("editor.alignRight") },
+	const aligns = $derived<{ value: Alignment; icon: typeof AlignLeft; label: string }[]>([
+		{ value: "left", icon: AlignLeft, label: t("editor.alignLeft") },
+		{ value: "center", icon: AlignCenter, label: t("editor.alignCenter") },
+		{ value: "right", icon: AlignRight, label: t("editor.alignRight") },
 	]);
-	const sizes = $derived([
-		{ value: "2", label: t("editor.small") },
-		{ value: "3", label: t("editor.normal") },
-		{ value: "5", label: t("editor.large") },
-		{ value: "6", label: t("editor.huge") },
+	const sizes = $derived<{ value: TextSize; label: string }[]>([
+		{ value: "small", label: t("editor.small") },
+		{ value: "normal", label: t("editor.normal") },
+		{ value: "large", label: t("editor.large") },
+		{ value: "huge", label: t("editor.huge") },
+	]);
+	const headings = $derived<{ value: TextSize; label: string }[]>([
+		{ value: "h1", label: t("editor.heading1") },
+		{ value: "h2", label: t("editor.heading2") },
 	]);
 </script>
 
 <div class="lm-editor">
 	<div class="lm-editor__bar" role="toolbar" aria-label={t("editor.toolbar")}>
-		{#each tools as tool (tool.cmd)}
+		{#each marks as tool (tool.cmd)}
 			<Tooltip content={tool.label}>
-				<button type="button" class="lm-tool" class:lm-tool--on={states[tool.cmd]} aria-label={tool.label} aria-pressed={!!states[tool.cmd]} onmousedown={(e) => e.preventDefault()} onclick={() => exec(tool.cmd)}><tool.icon size={15} /></button>
+				<button type="button" class="lm-tool" class:lm-tool--on={tool.on} aria-label={tool.label} aria-pressed={tool.on} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={() => run(tool.cmd)}><tool.icon size={15} /></button>
 			</Tooltip>
 		{/each}
 		<span class="lm-editor__sep"></span>
-		<Popover bind:open={sizesOpen} side="bottom" align="start">
+		<DropdownMenu side="bottom" align="start">
 			{#snippet triggerChild(props)}
-				<button {...props} type="button" class="lm-tool" aria-label={t("editor.size")} title={t("editor.size")} onmousedown={(e) => e.preventDefault()}><Type size={15} /></button>
+				<button {...props} type="button" class="lm-tool" aria-label={t("editor.size")} title={t("editor.size")} disabled={off} onmousedown={(e) => e.preventDefault()}><Type size={15} /></button>
 			{/snippet}
-			<div class="lm-editor__menu">
+			<DropdownMenuRadioGroup value={toolbar.size ?? ""} onValueChange={(v: string) => (editor?.setSize(v as TextSize), refocus())}>
 				{#each sizes as s (s.value)}
-					<button type="button" onmousedown={(e) => e.preventDefault()} onclick={() => ((sizesOpen = false), exec("fontSize", s.value))}>{s.label}</button>
+					<DropdownMenuRadioItem value={s.value} closeOnSelect>{s.label}</DropdownMenuRadioItem>
 				{/each}
-			</div>
-		</Popover>
+				<DropdownMenuSeparator />
+				{#each headings as s (s.value)}
+					<DropdownMenuRadioItem value={s.value} closeOnSelect>{s.label}</DropdownMenuRadioItem>
+				{/each}
+			</DropdownMenuRadioGroup>
+		</DropdownMenu>
 		<Popover bind:open={colorsOpen} side="bottom" align="start">
 			{#snippet triggerChild(props)}
-				<button {...props} type="button" class="lm-tool" aria-label={t("editor.color")} title={t("editor.color")} onmousedown={(e) => e.preventDefault()}><Palette size={15} /></button>
+				<button {...props} type="button" class="lm-tool" aria-label={t("editor.color")} title={t("editor.color")} disabled={off} onmousedown={(e) => e.preventDefault()}><Palette size={15} /></button>
 			{/snippet}
-			<div class="lm-editor__colors">
+			<div class="lm-editor__colors" role="group" aria-label={t("editor.color")}>
 				{#each COLORS as c (c)}
-					<button type="button" class="lm-swatch" style:background={c} aria-label={c} onmousedown={(e) => e.preventDefault()} onclick={() => ((colorsOpen = false), exec("foreColor", c))}></button>
+					<button
+						type="button"
+						class="lm-swatch"
+						class:lm-swatch--on={toolbar.color === c}
+						style:background={c}
+						aria-label={c}
+						aria-pressed={toolbar.color === c}
+						onmousedown={(e) => e.preventDefault()}
+						onclick={() => ((colorsOpen = false), editor?.setColor(c))}
+					></button>
 				{/each}
+				<button type="button" class="lm-editor__auto" aria-pressed={!toolbar.color} onmousedown={(e) => e.preventDefault()} onclick={() => ((colorsOpen = false), editor?.setColor(null))}>{t("editor.colorAuto")}</button>
 			</div>
 		</Popover>
 		<span class="lm-editor__sep"></span>
 		{#each lists as tool (tool.cmd)}
 			<Tooltip content={tool.label}>
-				<button type="button" class="lm-tool" class:lm-tool--on={states[tool.cmd]} aria-label={tool.label} onmousedown={(e) => e.preventDefault()} onclick={() => exec(tool.cmd)}><tool.icon size={15} /></button>
+				<button type="button" class="lm-tool" class:lm-tool--on={tool.on} aria-label={tool.label} aria-pressed={tool.on} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={() => run(tool.cmd)}><tool.icon size={15} /></button>
 			</Tooltip>
 		{/each}
 		<Tooltip content={t("editor.quote")}>
-			<button type="button" class="lm-tool" aria-label={t("editor.quote")} onmousedown={(e) => e.preventDefault()} onclick={() => exec("formatBlock", "blockquote")}><Quote size={15} /></button>
+			<button type="button" class="lm-tool" class:lm-tool--on={toolbar.blockquote} aria-label={t("editor.quote")} aria-pressed={toolbar.blockquote} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={() => run("blockquote")}><Quote size={15} /></button>
 		</Tooltip>
 		<span class="lm-editor__sep lm-editor__sep--wide"></span>
-		{#each aligns as tool (tool.cmd)}
+		{#each aligns as tool (tool.value)}
 			<Tooltip content={tool.label}>
-				<button type="button" class="lm-tool lm-tool--wide" aria-label={tool.label} onmousedown={(e) => e.preventDefault()} onclick={() => exec(tool.cmd)}><tool.icon size={15} /></button>
+				<button
+					type="button"
+					class="lm-tool lm-tool--wide"
+					class:lm-tool--on={toolbar.align === tool.value && tool.value !== "left"}
+					aria-label={tool.label}
+					aria-pressed={toolbar.align === tool.value}
+					disabled={off}
+					onmousedown={(e) => e.preventDefault()}
+					onclick={() => editor?.setAlign(tool.value)}><tool.icon size={15} /></button
+				>
 			</Tooltip>
 		{/each}
 		<span class="lm-editor__sep"></span>
-		<Tooltip content={`${t("editor.link")} (${shortcutLabel("Ctrl+K")})`}>
-			<button type="button" class="lm-tool" aria-label={t("editor.link")} onmousedown={(e) => e.preventDefault()} onclick={link}><Link size={15} /></button>
+		<Tooltip content={shortcutLabel(t("editor.linkKey"))}>
+			<button type="button" class="lm-tool" class:lm-tool--on={toolbar.link} aria-label={shortcutLabel(t("editor.linkKey"))} aria-pressed={toolbar.link} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={openLink}><Link size={15} /></button>
 		</Tooltip>
 		<Tooltip content={t("editor.image")}>
-			<button type="button" class="lm-tool" aria-label={t("editor.image")} onmousedown={(e) => e.preventDefault()} onclick={() => fileInput?.click()}><Image size={15} /></button>
+			<button type="button" class="lm-tool" aria-label={t("editor.image")} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={() => fileInput?.click()}><Image size={15} /></button>
 		</Tooltip>
 		<Tooltip content={t("editor.clear")}>
-			<button type="button" class="lm-tool" aria-label={t("editor.clear")} onmousedown={(e) => e.preventDefault()} onclick={() => exec("removeFormat")}><RemoveFormatting size={15} /></button>
+			<button type="button" class="lm-tool" aria-label={t("editor.clear")} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={() => run("clear")}><RemoveFormatting size={15} /></button>
 		</Tooltip>
 		<input
 			bind:this={fileInput}
@@ -305,13 +413,44 @@ a{color:${paper.link}}
 			hidden
 			onchange={(e) => {
 				const input = e.currentTarget as HTMLInputElement;
-				void insertImages(Array.from(input.files ?? []));
+				void editor?.insertImages(Array.from(input.files ?? []));
 				input.value = "";
 			}}
 		/>
 	</div>
-	<iframe bind:this={frame} class="lm-editor__frame" title={t("editor.body")} srcdoc={shell} sandbox="allow-same-origin" style:min-height="{minHeight}px" onload={load}></iframe>
+	{#if failed}
+		<div class="lm-editor__failed" role="alert" style:min-height="{minHeight}px">
+			<span>{t("editor.loadFailed")}</span>
+			<Button variant="outlined" size="sm" onclick={mount}>{t("action.retry")}</Button>
+		</div>
+	{/if}
+	<iframe bind:this={frame} class="lm-editor__frame" class:lm-editor__frame--hidden={failed} title={label ?? t("editor.body")} srcdoc={shell} sandbox="allow-same-origin" style:min-height="{minHeight}px" onload={mount}></iframe>
 </div>
+
+<Dialog open={linkOpen} title={linkEditing ? t("editor.editLink") : t("editor.link")} size="sm" onOpenChange={(o) => !o && closeLink()}>
+	<!-- Two text fields block implicit submission, so each field handles Enter. -->
+	<form id="lm-link" onsubmit={saveLink}>
+		<Stack gap={12}>
+			<TextField label={t("editor.linkUrl")} placeholder={URL_HINT} bind:value={linkUrl} bind:ref={linkInput} error={linkError} onkeydown={linkKeydown} />
+			{#if linkNeedsText}
+				<TextField label={t("editor.linkText")} bind:value={linkText} onkeydown={linkKeydown} />
+			{/if}
+		</Stack>
+	</form>
+	{#snippet actions()}
+		<Row gap={8} justify="space-between">
+			<div>
+				{#if linkEditing}
+					<Button variant="ghost" class="ca-btn-danger-ghost" onclick={removeLink}>{t("editor.removeLink")}</Button>
+				{/if}
+			</div>
+			<Row gap={8}>
+				<Button variant="ghost" onclick={closeLink}>{t("action.cancel")}</Button>
+				<Button variant="filled" disabled={!linkUrl.trim()} onclick={() => saveLink()}>{linkEditing ? t("action.save") : t("editor.insert")}</Button>
+			</Row>
+		</Row>
+	{/snippet}
+</Dialog>
 
 <style>
 	.lm-editor {
@@ -340,9 +479,13 @@ a{color:${paper.link}}
 		color: var(--ca-text-secondary);
 		cursor: pointer;
 	}
-	.lm-tool:hover {
+	.lm-tool:hover:not(:disabled) {
 		background: var(--lm-row-hover);
 		color: var(--ca-text-primary);
+	}
+	.lm-tool:disabled {
+		opacity: 0.45;
+		cursor: default;
 	}
 	.lm-tool--on {
 		background: var(--lm-row-open);
@@ -364,24 +507,19 @@ a{color:${paper.link}}
 		flex: 1;
 		width: 100%;
 		border: 0;
-		background: white;
+		background: var(--ca-surface-raised);
 	}
-	.lm-editor__menu {
+	.lm-editor__frame--hidden {
+		display: none;
+	}
+	.lm-editor__failed {
+		flex: 1;
 		display: flex;
 		flex-direction: column;
-		min-width: var(--lm-menu-min-w);
-	}
-	.lm-editor__menu button {
-		padding: var(--ca-space-2) var(--ca-space-3-5);
-		border: 0;
-		background: transparent;
-		color: var(--ca-text-primary);
-		font: inherit;
-		text-align: left;
-		cursor: pointer;
-	}
-	.lm-editor__menu button:hover {
-		background: var(--lm-row-hover);
+		align-items: center;
+		justify-content: center;
+		gap: var(--ca-space-3-5);
+		color: var(--ca-text-secondary);
 	}
 	.lm-editor__colors {
 		display: grid;
@@ -393,5 +531,22 @@ a{color:${paper.link}}
 		height: var(--lm-swatch);
 		border: 1px solid var(--ca-outline-default);
 		cursor: pointer;
+	}
+	.lm-swatch--on {
+		outline: var(--lm-stroke) solid var(--ca-text-primary);
+		outline-offset: 1px;
+	}
+	.lm-editor__auto {
+		grid-column: 1 / -1;
+		padding: var(--ca-space-1-5) var(--ca-space-2);
+		border: 1px solid var(--ca-outline-default);
+		background: transparent;
+		color: var(--ca-text-primary);
+		font: inherit;
+		font-size: var(--ca-font-size-button);
+		cursor: pointer;
+	}
+	.lm-editor__auto:hover {
+		background: var(--lm-row-hover);
 	}
 </style>
