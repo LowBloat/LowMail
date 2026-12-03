@@ -22,12 +22,8 @@
 	}
 
 	function onSavedKey(e: KeyboardEvent, s: SavedSearch) {
-		// Keys on the actions button are its own.
-		if (e.target !== e.currentTarget) return;
-		if (e.key === "Enter" || e.key === " ") {
-			e.preventDefault();
-			runSaved(s);
-		} else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+		// Enter and Space are the button's own click.
+		if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
 			e.preventDefault();
 			const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
 			savedMenu = { search: s, x: r.left + r.width / 2, y: r.bottom };
@@ -230,35 +226,40 @@
 				</li>
 			{/each}
 		</ul>
-		{#if searches.list.length}
+		{#if searches.list.length || searches.error}
 			<h2 class="lm-folders__heading" id="lm-saved-searches">{t("savedSearch.group")}</h2>
+			{#if searches.error}
+				<p class="lm-hint lm-folders__error" role="alert">
+					<span>{t("savedSearch.loadFailed")}</span>
+					<button type="button" class="lm-folders__retry" title={searches.error} onclick={() => searches.load()}>{t("action.retry")}</button>
+				</p>
+			{/if}
 			<ul class="lm-folders__list" aria-labelledby="lm-saved-searches">
 				{#each searches.list as s (s.id)}
 					{@const current = searches.active?.id === s.id}
-					<li>
-						<div
-							class="lm-folder lm-saved"
-							class:lm-folder--active={current}
-							role="button"
-							tabindex="0"
+					<!-- Two sibling buttons: the menu, rendered inside the row, must not reach the run button. -->
+					<li class="lm-folder lm-saved" class:lm-folder--active={current}>
+						<button
+							type="button"
+							class="lm-saved__run"
 							aria-current={current ? "true" : undefined}
 							title={s.query}
-							onclick={(e) => !(e.target as HTMLElement).closest(".lm-saved__more") && runSaved(s)}
+							onclick={() => runSaved(s)}
 							onkeydown={(e) => onSavedKey(e, s)}
 							oncontextmenu={(e) => (e.preventDefault(), (savedMenu = { search: s, x: e.clientX, y: e.clientY }))}
 						>
 							<span class="lm-folder__twisty"></span>
 							<Search size={16} />
 							<span class="lm-folder__name lm-ellipsis">{s.name}</span>
-							<DropdownMenu align="end">
-								{#snippet triggerChild(props)}
-									<button {...props} type="button" class="lm-folder__twisty lm-saved__more" aria-label={t("savedSearch.actions", { name: s.name })}>
-										<Ellipsis size={14} />
-									</button>
-								{/snippet}
-								{@render savedItems(s)}
-							</DropdownMenu>
-						</div>
+						</button>
+						<DropdownMenu align="end">
+							{#snippet triggerChild(props)}
+								<button {...props} type="button" class="lm-folder__twisty lm-saved__more" aria-label={t("savedSearch.actions", { name: s.name })}>
+									<Ellipsis size={14} />
+								</button>
+							{/snippet}
+							{@render savedItems(s)}
+						</DropdownMenu>
 					</li>
 				{/each}
 			</ul>
@@ -355,6 +356,38 @@
 	}
 	.lm-saved {
 		padding-left: var(--ca-space-2);
+	}
+	.lm-saved__run {
+		flex: 1;
+		min-width: 0;
+		align-self: stretch;
+		display: flex;
+		align-items: center;
+		gap: var(--ca-space-2-5);
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.lm-folders__error {
+		display: flex;
+		align-items: center;
+		gap: var(--ca-space-2);
+		margin: 0;
+		padding: var(--ca-space-2) var(--ca-space-4) 0;
+		color: var(--ca-text-danger);
+	}
+	.lm-folders__retry {
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: var(--ca-text-link);
+		font: inherit;
+		text-decoration: underline;
+		cursor: pointer;
 	}
 	.lm-saved__more {
 		opacity: 0;

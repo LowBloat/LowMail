@@ -329,12 +329,16 @@ mod tests {
         assert!(search("NOT NOT ALL", &c));
         // has:attachment's narrowing by the top-level content type.
         assert!(search("HEADER Content-Type \"multipart/mixed\"", &c));
-        assert!(search(
-            "OR OR OR HEADER Content-Type \"multipart/mixed\" HEADER Content-Type \"multipart/signed\" HEADER Content-Type \"multipart/report\" HEADER Content-Type \"application/\"",
-            &c
-        ));
         assert!(!search("HEADER Content-Type \"multipart/alternative\"", &c));
-        // A UID set, the exact has:attachment set.
+        let candidates = "OR HEADER Content-Type \"multipart/\" OR HEADER Content-Type \"application/\" \
+                          OR HEADER Content-Type \"message/\" NOT HEADER Content-Type \"text/\"";
+        assert!(search(candidates, &c));
+        let typed = |ct: &str| cand(&format!("Subject: x\r\nContent-Type: {ct}\r\n\r\nx\r\n"), &[]);
+        assert!(search(candidates, &typed("multipart/related; type=\"text/html\"; boundary=\"r\"")));
+        assert!(search(candidates, &typed("image/png")));
+        assert!(!search(candidates, &typed("text/plain; charset=utf-8")));
+        assert!(!search(candidates, &typed("TEXT/HTML")));
+        // UIDs.
         assert!(search("UID 1:3,10", &c));
         assert!(!search("NOT UID 10", &c));
         // Sizes are strict.

@@ -401,9 +401,7 @@ impl MailClient {
                 if sel.exists == 0 {
                     return Ok(Vec::new());
                 }
-                let mut uids = conn.search_uids(filter).await?;
-                uids.sort_unstable_by(|a, b| b.cmp(a));
-                uids.truncate(SEARCH_ALL_LIMIT);
+                let uids = conn.newest_uids(filter, SEARCH_ALL_LIMIT).await?;
                 conn.fetch_summaries(&path, &uids).await
             });
             match found {

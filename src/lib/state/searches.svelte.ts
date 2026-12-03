@@ -12,20 +12,35 @@ import { confirm, prompt } from "./dialogs.svelte";
 import { mail } from "./mail.svelte";
 
 class SavedSearches {
-	list = $state<SavedSearch[]>([]);
+	/** The searches of the account in `owner`. */
+	#all = $state<SavedSearch[]>([]);
+	#owner = $state<string | null>(null);
+	#error = $state<string | null>(null);
 	loading = $state(false);
-	error = $state<string | null>(null);
+
+	/** The open account's searches; another account's are never shown. */
+	get list(): SavedSearch[] {
+		return this.#owner !== null && this.#owner === app.account?.id ? this.#all : [];
+	}
+
+	/** Why the open account's searches could not be loaded. */
+	get error(): string | null {
+		return this.#owner === app.account?.id ? this.#error : null;
+	}
 
 	async load() {
+		const owner = app.account?.id ?? null;
+		this.#owner = owner;
+		this.#all = [];
+		this.#error = null;
 		this.loading = true;
-		this.error = null;
 		try {
-			this.list = await call<SavedSearch[]>("searches.list");
+			const list = await call<SavedSearch[]>("searches.list");
+			if (this.#owner === owner) this.#all = list;
 		} catch (e) {
-			this.list = [];
-			this.error = errorText(e);
+			if (this.#owner === owner) this.#error = errorText(e);
 		} finally {
-			this.loading = false;
+			if (this.#owner === owner) this.loading = false;
 		}
 	}
 
@@ -43,7 +58,7 @@ class SavedSearches {
 		if (!name?.trim()) return false;
 		try {
 			const saved = await call<SavedSearch>("searches.save", { search: { id: "", name: name.trim(), query: text, scope } });
-			this.list = [...this.list, saved];
+			this.#all = [...this.#all, saved];
 			toast.success(t("savedSearch.saved", { name: saved.name }));
 			return true;
 		} catch (e) {
@@ -57,7 +72,7 @@ class SavedSearches {
 		if (!name?.trim() || name.trim() === s.name) return;
 		try {
 			const saved = await call<SavedSearch>("searches.save", { search: { ...$state.snapshot(s), name: name.trim() } });
-			this.list = this.list.map((x) => (x.id === saved.id ? saved : x));
+			this.#all = this.#all.map((x) => (x.id === saved.id ? saved : x));
 		} catch (e) {
 			toast.error(errorText(e));
 		}
@@ -68,7 +83,7 @@ class SavedSearches {
 		if (!ok) return;
 		try {
 			await call("searches.delete", { id: s.id });
-			this.list = this.list.filter((x) => x.id !== s.id);
+			this.#all = this.#all.filter((x) => x.id !== s.id);
 		} catch (e) {
 			toast.error(errorText(e));
 		}
@@ -84,4 +99,6 @@ class SavedSearches {
 
 export const searches = new SavedSearches();
 
+// Loads beside the folders, not after them: a failure there must not keep
+// the searches away (see `app.afterSignIn`).
 app.onAccountOpen(() => searches.load());

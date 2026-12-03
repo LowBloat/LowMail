@@ -450,7 +450,17 @@ async fn search_operators() {
     let with_files = pick(&|m| m.has_attachments);
     assert!(!with_files.is_empty() && with_files.len() < every.len());
     assert_eq!(found(&c, Query::HasAttachment).await, with_files);
+    // Layouts outside multipart/mixed: Apple Mail's alternative > mixed, a single-part image.
+    for subject in ["Orçamento no corpo do e-mail", "Foto do quadro"] {
+        let m = all.items.iter().find(|m| m.subject == subject).expect(subject);
+        assert!(m.has_attachments && with_files.contains(&m.uid), "{subject} has a paperclip and is found");
+    }
     assert_eq!(found(&c, not(Query::HasAttachment)).await, &every - &with_files);
+    // Again, now from the cached verdicts, and in another order.
+    assert_eq!(found(&c, Query::HasAttachment).await, with_files);
+    let by_size = c.list("INBOX", 0, 500, &Sort { field: SortField::Size, descending: true }, &query(Query::HasAttachment)).await.unwrap();
+    assert_eq!(by_size.uids.iter().copied().collect::<BTreeSet<u32>>(), with_files);
+    assert!(by_size.items.windows(2).all(|w| w[0].size >= w[1].size));
     let flagged = pick(&|m| m.flags.flagged);
     assert_eq!(found(&c, Query::Or { terms: vec![Query::HasAttachment, Query::Flagged] }).await, &with_files | &flagged);
     let unread = pick(&|m| !m.flags.seen);
@@ -524,6 +534,11 @@ async fn search_operators() {
     // Every folder.
     let everywhere = c.search_all(&query(Query::HasAttachment)).await.unwrap();
     assert!(!everywhere.is_empty() && everywhere.iter().all(|m| m.has_attachments));
+    let inbox_hits = everywhere.iter().filter(|m| m.folder == "INBOX").map(|m| m.uid).collect::<BTreeSet<u32>>();
+    assert_eq!(inbox_hits, with_files, "every folder finds the same messages");
+    let nested_everywhere = c.search_all(&query(Query::Or { terms: vec![Query::HasAttachment, Query::Flagged] })).await.unwrap();
+    let inbox_hits = nested_everywhere.iter().filter(|m| m.folder == "INBOX").map(|m| m.uid).collect::<BTreeSet<u32>>();
+    assert_eq!(inbox_hits, &with_files | &flagged);
 
     // Mistakes are refused, not run.
     let bad = query(Query::Before { date: "31/02/2026".into() });

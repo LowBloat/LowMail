@@ -321,6 +321,14 @@ describe("filter panel", () => {
 		expect(fromPanel(toPanel(""))).toBe("");
 	});
 
+	test("repeated date bounds keep the tightest one", () => {
+		expect(withPanel("before:2026-01-01 before:2026-03-01 fatura", { unread: true })).toBe("fatura is:unread before:2026-01-01");
+		expect(withPanel("before:2026-03-01 before:01/01/2026 fatura", { unread: true })).toBe("fatura is:unread before:2026-01-01");
+		expect(withPanel("after:2026-03-01 after:2026-01-01", { flagged: true })).toBe("is:flagged after:2026-03-01");
+		const p = toPanel("after:2026-01-01 before:2026-06-01 after:2026-02-01 before:2026-05-01");
+		expect([p.after, p.before, p.text]).toEqual(["2026-02-01", "2026-05-01", ""]);
+	});
+
 	test("in:all replaces another folder", () => {
 		expect(withPanel("in:Sent from:ana", { everywhere: true })).toBe("from:ana in:all");
 		expect(withPanel("from:ana in:all", { everywhere: false })).toBe("from:ana");

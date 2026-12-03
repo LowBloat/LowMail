@@ -673,5 +673,6 @@ export const pt: Dict = {
 	"savedSearch.cannotRun": "Não foi possível executar \"{name}\"",
 	"savedSearch.run": "Pesquisar",
 	"savedSearch.actions": "Ações de \"{name}\"",
+	"savedSearch.loadFailed": "Não foi possível carregar as pesquisas salvas.",
 	"shortcuts.searchSuggest": "Na pesquisa: sugerir operadores (Enter ou Tab escolhe)",
 };

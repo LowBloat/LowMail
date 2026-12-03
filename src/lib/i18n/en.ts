@@ -652,5 +652,6 @@ export const en: Dict = {
 	"savedSearch.cannotRun": "Could not run \"{name}\"",
 	"savedSearch.run": "Search",
 	"savedSearch.actions": "Actions for \"{name}\"",
+	"savedSearch.loadFailed": "Could not load the saved searches.",
 	"shortcuts.searchSuggest": "In the search box: suggest operators (Enter or Tab picks)",
 };

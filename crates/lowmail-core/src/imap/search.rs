@@ -6,11 +6,12 @@
 //! strings are quoted or sent as LITERAL+ literals, and any non-ASCII string
 //! asks for `CHARSET UTF-8`.
 //!
-//! `has:attachment` has no IMAP key. Messages that can carry files have a
-//! top-level `Content-Type` of `multipart/mixed`, `multipart/signed`,
-//! `multipart/report` or `application/...`: `HEADER Content-Type` narrows to
-//! those, and their `BODYSTRUCTURE` tells which really have files (the same
-//! test as the paperclip of the list). See `Conn::query_uids`.
+//! `has:attachment` has no IMAP key. Only messages whose top-level type is
+//! not `text/*` can carry files, so [`ATTACHMENT_CANDIDATES`] narrows to
+//! those with `HEADER Content-Type`, and their `BODYSTRUCTURE` tells which
+//! really have files (the same test as the paperclip of the list). The
+//! verdicts are cached per message and the number of messages checked per
+//! search is bounded. See `Conn::query_uids`.
 
 use chrono::{Days, NaiveDate};
 
@@ -23,9 +24,6 @@ pub const MAX_DEPTH: usize = 16;
 pub const MAX_TERMS: usize = 100;
 /// Longest string in a term, in bytes.
 const MAX_VALUE: usize = 1000;
-/// A `UID` set longer than this is not put in a command line; `has:attachment`
-/// then falls back to the `Content-Type` approximation.
-pub const MAX_UID_SET: usize = 8000;
 
 /// A string argument: quoted when 7-bit, otherwise a non-synchronizing
 /// literal (LITERAL+), or UTF-8 inside quotes, which most servers accept.
@@ -48,25 +46,28 @@ fn parse_date(d: &str) -> Option<NaiveDate> {
 
 /// How `has:attachment` terms become search keys.
 #[derive(Debug, Clone, Copy)]
-pub enum Attachments<'a> {
+pub enum Attachments {
     /// Messages whose top-level type can carry files: a superset of the
     /// messages with attachments, narrowed afterwards by BODYSTRUCTURE.
     Approx,
-    /// Exactly these UIDs have attachments.
-    Uids(&'a [u32]),
+    /// No message: the query as if no message had files.
+    Never,
 }
 
-/// The key matching messages whose top-level type can carry files.
-pub const ATTACHMENT_CANDIDATES: &str = "OR OR OR HEADER Content-Type \"multipart/mixed\" HEADER Content-Type \"multipart/signed\" \
-     HEADER Content-Type \"multipart/report\" HEADER Content-Type \"application/\"";
+/// The key matching messages whose top-level type can carry files: every
+/// type but `text/*` (a message without the header is `text/plain`). The
+/// positive tests keep types whose parameters mention `text/`, such as
+/// `multipart/related; type="text/html"`.
+pub const ATTACHMENT_CANDIDATES: &str = "OR HEADER Content-Type \"multipart/\" OR HEADER Content-Type \"application/\" \
+     OR HEADER Content-Type \"message/\" NOT HEADER Content-Type \"text/\"";
 
 /// Where `has:attachment` appears in a query.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AttachmentUse {
     /// Required by the whole query (alone or inside the top-level AND, not
-    /// negated): the results can simply be narrowed afterwards.
+    /// negated): a message without files never matches.
     pub top_level: bool,
-    /// Inside OR or NOT: the exact set must be known before searching.
+    /// Inside OR or NOT: a message without files may match too.
     pub nested: bool,
 }
 
@@ -125,14 +126,14 @@ pub fn validate(query: &Query) -> Result<()> {
 
 /// Builds the keys of one query node as a single search key (several keys
 /// are grouped in parentheses). Sets `utf8` when a string is not ASCII.
-struct KeyBuilder<'a> {
+struct KeyBuilder {
     scope: SearchScope,
     literal_plus: bool,
-    attachments: Attachments<'a>,
+    attachments: Attachments,
     utf8: bool,
 }
 
-impl KeyBuilder<'_> {
+impl KeyBuilder {
     fn string(&mut self, s: &str) -> String {
         let s = s.trim();
         if !s.is_ascii() {
@@ -189,8 +190,7 @@ impl KeyBuilder<'_> {
             Query::Body { value } => format!("BODY {}", self.string(value)),
             Query::HasAttachment => match self.attachments {
                 Attachments::Approx => format!("({ATTACHMENT_CANDIDATES})"),
-                Attachments::Uids([]) => "NOT ALL".into(),
-                Attachments::Uids(uids) => format!("UID {}", super::uid_set(uids)),
+                Attachments::Never => "NOT ALL".into(),
             },
             Query::Unread => "UNSEEN".into(),
             Query::Read => "SEEN".into(),
@@ -223,7 +223,7 @@ pub fn build_criteria(filter: &Filter, literal_plus: bool) -> (String, bool) {
 }
 
 /// Search keys for `filter` and whether they need `CHARSET UTF-8`.
-pub fn build_criteria_with(filter: &Filter, literal_plus: bool, attachments: Attachments<'_>) -> (String, bool) {
+pub fn build_criteria_with(filter: &Filter, literal_plus: bool, attachments: Attachments) -> (String, bool) {
     let mut b = KeyBuilder { scope: filter.scope, literal_plus, attachments, utf8: false };
     let mut keys: Vec<String> = vec!["UNDELETED".into()];
     let text = filter.text.trim();
@@ -365,10 +365,12 @@ mod tests {
         assert_eq!(attachment_use(None), AttachmentUse::default());
         let (c, _) = build_criteria(&f, false);
         assert_eq!(c, format!("UNDELETED ({ATTACHMENT_CANDIDATES}) NOT ({ATTACHMENT_CANDIDATES})"));
-        let (c, _) = build_criteria_with(&f, false, Attachments::Uids(&[3, 1, 2, 9]));
-        assert_eq!(c, "UNDELETED UID 1:3,9 NOT UID 1:3,9");
-        let (c, _) = build_criteria_with(&f, false, Attachments::Uids(&[]));
+        let (c, _) = build_criteria_with(&f, false, Attachments::Never);
         assert_eq!(c, "UNDELETED NOT ALL NOT NOT ALL");
+        // Every non-text top-level type is a candidate, also when its
+        // parameters mention text/.
+        assert!(ATTACHMENT_CANDIDATES.contains("NOT HEADER Content-Type \"text/\""));
+        assert!(ATTACHMENT_CANDIDATES.contains("HEADER Content-Type \"multipart/\""));
     }
 
     #[test]

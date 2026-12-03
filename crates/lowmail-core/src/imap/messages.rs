@@ -16,70 +16,170 @@ use crate::model::{Filter, Flags, MessageSummary, Sort, SortField};
 const LIST_HEADERS: &str = "DATE FROM TO CC SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES X-PRIORITY IMPORTANCE PRIORITY LIST-UNSUBSCRIBE";
 /// Most UIDs per command, to keep command lines reasonable.
 const CHUNK: usize = 500;
+/// Most messages whose BODYSTRUCTURE one `has:attachment` search checks.
+const MAX_CHECKS: usize = 10_000;
+
+/// What decides whether a message matches a query with `has:attachment`.
+#[derive(Debug, Clone, Copy)]
+enum Need {
+    Always,
+    Never,
+    /// Matches if it has files.
+    Files,
+    /// Matches if it has none.
+    NoFiles,
+}
+
+impl Need {
+    fn depends(self) -> bool {
+        matches!(self, Need::Files | Need::NoFiles)
+    }
+}
 
 impl Conn {
     /// UIDs of the selected folder matching `filter`, in `sort` order.
     pub async fn sorted_uids(&mut self, sort: &Sort, filter: &Filter) -> Result<Vec<u32>> {
-        self.query_uids(filter, Some(sort)).await
+        self.query_uids(filter, Some(sort), usize::MAX).await
     }
 
-    /// UIDs matching `filter`, unordered.
-    pub async fn search_uids(&mut self, filter: &Filter) -> Result<Vec<u32>> {
-        self.query_uids(filter, None).await
+    /// Up to `limit` UIDs matching `filter`, newest (highest UID) first.
+    pub async fn newest_uids(&mut self, filter: &Filter, limit: usize) -> Result<Vec<u32>> {
+        self.query_uids(filter, None, limit).await
     }
 
-    /// UIDs matching `filter`, sorted when `sort` is given.
+    /// Up to `limit` UIDs matching `filter`, in `sort` order or newest first.
     ///
-    /// `has:attachment` (see `search.rs`): when it is simply required, the
-    /// server narrows by content type and the results are checked by
-    /// BODYSTRUCTURE. Inside OR or NOT, the exact set of messages with files
-    /// is found first and searched as a `UID` set; a folder where that set
-    /// would not fit in a command line falls back to the content type alone.
-    async fn query_uids(&mut self, filter: &Filter, sort: Option<&Sort>) -> Result<Vec<u32>> {
+    /// `has:attachment` (see `search.rs`) is searched twice: once as the
+    /// content-type approximation, once as "no message has files". A message
+    /// both searches agree on needs no check; for the others the answer
+    /// depends on whether it really has files, which its BODYSTRUCTURE tells.
+    /// This is exact for any tree (OR, NOT) and needs no UID set in the
+    /// command. Messages are checked in result order, so a limited search
+    /// stops early; verdicts are cached; at most [`MAX_CHECKS`] unchecked
+    /// messages are looked at per search, and past that the content type
+    /// decides (later searches check further).
+    async fn query_uids(&mut self, filter: &Filter, sort: Option<&Sort>, limit: usize) -> Result<Vec<u32>> {
         if let Some(q) = &filter.query {
             search::validate(q)?;
         }
+        let literal_plus = self.caps.has("LITERAL+");
         let usage = search::attachment_use(filter.query.as_ref());
-        let mut exact: Option<Vec<u32>> = None;
-        if usage.nested {
-            let candidates = self.raw_search(&format!("UNDELETED {}", search::ATTACHMENT_CANDIDATES), false).await?;
-            let with_files = self.attachment_filter(&candidates).await?;
-            let mut uids: Vec<u32> = candidates.into_iter().filter(|u| with_files.contains(u)).collect();
-            uids.sort_unstable();
-            if uid_set(&uids).len() <= search::MAX_UID_SET {
-                exact = Some(uids);
-            }
+        let (approx, utf8) = build_criteria_with(filter, literal_plus, Attachments::Approx);
+        if !usage.top_level && !usage.nested {
+            let mut uids = self.ordered_uids(sort, &approx, utf8).await?;
+            uids.truncate(limit);
+            return Ok(uids);
         }
-        let attachments = match &exact {
-            Some(uids) => Attachments::Uids(uids),
-            None => Attachments::Approx,
+        let needs: Vec<(u32, Need)> = if usage.nested {
+            let (never, _) = build_criteria_with(filter, literal_plus, Attachments::Never);
+            let ordered = self.ordered_uids(sort, &format!("OR ({approx}) ({never})"), utf8).await?;
+            let with_files: HashSet<u32> = self.raw_search(&approx, utf8).await?.into_iter().collect();
+            let without: HashSet<u32> = self.raw_search(&never, utf8).await?.into_iter().collect();
+            ordered
+                .into_iter()
+                .map(|uid| {
+                    let need = match (with_files.contains(&uid), without.contains(&uid)) {
+                        (true, true) => Need::Always,
+                        (true, false) => Need::Files,
+                        (false, true) => Need::NoFiles,
+                        // Changed between the commands.
+                        (false, false) => Need::Never,
+                    };
+                    (uid, need)
+                })
+                .collect()
+        } else {
+            // Required: a message without files never matches.
+            self.ordered_uids(sort, &approx, utf8).await?.into_iter().map(|uid| (uid, Need::Files)).collect()
         };
-        let (criteria, utf8) = build_criteria_with(filter, self.caps.has("LITERAL+"), attachments);
-        let mut uids = match sort {
-            Some(sort) => self.sort_criteria(sort, &criteria, utf8).await?,
-            None => self.raw_search(&criteria, utf8).await?,
-        };
-        if usage.top_level && exact.is_none() {
-            let with_files = self.attachment_filter(&uids).await?;
-            uids.retain(|u| with_files.contains(u));
-        }
-        Ok(uids)
+        self.resolve_attachments(&needs, limit).await
     }
 
-    /// Which of `uids` have files attached, by their BODYSTRUCTURE.
-    async fn attachment_filter(&mut self, uids: &[u32]) -> Result<HashSet<u32>> {
-        let mut out = HashSet::new();
+    /// UIDs matching `criteria`, in `sort` order or newest first.
+    async fn ordered_uids(&mut self, sort: Option<&Sort>, criteria: &str, utf8: bool) -> Result<Vec<u32>> {
+        match sort {
+            Some(sort) => self.sort_criteria(sort, criteria, utf8).await,
+            None => {
+                let mut uids = self.raw_search(criteria, utf8).await?;
+                uids.sort_unstable_by(|a, b| b.cmp(a));
+                Ok(uids)
+            }
+        }
+    }
+
+    /// The first `limit` of `needs` that match, checking BODYSTRUCTURE where
+    /// the answer depends on attachments.
+    async fn resolve_attachments(&mut self, needs: &[(u32, Need)], limit: usize) -> Result<Vec<u32>> {
+        let (folder, validity) = self.selected.as_ref().map(|s| (s.path.clone(), s.uid_validity)).unwrap_or_default();
+        let mut out = Vec::new();
+        let mut checked = 0usize;
+        let mut i = 0;
+        while i < needs.len() && out.len() < limit {
+            // The next window: up to CHUNK messages without a verdict yet.
+            let mut unknown = Vec::new();
+            let mut end = i;
+            {
+                let verdicts = self.verdicts.lock();
+                while end < needs.len() && unknown.len() < CHUNK {
+                    let (uid, need) = needs[end];
+                    if need.depends() && verdicts.get(&folder, validity, uid).is_none() {
+                        unknown.push(uid);
+                    }
+                    end += 1;
+                }
+            }
+            let attempted = !unknown.is_empty() && checked < MAX_CHECKS;
+            let fresh = if attempted {
+                checked += unknown.len();
+                self.attachment_verdicts(&folder, validity, &unknown).await?
+            } else {
+                HashMap::new()
+            };
+            {
+                let verdicts = self.verdicts.lock();
+                for &(uid, need) in &needs[i..end] {
+                    let files = fresh.get(&uid).copied().or_else(|| verdicts.get(&folder, validity, uid));
+                    let keep = match (need, files) {
+                        (Need::Always, _) => true,
+                        (Need::Never, _) => false,
+                        (Need::Files, Some(f)) => f,
+                        (Need::NoFiles, Some(f)) => !f,
+                        // Checked but gone: deleted meanwhile.
+                        (_, None) if attempted => false,
+                        // Past the budget: the content type decides.
+                        (Need::Files, None) => true,
+                        (Need::NoFiles, None) => false,
+                    };
+                    if keep {
+                        out.push(uid);
+                        if out.len() >= limit {
+                            break;
+                        }
+                    }
+                }
+            }
+            i = end;
+        }
+        Ok(out)
+    }
+
+    /// Whether each of `uids` has files attached, by its BODYSTRUCTURE; also
+    /// remembered in the account's verdicts.
+    async fn attachment_verdicts(&mut self, folder: &str, validity: u32, uids: &[u32]) -> Result<HashMap<u32, bool>> {
+        let mut out = HashMap::new();
         for chunk in uids.chunks(CHUNK) {
             let fetches: Vec<_> = self.session.uid_fetch(uid_set(chunk), "(UID BODYSTRUCTURE)").await?.try_collect().await?;
             for fetch in &fetches {
-                if let (Some(uid), Some(structure)) = (fetch.uid, fetch.bodystructure())
-                    && has_attachments(structure)
-                {
-                    out.insert(uid);
+                if let (Some(uid), Some(structure)) = (fetch.uid, fetch.bodystructure()) {
+                    out.insert(uid, has_attachments(structure));
                 }
             }
         }
         self.drain_unsolicited();
+        let mut verdicts = self.verdicts.lock();
+        for (&uid, &files) in &out {
+            verdicts.put(folder, validity, uid, files);
+        }
         Ok(out)
     }
 
@@ -167,6 +267,13 @@ impl Conn {
             }
         }
         self.drain_unsolicited();
+        // The paperclips are has:attachment's verdicts too.
+        if let Some(sel) = self.selected.as_ref().filter(|s| s.path == folder) {
+            let mut verdicts = self.verdicts.lock();
+            for s in found.values() {
+                verdicts.put(folder, sel.uid_validity, s.uid, s.has_attachments);
+            }
+        }
         Ok(uids.iter().filter_map(|u| found.remove(u)).collect())
     }
 

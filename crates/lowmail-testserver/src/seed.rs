@@ -703,6 +703,38 @@ impl Gen {
             &[qp_text_part("Lançamento do LowMail 1.0\n\nVocê está convidada para o lançamento no dia 15 de novembro, às 19h.\n"), related],
         );
         mails.push(self.mail("INBOX", date, UNREAD_FLAGGED, head + &body));
+
+        // Apple Mail's inline attachment: alternative > [plain, mixed(html, pdf, html)].
+        let date = self.at(9, 200);
+        let head = self.head(
+            date,
+            &addr("Rafael Souza", "rafael.souza@acme.com.br"),
+            &me,
+            "Orçamento no corpo do e-mail",
+            "orcamento.seed@acme.com.br",
+            "",
+        );
+        let pdf_inline = format!(
+            "Content-Type: application/pdf; name=\"orcamento.pdf\"\r\nContent-Disposition: inline; filename=\"orcamento.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{}",
+            base64_lines(&pdf("Orcamento 2025"))
+        );
+        let mixed = multipart(
+            "mixed",
+            "apple-mixed",
+            &[
+                html_part("<html><body><p>Oi Alice, segue o orçamento:</p></body></html>"),
+                pdf_inline,
+                html_part("<html><body><p>Abraço,<br>Rafael</p></body></html>"),
+            ],
+        );
+        let body = multipart("alternative", "apple-alt", &[qp_text_part("Oi Alice, segue o orçamento.\n\nAbraço,\nRafael\n"), mixed]);
+        mails.push(self.mail("INBOX", date, SEEN, head + &body));
+
+        // A single-part image, as some phones send it.
+        let date = self.at(13, 15);
+        let head = self.head(date, &addr("Lucas Martins", "lucas.martins@acme.com.br"), &me, "Foto do quadro", "foto.seed@acme.com.br", "");
+        let body = format!("Content-Type: image/png\r\nContent-Transfer-Encoding: base64\r\n\r\n{}", base64_lines(&gradient_png()));
+        mails.push(self.mail("INBOX", date, SEEN, head + &body));
         mails
     }
 

@@ -433,7 +433,10 @@ export function toPanel(text: string): PanelState {
 	for (const item of items(tokenize(text))) {
 		const f = item.single && panelField(item.single);
 		if (!f) rest.push(text.slice(item.start, item.end));
-		else if (f.field === "after" || f.field === "before") state[f.field] = f.date;
+		// Several bounds of one kind: all apply, so the tightest one is kept
+		// (dates are YYYY-MM-DD and compare as text).
+		else if (f.field === "after") state.after = state.after && state.after > f.date ? state.after : f.date;
+		else if (f.field === "before") state.before = state.before && state.before < f.date ? state.before : f.date;
 		else state[f.field] = true;
 	}
 	state.text = rest.join(" ");

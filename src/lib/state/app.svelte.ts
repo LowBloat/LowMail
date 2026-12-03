@@ -135,7 +135,11 @@ class AppState {
 		await this.loadSettings();
 		this.signedIn = true;
 		this.view = "mail";
-		for (const h of this.openHandlers) await h();
+		// Side by side, so a slow or failing one (the folders) does not hold
+		// up the others (saved searches); the first failure is still reported.
+		const results = await Promise.allSettled(this.openHandlers.map(async (h) => h()));
+		const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+		if (failed) throw failed.reason;
 	}
 
 	async loadSettings() {
