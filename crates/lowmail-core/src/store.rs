@@ -99,7 +99,7 @@ impl Store {
 
     /// Reads, changes and writes one value under a single lock, so two
     /// changes at the same time do not lose one another.
-    fn update_value<T, R>(&self, owner: &str, key: &str, change: impl FnOnce(&mut T) -> Result<R>) -> Result<R>
+    pub(crate) fn update_value<T, R>(&self, owner: &str, key: &str, change: impl FnOnce(&mut T) -> Result<R>) -> Result<R>
     where
         T: serde::de::DeserializeOwned + serde::Serialize + Default,
     {

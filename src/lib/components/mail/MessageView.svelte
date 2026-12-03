@@ -39,6 +39,7 @@
 	import MessageFrame from "./MessageFrame.svelte";
 	import UnsubscribeDialog from "./UnsubscribeDialog.svelte";
 	import TrustBadge from "./TrustBadge.svelte";
+	import InviteCard from "./InviteCard.svelte";
 	import { printMessage } from "../../print";
 	import { quoteValue } from "../../search-query";
 
@@ -345,6 +346,9 @@
 					{/if}
 				</div>
 			{/if}
+			{#each m.invites ?? [] as inv, i (`${m.folder}:${m.uid}:${i}`)}
+				<InviteCard message={m} invite={inv} />
+			{/each}
 
 			{#if showHeaders}
 				<table class="lm-headers">

@@ -73,13 +73,23 @@ async fn watch_inbox(
 ) -> Result<()> {
     let sel = conn.select("INBOX").await?;
     let mut uid_next = sel.uid_next;
+    // Mail that arrived while nobody watched (screener.rs).
+    if let Some(c) = client.upgrade() {
+        c.screen_since_mark(sel.uid_validity, sel.uid_next).await;
+    }
     let mut last_counts = Instant::now() - COUNTS_EVERY;
+    // Mail can arrive while a batch is handled, and its EXISTS is then
+    // drained before IDLE starts: look again before idling.
+    let mut recheck = false;
     loop {
         if last_counts.elapsed() >= COUNTS_EVERY {
             refresh_counts(&mut conn, client, counts).await;
             last_counts = Instant::now();
         }
-        let changed = if conn.caps.has("IDLE") {
+        let changed = if recheck {
+            conn.session.noop().await?;
+            false
+        } else if conn.caps.has("IDLE") {
             let Conn { session, caps, selected, last_used, verdicts } = conn;
             let mut handle = session.idle();
             handle.init().await?;
@@ -129,8 +139,16 @@ async fn watch_inbox(
         })
         .await?;
         new_uids.retain(|&u| u >= uid_next);
+        recheck = !new_uids.is_empty();
+        if let Some(&last) = new_uids.iter().max() {
+            uid_next = last + 1;
+            // Screened messages left the inbox: no notification for them.
+            if let Some(c) = client.upgrade() {
+                let moved = c.screen_arrived(sel.uid_validity, &new_uids).await;
+                new_uids.retain(|u| !moved.contains(u));
+            }
+        }
         if !new_uids.is_empty() {
-            uid_next = new_uids.iter().max().copied().unwrap_or(uid_next) + 1;
             let mut unseen: Vec<u32> = Vec::new();
             conn.raw_each("UID SEARCH UNSEEN UNDELETED", |resp| {
                 if let Response::MailboxData(MailboxDatum::Search(list)) = resp {

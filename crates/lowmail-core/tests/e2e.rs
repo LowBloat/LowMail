@@ -1137,3 +1137,242 @@ async fn failed_send_is_saved_in_drafts_when_possible() {
     assert_eq!(back.draft_ref.as_ref().map(|r| r.uid), Some(copy.uid));
     assert_eq!(back.to.len(), 101);
 }
+
+// ---- invites-screener -------------------------------------------------------
+
+/// The seeded invitations, and the iTIP REPLY sent to the organizer.
+#[tokio::test]
+async fn calendar_invitations_and_replies() {
+    use lowmail_core::calendar::{self, Method, PartStat};
+    let (server, c) = setup().await;
+    let page = c.list("INBOX", 0, 500, &Sort::default(), &Filter::default()).await.unwrap();
+    let uid_of = |id: &str| page.items.iter().find(|m| m.message_id.as_deref() == Some(id)).map(|m| m.uid).expect(id);
+
+    let uid = uid_of("invite-request.seed@lowmail.test");
+    let m = c.message("INBOX", uid, false, false).await.unwrap();
+    assert_eq!(m.invites.len(), 1);
+    let inv = m.invites[0].clone();
+    assert_eq!((inv.method, inv.summary.as_str()), (Method::Request, "Revisão do roadmap Q1"));
+    assert!(inv.can_respond && inv.response.is_none());
+    assert!(inv.attendees.iter().any(|a| a.me && a.email == "alice@lowmail.test" && a.status == PartStat::NeedsAction));
+    let start = inv.start.clone().unwrap();
+    assert_eq!(start.tz.as_deref(), Some("America/Sao_Paulo"));
+    assert!(start.local.ends_with("T14:00:00"));
+    // São Paulo is UTC-3 all year.
+    let wall = chrono::NaiveDateTime::parse_from_str(&start.local, "%Y-%m-%dT%H:%M:%S").unwrap().and_utc().timestamp_millis();
+    assert_eq!(start.utc, Some(wall + 3 * 3_600_000));
+
+    // Only accept, maybe and decline are answers.
+    let bad = dispatch(
+        &c,
+        "calendar.respond",
+        json!({ "folder": "INBOX", "uid": uid, "part": inv.part, "eventUid": inv.uid, "status": "needsAction" }),
+    );
+    assert_eq!(bad.await.unwrap_err().kind, lowmail_core::ErrorKind::Invalid);
+
+    let answer = dispatch(
+        &c,
+        "calendar.respond",
+        json!({ "folder": "INBOX", "uid": uid, "part": inv.part, "eventUid": inv.uid, "status": "accepted", "comment": "Até lá, levo os números.", "subject": "Aceito: Revisão do roadmap Q1" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer["status"], "accepted");
+    assert_eq!(answer["current"], true);
+
+    let out = server.outbound();
+    let sent = out.last().unwrap();
+    assert_eq!(sent.rcpt, vec!["mariana.costa@acme.com.br".to_string()]);
+    assert_eq!(sent.from, "alice@lowmail.test");
+    let raw = String::from_utf8_lossy(&sent.raw).to_string();
+    assert!(raw.to_ascii_lowercase().contains("text/calendar"), "{raw}");
+    let reply = lowmail_core::mime::parse_message(&sent.raw, "x", 1, Flags::default(), &Default::default()).unwrap();
+    assert_eq!(reply.summary.subject, "Aceito: Revisão do roadmap Q1");
+    assert_eq!(reply.summary.in_reply_to.as_deref(), Some("invite-request.seed@lowmail.test"));
+    assert_eq!(reply.summary.to[0].email, "mariana.costa@acme.com.br");
+    assert!(reply.text.as_deref().unwrap_or_default().contains("Até lá, levo os números."));
+    let card = &reply.invites[0];
+    assert_eq!((card.method, card.uid.as_str(), card.sequence), (Method::Reply, inv.uid.as_str(), 0));
+    assert_eq!(card.attendees.len(), 1);
+    assert_eq!((card.attendees[0].email.as_str(), card.attendees[0].status), ("alice@lowmail.test", PartStat::Accepted));
+    assert_eq!(card.organizer.as_ref().unwrap().email, "mariana.costa@acme.com.br");
+    assert_eq!(card.start.as_ref().unwrap().utc, start.utc);
+    let (_, ct, bytes) = lowmail_core::mime::extract_part(&sent.raw, &card.part).unwrap();
+    assert_eq!(ct, "text/calendar");
+    let ics = String::from_utf8(bytes).unwrap();
+    let cal = &calendar::parse(&ics)[0];
+    assert_eq!(cal.prop("METHOD").unwrap().value, "REPLY");
+    let event = calendar::main_event(cal).unwrap();
+    assert_eq!(event.text("COMMENT").as_deref(), Some("Até lá, levo os números."));
+    assert!(event.prop("DTSTAMP").unwrap().value.ends_with('Z'));
+
+    // A copy in Sent, and the card remembers the answer.
+    let sent_box = c.list("Sent", 0, 50, &Sort::default(), &Filter::default()).await.unwrap();
+    assert!(sent_box.items.iter().any(|m| m.subject == "Aceito: Revisão do roadmap Q1"));
+    let again = c.message("INBOX", uid, false, false).await.unwrap();
+    let response = again.invites[0].response.clone().unwrap();
+    assert_eq!((response.status, response.current), (PartStat::Accepted, true));
+    assert!(response.at.is_some());
+
+    // The other cards.
+    let cancel_uid = uid_of("invite-cancel.seed@lowmail.test");
+    let cancel = c.message("INBOX", cancel_uid, false, false).await.unwrap().invites[0].clone();
+    assert_eq!((cancel.method, cancel.status.as_deref(), cancel.can_respond), (Method::Cancel, Some("cancelled"), false));
+    let err = dispatch(
+        &c,
+        "calendar.respond",
+        json!({ "folder": "INBOX", "uid": cancel_uid, "part": cancel.part, "eventUid": cancel.uid, "status": "accepted" }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.kind, lowmail_core::ErrorKind::Invalid);
+    let answered = c.message("INBOX", uid_of("invite-reply.seed@lowmail.test"), false, false).await.unwrap().invites[0].clone();
+    assert_eq!(answered.method, Method::Reply);
+    assert!(!answered.can_respond, "the user organized it");
+    assert_eq!((answered.attendees[0].name.as_deref(), answered.attendees[0].status), (Some("Sarah Johnson"), PartStat::Accepted));
+    let all_day = c.message("INBOX", uid_of("invite-allday.seed@lowmail.test"), false, false).await.unwrap().invites[0].clone();
+    assert_eq!(all_day.method, Method::Publish);
+    assert!(all_day.start.as_ref().unwrap().all_day && !all_day.can_respond);
+    let recurring = c.message("INBOX", uid_of("invite-recurring.seed@lowmail.test"), false, false).await.unwrap().invites[0].clone();
+    let rule = recurring.recurrence.as_ref().unwrap();
+    assert_eq!(
+        (rule.freq.as_str(), rule.count, rule.by_day.clone()),
+        ("weekly", Some(24), vec!["MO".to_string(), "WE".into(), "FR".into()])
+    );
+    assert!(recurring.end.is_some());
+    let tz = c.message("INBOX", uid_of("invite-timezone.seed@lowmail.test"), false, false).await.unwrap();
+    assert_eq!(tz.invites.len(), 1, "inline and attached: one card");
+    assert_eq!(tz.invites[0].start.as_ref().unwrap().tz.as_deref(), Some("America/New_York"));
+    assert!(tz.invites[0].start.as_ref().unwrap().utc.is_some());
+}
+
+fn stranger_mail(from: &str, subject: &str, id: &str, extra: &str) -> Vec<u8> {
+    format!(
+        "From: {from}\r\nTo: alice@lowmail.test\r\nSubject: {subject}\r\nMessage-ID: <{id}>\r\nDate: Mon, 26 Oct 2026 10:00:00 -0300\r\n{extra}Content-Type: text/plain; charset=utf-8\r\n\r\nOi!\r\n"
+    )
+    .into_bytes()
+}
+
+/// Waits until `folder` has (or no longer has) a message with `subject`.
+async fn wait_for(c: &MailClient, folder: &str, subject: &str, present: bool) {
+    for _ in 0..150 {
+        let page = c.list(folder, 0, 500, &Sort::default(), &Filter::default()).await.unwrap();
+        if page.items.iter().any(|m| m.subject == subject) == present {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let mut seen = Vec::new();
+    for f in ["INBOX", "Screener", "Junk"] {
+        let page = c.list(f, 0, 500, &Sort::default(), &Filter::default()).await.unwrap();
+        seen.push(format!("{f}: {:?}", page.items.iter().take(8).map(|m| m.subject.clone()).collect::<Vec<_>>()));
+    }
+    panic!("{subject:?} {} {folder}; {seen:?}", if present { "never reached" } else { "never left" });
+}
+
+async fn total(c: &MailClient, folder: &str) -> u32 {
+    c.list(folder, 0, 1, &Sort::default(), &Filter::default()).await.unwrap().total
+}
+
+#[tokio::test]
+async fn screener_moves_first_time_senders() {
+    let (server, c) = setup().await;
+    let inbox = total(&c, "INBOX").await;
+    let settings = dispatch(&c, "screener.setEnabled", json!({ "enabled": true })).await.unwrap();
+    assert_eq!(settings["enabled"], true);
+    assert_eq!(settings["folder"], "Screener");
+    // Turning it on swept nothing.
+    assert_eq!(total(&c, "INBOX").await, inbox);
+    assert_eq!(total(&c, "Screener").await, 0);
+
+    let mut events = c.subscribe();
+    c.start_watching();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let alice = "alice@lowmail.test";
+    server.deliver(alice, "INBOX", &stranger_mail("Estranho <Stranger@Example.net>", "Olá, tudo bem?", "s1@example.net", ""), &[]);
+    // Someone with mail in the inbox, a list, and a reply to a sent message.
+    server.deliver(
+        alice,
+        "INBOX",
+        &stranger_mail("Mariana Costa <mariana.costa@acme.com.br>", "Pauta de sexta", "k1@acme.com.br", ""),
+        &[],
+    );
+    server.deliver(
+        alice,
+        "INBOX",
+        &stranger_mail("Digest <digest@lists.example>", "Resumo da lista", "l1@lists.example", "List-Id: <digest.lists.example>\r\n"),
+        &[],
+    );
+    server.deliver(
+        alice,
+        "INBOX",
+        &stranger_mail(
+            "Assistente <assistant@northwind.example>",
+            "Re: Partnership proposal follow-up",
+            "r1@northwind.example",
+            "In-Reply-To: <sent1.seed@lowmail.test>\r\n",
+        ),
+        &[],
+    );
+    wait_for(&c, "Screener", "Olá, tudo bem?", true).await;
+    for subject in ["Pauta de sexta", "Resumo da lista", "Re: Partnership proposal follow-up"] {
+        wait_for(&c, "INBOX", subject, true).await;
+    }
+    wait_for(&c, "INBOX", "Olá, tudo bem?", false).await;
+    assert_eq!(total(&c, "Screener").await, 1);
+    // No notification for the screened message.
+    while let Ok(e) = events.try_recv() {
+        if let MailEvent::NewMail { latest, .. } = e {
+            assert!(latest.iter().all(|m| m.subject != "Olá, tudo bem?"));
+        }
+    }
+
+    let groups = dispatch(&c, "screener.list", json!({})).await.unwrap();
+    let groups = groups.as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0]["sender"]["email"], "Stranger@Example.net");
+    assert_eq!(groups[0]["count"], 1);
+    assert_eq!(groups[0]["messages"][0]["subject"], "Olá, tudo bem?");
+
+    // Allow, undo, allow again: later mail stays in the inbox.
+    let decision = dispatch(&c, "screener.decide", json!({ "email": "stranger@example.net", "verdict": "allow" })).await.unwrap();
+    assert_eq!(decision["moved"]["folder"], "INBOX");
+    wait_for(&c, "INBOX", "Olá, tudo bem?", true).await;
+    dispatch(&c, "screener.undo", json!({ "email": "stranger@example.net", "moved": decision["moved"] })).await.unwrap();
+    wait_for(&c, "Screener", "Olá, tudo bem?", true).await;
+    assert!(dispatch(&c, "screener.get", json!({})).await.unwrap()["allowed"].as_array().unwrap().is_empty());
+    dispatch(&c, "screener.decide", json!({ "email": "stranger@example.net", "verdict": "allow" })).await.unwrap();
+    wait_for(&c, "INBOX", "Olá, tudo bem?", true).await;
+    server.deliver(alice, "INBOX", &stranger_mail("Estranho <stranger@example.net>", "De novo", "s2@example.net", ""), &[]);
+    wait_for(&c, "INBOX", "De novo", true).await;
+
+    // Block: to Junk, and later mail too.
+    server.deliver(alice, "INBOX", &stranger_mail("Promo <promo@spam.example>", "Ganhe já", "p1@spam.example", ""), &[]);
+    wait_for(&c, "Screener", "Ganhe já", true).await;
+    let blocked = dispatch(&c, "screener.decide", json!({ "email": "promo@spam.example", "verdict": "block" })).await.unwrap();
+    assert_eq!(blocked["moved"]["folder"], "Junk");
+    wait_for(&c, "Junk", "Ganhe já", true).await;
+    server.deliver(alice, "INBOX", &stranger_mail("Promo <promo@spam.example>", "Última chance", "p2@spam.example", ""), &[]);
+    wait_for(&c, "Junk", "Última chance", true).await;
+    assert_eq!(total(&c, "Screener").await, 0);
+    let settings = dispatch(&c, "screener.get", json!({})).await.unwrap();
+    assert_eq!(settings["allowed"][0]["email"], "stranger@example.net");
+    assert_eq!(settings["allowed"][0]["name"], "Estranho");
+    assert_eq!(settings["blocked"][0]["email"], "promo@spam.example");
+    c.close().await;
+
+    // Mail that arrives while nobody is signed in is screened at sign-in.
+    server.deliver(alice, "INBOX", &stranger_mail("Late <late@example.org>", "Cheguei tarde", "late@example.org", ""), &[]);
+    let again = MailClient::connect(account(&server, alice), "alice".into(), c.store().clone(), alice.into(), 3).await.unwrap();
+    again.start_watching();
+    wait_for(&again, "Screener", "Cheguei tarde", true).await;
+    wait_for(&again, "INBOX", "Cheguei tarde", false).await;
+    // Turned off, nothing moves; the lists can be edited.
+    dispatch(&again, "screener.setEnabled", json!({ "enabled": false })).await.unwrap();
+    let left = dispatch(&again, "screener.forget", json!({ "email": "promo@spam.example" })).await.unwrap();
+    assert!(left["blocked"].as_array().unwrap().is_empty());
+    server.deliver(alice, "INBOX", &stranger_mail("Outro <outro@example.org>", "Sem triagem", "o1@example.org", ""), &[]);
+    wait_for(&again, "INBOX", "Sem triagem", true).await;
+    assert_eq!(total(&again, "Screener").await, 1);
+    again.close().await;
+}

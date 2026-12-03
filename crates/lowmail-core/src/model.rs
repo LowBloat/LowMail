@@ -362,6 +362,9 @@ pub struct Message {
     pub headers: Vec<(String, String)>,
     /// Who vouches for the sender, spoofing hints, deceptive links, trackers.
     pub trust: Trust,
+    /// Calendar invitations, cancellations and answers in the message (see `calendar.rs`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub invites: Vec<crate::calendar::Invite>,
 }
 
 /// Trust signals of a message, computed by the engine (`trust.rs`).

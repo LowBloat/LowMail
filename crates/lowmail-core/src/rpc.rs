@@ -16,12 +16,12 @@ use crate::service::{FlagChange, MailClient};
 use crate::sieve::Filters;
 use crate::vcard;
 
-fn params<T: DeserializeOwned>(value: Value) -> Result<T> {
+pub(crate) fn params<T: DeserializeOwned>(value: Value) -> Result<T> {
     let value = if value.is_null() { json!({}) } else { value };
     serde_json::from_value(value).map_err(|e| Error::invalid("Invalid request.").with_detail(e.to_string()))
 }
 
-fn ok<T: serde::Serialize>(value: T) -> Result<Value> {
+pub(crate) fn ok<T: serde::Serialize>(value: T) -> Result<Value> {
     serde_json::to_value(value).map_err(|e| Error::internal("Could not encode the answer.").with_detail(e.to_string()))
 }
 
@@ -523,6 +523,9 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
             client.save_filters(&a.filters).await?;
             ok(())
         }
+        // ---- invitations and the screener ----
+        "calendar.respond" => ok(client.respond_invite(params(p)?).await?),
+        m if m.starts_with("screener.") => crate::screener::dispatch(client, m, p).await,
         _ => Err(Error::not_found(format!("Unknown method: {method}"))),
     }
 }

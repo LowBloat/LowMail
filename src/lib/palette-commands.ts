@@ -48,6 +48,7 @@ import { t } from "./i18n/index.svelte";
 import { SETTINGS_ICONS, go, openSettings, settingsSectionLabel, settingsSections, switchAccount } from "./navigation";
 import { folderCommandApplies, moveDestinations, ruleFor, switchableAccounts, type PaletteContext } from "./palette-rules";
 import { printMessage } from "./print";
+import { screenerCommands } from "./screener-commands";
 import { source } from "./shortcuts";
 import { app } from "./state/app.svelte";
 import { compose } from "./state/compose.svelte";
@@ -273,4 +274,5 @@ export function registerBuiltinCommands() {
 	registry.registerProvider("move", moveCommands);
 	registry.registerProvider("settings", settingsCommands);
 	registry.registerProvider("accounts", accountCommands);
+	registry.registerProvider("screener", screenerCommands);
 }
