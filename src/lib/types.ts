@@ -132,6 +132,39 @@ export interface Message extends MessageSummary {
 	unsubscribe: string | null;
 	unsubscribePost: boolean;
 	headers: [string, string][];
+	trust: Trust;
+}
+
+export type AuthResult = "pass" | "fail" | "softfail" | "neutral" | "none" | "temperror" | "permerror" | "policy";
+
+export interface AuthCheck {
+	result: AuthResult;
+	/** `smtp.mailfrom=example.com`, `header.d=example.com`, `reason=...` */
+	details: string[];
+}
+
+export interface AuthSummary {
+	/** authserv-id of the receiving server that checked the message. */
+	server: string;
+	verdict: "pass" | "fail" | "partial";
+	spf: AuthCheck | null;
+	dkim: AuthCheck | null;
+	dmarc: AuthCheck | null;
+}
+
+export type TrustWarning =
+	| { kind: "notAuthenticated" }
+	| { kind: "displayNameAddress"; shown: string; actual: string }
+	| { kind: "lookalike"; domain: string; imitates: string };
+
+/** Trust signals computed by the engine for the reading pane. */
+export interface Trust {
+	auth: AuthSummary | null;
+	warnings: TrustWarning[];
+	replyToDomain: string | null;
+	linkMismatches: number;
+	trackers: number;
+	blockedImages: number;
 }
 
 export interface MessageRef {

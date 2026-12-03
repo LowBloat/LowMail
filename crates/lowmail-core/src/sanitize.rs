@@ -18,7 +18,19 @@ pub struct Sanitized {
     /// `cid:` references that were resolved, so those parts are not listed
     /// as attachments.
     pub used_cids: HashSet<String>,
+    /// Tracking pixels and images from known trackers (blocked even when
+    /// remote content is allowed).
+    pub trackers: u32,
+    /// Remote images replaced by a blank image.
+    pub blocked_images: u32,
+    /// Links marked with `data-lm-link-host` because their text shows
+    /// another site than the one they open.
+    pub link_mismatches: u32,
 }
+
+/// Attribute set on links whose text names another site; its value is the
+/// host the text shows. Mail cannot carry it: the allowlist drops `data-*`.
+pub const LINK_HOST_ATTR: &str = "data-lm-link-host";
 
 const EXTRA_TAGS: &[&str] = &[
     "style",
@@ -84,6 +96,12 @@ pub fn sanitize(input: &str, cids: &HashMap<String, String>, allow_remote: bool)
     let remote = Arc::new(AtomicBool::new(false));
     let used = Arc::new(parking_lot::Mutex::new(HashSet::new()));
     let cids = Arc::new(cids.clone());
+    // Blocked remote images become the blank image plus a fragment naming
+    // their original address (`#lm-<nonce>-<index>`), so the pass over the
+    // result can judge them with the rest of their attributes. The nonce
+    // keeps a message from forging the marker.
+    let blocked = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+    let marker = format!("{BLOCKED_IMAGE}#lm-{:016x}-", rand::random::<u64>());
 
     let mut builder = ammonia::Builder::default();
     builder
@@ -100,7 +118,8 @@ pub fn sanitize(input: &str, cids: &HashMap<String, String>, allow_remote: bool)
         .strip_comments(true)
         .url_relative(ammonia::UrlRelative::Deny);
 
-    let (remote_cb, used_cb, cids_cb) = (remote.clone(), used.clone(), cids.clone());
+    let (remote_cb, used_cb, cids_cb, blocked_cb, marker_cb) =
+        (remote.clone(), used.clone(), cids.clone(), blocked.clone(), marker.clone());
     builder.attribute_filter(move |element, attribute, value| match (element, attribute) {
         (_, "style") => Some(Cow::Owned(filter_css(value, allow_remote, &remote_cb))),
         ("img", "src") => {
@@ -120,7 +139,12 @@ pub fn sanitize(input: &str, cids: &HashMap<String, String>, allow_remote: bool)
             }
             if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("//") {
                 remote_cb.store(true, Ordering::Relaxed);
-                return if allow_remote { Some(Cow::Owned(v.to_string())) } else { Some(Cow::Borrowed(BLOCKED_IMAGE)) };
+                if allow_remote {
+                    return Some(Cow::Owned(v.to_string()));
+                }
+                let mut list = blocked_cb.lock();
+                list.push(v.to_string());
+                return Some(Cow::Owned(format!("{marker_cb}{}", list.len() - 1)));
             }
             None
         }
@@ -143,8 +167,217 @@ pub fn sanitize(input: &str, cids: &HashMap<String, String>, allow_remote: bool)
 
     let cleaned = builder.clean(input).to_string();
     let html = filter_style_blocks(&cleaned, allow_remote, &remote);
+    let blocked = blocked.lock().clone();
+    let (html, found) = inspect(&html, &blocked, &marker);
     let used_cids = used.lock().clone();
-    Sanitized { html, remote: remote.load(Ordering::Relaxed), used_cids }
+    Sanitized {
+        html,
+        remote: remote.load(Ordering::Relaxed),
+        used_cids,
+        trackers: found.trackers,
+        blocked_images: found.blocked_images,
+        link_mismatches: found.link_mismatches,
+    }
+}
+
+#[derive(Default)]
+struct Findings {
+    trackers: u32,
+    blocked_images: u32,
+    link_mismatches: u32,
+}
+
+/// A start tag of the sanitized HTML, attribute values unescaped.
+struct Tag {
+    name: String,
+    attrs: Vec<(String, String)>,
+}
+
+impl Tag {
+    fn get(&self, name: &str) -> Option<&str> {
+        self.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    }
+
+    fn set(&mut self, name: &str, value: &str) {
+        match self.attrs.iter_mut().find(|(k, _)| k == name) {
+            Some((_, v)) => *v = value.to_string(),
+            None => self.attrs.push((name.to_string(), value.to_string())),
+        }
+    }
+
+    fn render(&self) -> String {
+        let mut out = format!("<{}", self.name);
+        for (k, v) in &self.attrs {
+            out.push_str(&format!(" {k}=\"{}\"", escape_attr(v)));
+        }
+        out.push('>');
+        out
+    }
+}
+
+fn escape_attr(s: &str) -> String {
+    s.replace('&', "&amp;").replace('"', "&quot;").replace('\u{a0}', "&nbsp;")
+}
+
+fn unescape(s: &str) -> String {
+    if !s.contains('&') {
+        return s.to_string();
+    }
+    s.replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", "\u{a0}")
+        .replace("&amp;", "&")
+}
+
+/// Parses the start tag at the beginning of `s` (`<name attr="value">`);
+/// returns it and its length in bytes. The input is the serializer's
+/// output, so values are quoted and tags are well formed.
+fn parse_start_tag(s: &str) -> Option<(Tag, usize)> {
+    let b = s.as_bytes();
+    if b.first() != Some(&b'<') {
+        return None;
+    }
+    let mut i = 1;
+    while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'-' || b[i] == b':') {
+        i += 1;
+    }
+    if i == 1 {
+        return None;
+    }
+    let name = s[1..i].to_ascii_lowercase();
+    let mut attrs = Vec::new();
+    loop {
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        match b.get(i)? {
+            b'>' => return Some((Tag { name, attrs }, i + 1)),
+            b'/' => {
+                i += 1;
+                continue;
+            }
+            _ => {}
+        }
+        let start = i;
+        while i < b.len() && !b[i].is_ascii_whitespace() && !matches!(b[i], b'=' | b'>' | b'/') {
+            i += 1;
+        }
+        let attr = s[start..i].to_ascii_lowercase();
+        let mut value = String::new();
+        if b.get(i) == Some(&b'=') {
+            i += 1;
+            match b.get(i) {
+                Some(&q @ (b'"' | b'\'')) => {
+                    let end = i + 1 + s[i + 1..].find(q as char)?;
+                    value = unescape(&s[i + 1..end]);
+                    i = end + 1;
+                }
+                _ => {
+                    let from = i;
+                    while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'>' {
+                        i += 1;
+                    }
+                    value = unescape(&s[from..i]);
+                }
+            }
+        }
+        attrs.push((attr, value));
+    }
+}
+
+/// `rest` starts with the start tag `<name` (not a longer name).
+fn starts_tag(rest: &str, name: &str) -> bool {
+    rest.len() > name.len() + 1
+        && rest.as_bytes()[1..=name.len()].eq_ignore_ascii_case(name.as_bytes())
+        && matches!(rest.as_bytes()[name.len() + 1], b' ' | b'\t' | b'\n' | b'\r' | b'>' | b'/')
+}
+
+/// The text of an HTML fragment, tags removed.
+fn visible_text(html: &str) -> String {
+    let mut text = String::new();
+    let mut rest = html;
+    while let Some(p) = rest.find('<') {
+        text.push_str(&rest[..p]);
+        let tail = &rest[p..];
+        let skip = parse_start_tag(tail).map(|(_, n)| n).or_else(|| tail.find('>').map(|e| e + 1)).unwrap_or(tail.len());
+        rest = &tail[skip..];
+    }
+    text.push_str(rest);
+    unescape(&text).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn is_remote_url(src: &str) -> bool {
+    let lower = src.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("//")
+}
+
+/// The pass over the sanitized HTML: blocked images get the plain blank
+/// image back, tracking pixels are blocked even when remote images are
+/// allowed, and links whose text names another site are marked.
+fn inspect(html: &str, blocked: &[String], marker: &str) -> (String, Findings) {
+    let mut found = Findings::default();
+    let mut out = String::with_capacity(html.len());
+    let mut i = 0;
+    while let Some(offset) = html[i..].find('<') {
+        let start = i + offset;
+        out.push_str(&html[i..start]);
+        let rest = &html[start..];
+        // Style text is not markup.
+        if starts_tag(rest, "style") {
+            let end = rest.find("</style>").map(|e| start + e + "</style>".len()).unwrap_or(html.len());
+            out.push_str(&html[start..end]);
+            i = end;
+            continue;
+        }
+        let Some((mut tag, len)) = parse_start_tag(rest) else {
+            out.push('<');
+            i = start + 1;
+            continue;
+        };
+        let after = start + len;
+        let mut changed = false;
+        if tag.name == "img" {
+            if let Some(src) = tag.get("src").map(str::to_string) {
+                let original = match src.strip_prefix(marker) {
+                    Some(index) => {
+                        found.blocked_images += 1;
+                        tag.set("src", BLOCKED_IMAGE);
+                        changed = true;
+                        index.parse::<usize>().ok().and_then(|n| blocked.get(n).cloned())
+                    }
+                    None if is_remote_url(&src) => Some(src.clone()),
+                    None => None,
+                };
+                if let Some(url) = original {
+                    let tracker = crate::trust::href_host(&url).is_some_and(|h| crate::trust::is_tracker_host(&h))
+                        || crate::trust::is_pixel(tag.get("width"), tag.get("height"), tag.get("style"));
+                    if tracker {
+                        found.trackers += 1;
+                        tag.set("src", BLOCKED_IMAGE);
+                        changed = true;
+                    }
+                }
+            }
+        } else if tag.name == "a" {
+            let close = html[after..].find("</a>").map(|e| after + e).unwrap_or(html.len());
+            let text = visible_text(&html[after..close]);
+            if let Some(shown) = tag.get("href").and_then(|href| crate::trust::link_mismatch(&text, href)) {
+                found.link_mismatches += 1;
+                tag.set(LINK_HOST_ATTR, &shown);
+                changed = true;
+            }
+        }
+        if changed {
+            out.push_str(&tag.render());
+        } else {
+            out.push_str(&rest[..len]);
+        }
+        i = after;
+    }
+    out.push_str(&html[i..]);
+    (out, found)
 }
 
 /// Removes remote `url(...)`, `@import` and behaviours from CSS.
@@ -387,6 +620,63 @@ mod tests {
 
         let allowed = sanitize(input, &cids, true);
         assert!(allowed.html.contains("https://t.example/p.gif"));
+    }
+
+    #[test]
+    fn counts_and_blocks_trackers() {
+        let input = r#"<p>Hi</p>
+            <img src="https://images.shop.example/hero.jpg" width="600" alt="Hero">
+            <img src="https://track.shop.example/open.gif?u=1" width="1" height="1">
+            <img src="https://shop.example/o.png" style="display:none">
+            <img src="https://t.list-manage.com/track/open.php?u=2" width="20" height="20">
+            <img src="cid:missing@x"><img src="data:image/png;base64,AAAA" width="1" height="1">"#;
+        let s = sanitize(input, &HashMap::new(), false);
+        assert_eq!(s.trackers, 3);
+        assert_eq!(s.blocked_images, 4);
+        assert!(s.remote);
+        assert!(!s.html.contains("#lm-"), "markers are removed: {}", s.html);
+        assert!(!s.html.contains("example/"), "{}", s.html);
+        assert!(s.html.contains("alt=\"Hero\""));
+        assert!(s.html.contains("data:image/png;base64,AAAA"), "inline images are not trackers");
+
+        // Showing images still blocks the trackers.
+        let shown = sanitize(input, &HashMap::new(), true);
+        assert_eq!(shown.trackers, 3);
+        assert_eq!(shown.blocked_images, 0);
+        assert!(shown.html.contains("https://images.shop.example/hero.jpg"));
+        assert!(!shown.html.contains("track.shop.example"));
+        assert!(!shown.html.contains("list-manage"));
+        assert!(!shown.html.contains("shop.example/o.png"));
+
+        let none = sanitize("<p>plain <b>text</b></p>", &HashMap::new(), false);
+        assert_eq!((none.trackers, none.blocked_images, none.link_mismatches), (0, 0, 0));
+        assert_eq!(none.html, "<p>plain <b>text</b></p>");
+    }
+
+    #[test]
+    fn a_forged_marker_is_not_trusted() {
+        let input = r#"<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7#lm-0000000000000000-0">"#;
+        let s = sanitize(input, &HashMap::new(), false);
+        assert_eq!(s.blocked_images, 0);
+    }
+
+    #[test]
+    fn marks_links_whose_text_names_another_site() {
+        let input = r#"<p><a href="https://evil.example/login?a=1&amp;b=2">https://bank.example/login</a>
+            <a href="https://click.bank.example/c/1"><b>bank.example</b>/offers</a>
+            <a href="https://evil.example">Read more</a>
+            <a href="https://www.bank.example">www.bank.example</a>
+            <a href="mailto:x@bank.example">bank.example</a>
+            <a href="https://evil.example" data-lm-link-host="trusted.example">evil</a>
+            <abbr title="x">bank.example</abbr></p>
+            <style>/* <a href="https://evil.example">bank.example</a> */ p { color: red }</style>"#;
+        let s = sanitize(input, &HashMap::new(), false);
+        assert_eq!(s.link_mismatches, 1, "{}", s.html);
+        assert!(s.html.contains(r#"data-lm-link-host="bank.example""#), "{}", s.html);
+        assert!(s.html.contains("href=\"https://evil.example/login?a=1&amp;b=2\""), "{}", s.html);
+        assert!(!s.html.contains("trusted.example"), "mail cannot set the mark itself");
+        assert!(s.html.contains("rel=\"noopener noreferrer\""));
+        assert_eq!(s.html.matches(LINK_HOST_ATTR).count(), 1);
     }
 
     #[test]

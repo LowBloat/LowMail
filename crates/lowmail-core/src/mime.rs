@@ -9,6 +9,7 @@ use mail_parser::{AddressList, HeaderValue, MessageParser, MessagePart, PartKind
 use crate::error::{Error, Result};
 use crate::model::{Address, AttachmentInfo, Flags, Message, MessageSummary, Priority};
 use crate::sanitize;
+use crate::trust::{self, TrustContext};
 
 /// Inline images larger than this are not embedded into the body.
 const MAX_INLINE_IMAGE: usize = 8 * 1024 * 1024;
@@ -160,8 +161,11 @@ fn filename_of(part: &MessagePart<'_>, index: usize) -> String {
     format!("attachment-{}.{}", index + 1, extension_for(&ct))
 }
 
+#[derive(Debug, Clone, Default)]
 pub struct ReadOptions {
     pub allow_remote: bool,
+    /// What the reader knows, for the trust signals.
+    pub trust: TrustContext,
 }
 
 /// The reading-pane view of a message.
@@ -283,9 +287,28 @@ pub fn parse_message(raw: &[u8], folder: &str, uid: u32, flags: Flags, opts: &Re
         all_headers.push((h.raw_name().to_string(), value));
     }
 
+    let reply_to = addresses(headers.reply_to());
+    let auth_results: Vec<String> = headers
+        .iter()
+        .filter(|h| h.raw_name().eq_ignore_ascii_case("Authentication-Results"))
+        .map(|h| unfold(&String::from_utf8_lossy(h.raw_value())))
+        .collect();
+    let mut trust = trust::assess(
+        &trust::Sender {
+            from: summary.from.first(),
+            reply_to: &reply_to,
+            auth_results: &auth_results,
+            mailing_list: headers.contains("List-Id") || headers.contains("List-Post"),
+        },
+        &opts.trust,
+    );
+    trust.trackers = sanitized.trackers;
+    trust.blocked_images = sanitized.blocked_images;
+    trust.link_mismatches = sanitized.link_mismatches;
+
     Ok(Message {
         summary,
-        reply_to: addresses(headers.reply_to()),
+        reply_to,
         bcc: addresses(headers.bcc()),
         html: Some(sanitized.html).filter(|h| !h.trim().is_empty()),
         text: Some(text_body).filter(|t| !t.trim().is_empty()),
@@ -295,6 +318,7 @@ pub fn parse_message(raw: &[u8], folder: &str, uid: u32, flags: Flags, opts: &Re
         unsubscribe: raw_header(&headers, "List-Unsubscribe"),
         unsubscribe_post: headers.contains("List-Unsubscribe-Post"),
         headers: all_headers,
+        trust,
     })
     .map(|mut m| {
         if !has_html && m.html.is_none() && m.text.is_some() {
@@ -378,7 +402,7 @@ mod tests {
 
     #[test]
     fn parses_message() {
-        let m = parse_message(SAMPLE.as_bytes(), "INBOX", 7, Flags::default(), &ReadOptions { allow_remote: false }).unwrap();
+        let m = parse_message(SAMPLE.as_bytes(), "INBOX", 7, Flags::default(), &ReadOptions::default()).unwrap();
         assert_eq!(m.summary.subject, "Relatório mensal");
         assert_eq!(m.summary.from[0].name.as_deref(), Some("João Silva"));
         assert_eq!(m.summary.to.len(), 2);

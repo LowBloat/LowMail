@@ -26,6 +26,7 @@ lettre.workspace = true
 ammonia.workspace = true
 html2text.workspace = true
 linkify.workspace = true
+url.workspace = true
 rusqlite.workspace = true
 chrono.workspace = true
 uuid.workspace = true

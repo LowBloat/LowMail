@@ -289,6 +289,21 @@ impl Store {
         Ok(())
     }
 
+    /// The domains of every contact, saved or collected from sent mail
+    /// (the people the user writes to), lowercase and without repeats.
+    pub fn contact_domains(&self, owner: &str) -> Result<Vec<String>> {
+        let db = self.db.lock();
+        let mut stmt = db.prepare("SELECT emails FROM contacts WHERE owner = ?1")?;
+        let rows = stmt.query_map(params![owner], |r| r.get::<_, String>(0))?;
+        let mut domains: Vec<String> = rows
+            .filter_map(|r| r.ok())
+            .flat_map(|emails| emails.split_whitespace().filter_map(crate::trust::domain_of).collect::<Vec<_>>())
+            .collect();
+        domains.sort();
+        domains.dedup();
+        Ok(domains)
+    }
+
     /// Remembers recipients of sent mail for address suggestions.
     pub fn collect(&self, owner: &str, addresses: &[Address]) -> Result<()> {
         let db = self.db.lock();
@@ -403,6 +418,9 @@ mod tests {
         assert_eq!(sug[0].name.as_deref(), Some("Ana Souza"));
         assert!(s.suggest("other", "an", 10).unwrap().is_empty());
         assert_eq!(s.contact_groups("me").unwrap(), vec!["Trabalho"]);
+        s.collect("me", &[Address::new(None, "Carla@Mail.Example.org")]).unwrap();
+        assert_eq!(s.contact_domains("me").unwrap(), vec!["example.com", "mail.example.org"]);
+        assert!(s.contact_domains("other").unwrap().is_empty());
     }
 
     #[test]

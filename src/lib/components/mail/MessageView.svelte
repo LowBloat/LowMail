@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Avatar, Button, Dialog, DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, EmptyState, IconButton, Lightbox, Skeleton, Tooltip, colorScheme, toast } from "@codeatlasdev/ui";
+	import { Avatar, Badge, Button, Dialog, DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, EmptyState, IconButton, Lightbox, Skeleton, Tooltip, colorScheme, toast } from "@codeatlasdev/ui";
 	import {
 		Archive,
 		ArrowLeft,
@@ -23,6 +23,10 @@
 		Reply,
 		ReplyAll,
 		Trash2,
+		EyeOff,
+		Link2Off,
+		ShieldAlert,
+		Undo2,
 	} from "@lucide/svelte";
 	import { call, isDesktop, openAttachment, openExternal, saveAttachment, saveMessage } from "../../api";
 	import { app } from "../../state/app.svelte";
@@ -30,8 +34,9 @@
 	import { keyOf, mail } from "../../state/mail.svelte";
 	import { errorText, t } from "../../i18n/index.svelte";
 	import { displayName, formatAddress, fullDate, initials, listDate, size } from "../../format";
-	import type { Address, AttachmentInfo, MessageSummary } from "../../types";
+	import type { Address, AttachmentInfo, MessageSummary, TrustWarning } from "../../types";
 	import MessageFrame from "./MessageFrame.svelte";
+	import TrustBadge from "./TrustBadge.svelte";
 	import { printMessage } from "../../print";
 
 	let { back = false }: { back?: boolean } = $props();
@@ -146,6 +151,17 @@
 		mail.search({ ...$state.snapshot(mail.filter), text: a.email, scope: "from" }, true);
 	}
 
+	function warningText(w: TrustWarning): string {
+		switch (w.kind) {
+			case "notAuthenticated":
+				return t("trust.warn.notAuthenticated");
+			case "displayNameAddress":
+				return t("trust.warn.displayName", { shown: w.shown, actual: w.actual });
+			case "lookalike":
+				return t("trust.warn.lookalike", { domain: w.domain, imitates: w.imitates });
+		}
+	}
+
 	async function unsubscribeNow() {
 		if (!unsubscribe) return;
 		if (/^mailto:/i.test(unsubscribe)) void compose.mailto(unsubscribe);
@@ -254,6 +270,7 @@
 								{@render addressMenu(a)}
 								<span class="lm-hint lm-ellipsis">&lt;{a.email}&gt;</span>
 							{/each}
+							{#if m.trust.auth}<TrustBadge auth={m.trust.auth} />{/if}
 						</div>
 						<button type="button" class="lm-reader__to lm-ellipsis" onclick={() => (details = !details)} aria-expanded={details}>
 							{t("message.toLine", { to: people([...m.to, ...m.cc]) || t("list.noRecipients") })} ▾
@@ -279,10 +296,37 @@
 				{/if}
 			</header>
 
+			{#each m.trust.warnings as w, i (i)}
+				<div class="lm-banner lm-banner--danger" role="alert">
+					<ShieldAlert size={16} aria-hidden="true" />
+					<span>{warningText(w)}</span>
+				</div>
+			{/each}
+			{#if m.trust.linkMismatches}
+				<div class="lm-banner lm-banner--warn" role="note">
+					<Link2Off size={16} aria-hidden="true" />
+					<span>{t("trust.links", { n: m.trust.linkMismatches })}</span>
+				</div>
+			{/if}
+			{#if m.trust.replyToDomain}
+				<div class="lm-banner lm-banner--quiet" role="note">
+					<Undo2 size={16} aria-hidden="true" />
+					<span>{t("trust.replyTo", { domain: m.trust.replyToDomain })}</span>
+				</div>
+			{/if}
+			{#if m.trust.trackers && !(m.remoteContent && !mail.allowRemote)}
+				<div class="lm-banner lm-banner--quiet" role="note">
+					<EyeOff size={16} aria-hidden="true" />
+					<span>{t("trust.trackersAlways", { n: m.trust.trackers })}</span>
+				</div>
+			{/if}
 			{#if m.remoteContent && !mail.allowRemote}
 				<div class="lm-banner">
 					<Image size={16} />
 					<span>{t("message.remoteBlocked")}</span>
+					{#if m.trust.trackers}
+						<Badge tone="neutral" subtle size="sm">{t("trust.trackers", { n: m.trust.trackers })}</Badge>
+					{/if}
 					<span class="lm-spacer"></span>
 					<Button variant="outlined" size="sm" onclick={() => mail.showImages()}>{t("message.showImages")}</Button>
 					{#if m.from[0]}
@@ -542,6 +586,17 @@
 	}
 	.lm-banner--quiet {
 		border-left-color: var(--ca-outline-default);
+	}
+	.lm-banner--danger {
+		border-color: var(--lm-danger);
+		border-left-color: var(--lm-danger);
+		color: var(--ca-text-primary);
+	}
+	.lm-banner--danger :global(svg) {
+		color: var(--lm-danger);
+	}
+	.lm-banner--warn {
+		border-left-color: var(--lm-flag);
 	}
 	.lm-headers {
 		margin: 0 var(--ca-space-7) var(--ca-space-4);

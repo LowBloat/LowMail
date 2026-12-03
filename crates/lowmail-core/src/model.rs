@@ -279,6 +279,84 @@ pub struct Message {
     pub unsubscribe_post: bool,
     /// Headers in order, decoded, for the "all headers" view.
     pub headers: Vec<(String, String)>,
+    /// Who vouches for the sender, spoofing hints, deceptive links, trackers.
+    pub trust: Trust,
+}
+
+/// Trust signals of a message, computed by the engine (`trust.rs`).
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Trust {
+    /// SPF/DKIM/DMARC as checked by the receiving server; `None` when the
+    /// message carries no Authentication-Results that can be trusted.
+    pub auth: Option<AuthSummary>,
+    /// Reasons to doubt the sender, most serious first.
+    pub warnings: Vec<TrustWarning>,
+    /// Replies would go to this domain, not the sender's.
+    pub reply_to_domain: Option<String>,
+    /// Links whose text shows another site than the one they open (marked
+    /// with `data-lm-link-host` in the HTML).
+    pub link_mismatches: u32,
+    /// Tracking pixels and images from known trackers; always blocked.
+    pub trackers: u32,
+    /// Remote images that were not loaded (trackers included).
+    pub blocked_images: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthSummary {
+    /// The authserv-id of the trusted header (the receiving server).
+    pub server: String,
+    pub verdict: AuthVerdict,
+    pub spf: Option<AuthCheck>,
+    pub dkim: Option<AuthCheck>,
+    pub dmarc: Option<AuthCheck>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AuthVerdict {
+    /// DMARC passed, or SPF/DKIM passed with nothing failing.
+    Pass,
+    /// DMARC failed, or SPF failed with no passing DKIM signature.
+    Fail,
+    /// Anything in between (no policy, neutral or temporary results).
+    Partial,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthCheck {
+    pub result: AuthResult,
+    /// Properties as reported (`smtp.mailfrom=example.com`,
+    /// `header.d=example.com`, `reason=...`), for the details view.
+    pub details: Vec<String>,
+}
+
+/// RFC 8601 result values (`hardfail` is read as `fail`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AuthResult {
+    Pass,
+    Fail,
+    Softfail,
+    Neutral,
+    None,
+    Temperror,
+    Permerror,
+    Policy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TrustWarning {
+    /// DMARC failed, or neither SPF nor DKIM vouches for the sender.
+    NotAuthenticated,
+    /// The display name shows an e-mail address other than the sender's.
+    DisplayNameAddress { shown: String, actual: String },
+    /// The sender's domain imitates a domain the user knows.
+    Lookalike { domain: String, imitates: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

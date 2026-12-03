@@ -573,7 +573,7 @@ mod tests {
         let built = build(&draft, &from, &files, false, None).unwrap();
         let text = String::from_utf8_lossy(&built.raw);
         assert!(!text.contains("secret@example.com"));
-        let msg = parse_message(&built.raw, "Sent", 1, Flags::default(), &ReadOptions { allow_remote: false }).unwrap();
+        let msg = parse_message(&built.raw, "Sent", 1, Flags::default(), &ReadOptions::default()).unwrap();
         assert_eq!(msg.summary.subject, "Relatório de março");
         assert_eq!(msg.summary.priority, Priority::High);
         assert!(msg.html.as_deref().unwrap().contains("data:image/png;base64"));
@@ -587,7 +587,7 @@ mod tests {
     #[test]
     fn reply_all_recipients() {
         let raw = "From: Bob <bob@example.com>\r\nTo: me@example.com, carol@example.com\r\nCc: dave@example.com, Me <ME@example.com>\r\nSubject: Plan\r\nMessage-ID: <m1@example.com>\r\nDate: Mon, 2 Mar 2026 10:00:00 +0000\r\n\r\nHello\r\n";
-        let msg = parse_message(raw.as_bytes(), "INBOX", 1, Flags::default(), &ReadOptions { allow_remote: false }).unwrap();
+        let msg = parse_message(raw.as_bytes(), "INBOX", 1, Flags::default(), &ReadOptions::default()).unwrap();
         let ids = vec![identity("me@example.com")];
         let d = prepare(ComposeMode::ReplyAll, &msg, MessageRef { folder: "INBOX".into(), uid: 1 }, &ids, &QuoteStyle::default(), false);
         assert_eq!(d.to.iter().map(|a| a.email.as_str()).collect::<Vec<_>>(), vec!["bob@example.com"]);
