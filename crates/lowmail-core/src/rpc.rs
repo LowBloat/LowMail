@@ -234,6 +234,10 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
             client.send_receipt(&a.folder, a.uid).await?;
             ok(())
         }
+        "messages.unsubscribe" => {
+            let a: MessageArg = params(p)?;
+            ok(client.unsubscribe(&a.folder, a.uid).await?)
+        }
 
         // ---- composing ----
         "compose.prepare" => {

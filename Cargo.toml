@@ -38,6 +38,9 @@ base64 = "0.22"
 rand = "0.9"
 tracing = "0.1"
 hickory-resolver = "0.26"
+# HTTP/1.1 only, rustls on aws-lc-rs, no cookies, no proxies: the one-click
+# unsubscribe POST (RFC 8058). The desktop updater already uses this version.
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std", "ansi"] }
 
 [profile.release]

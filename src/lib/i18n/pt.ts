@@ -614,4 +614,23 @@ export const pt: Dict = {
 	"updates.manual.package": "Instalado pelo gerenciador de pacotes do sistema: atualize por ele ou baixe o pacote novo.",
 	"updates.manual.appimage": "Este AppImage está numa pasta sem permissão de escrita: baixe o AppImage novo para substituí-lo.",
 	"updates.manual.portable": "Cópia portátil: baixe a versão nova e substitua esta, ou use o instalador para receber atualizações automáticas.",
+
+	// unsubscribe
+	"unsubscribe.title": "Cancelar inscrição de {domain}?",
+	"unsubscribe.oneClick": "Vamos avisar o remetente ({target}) que você não quer mais receber estas mensagens. Nenhuma página é aberta e nada além do pedido é enviado.",
+	"unsubscribe.mail": "Vamos enviar um e-mail de cancelamento para {target} pela sua conta. Uma cópia fica em Enviados.",
+	"unsubscribe.browser": "Vamos abrir a página do remetente ({target}) no navegador. Conclua o cancelamento por lá.",
+	"unsubscribe.confirmOneClick": "Cancelar inscrição",
+	"unsubscribe.confirmMail": "Enviar e-mail",
+	"unsubscribe.confirmBrowser": "Abrir página",
+	"unsubscribe.doneOneClick": "Inscrição cancelada. {domain} foi avisado.",
+	"unsubscribe.doneMail": "E-mail de cancelamento enviado para {target}.",
+	"unsubscribe.failed": "Não foi possível cancelar a inscrição.",
+	"unsubscribe.unsubscribed": "Você cancelou a inscrição desta lista em {date}.",
+	"unsubscribe.again": "Cancelar de novo",
+	"unsubscribe.preview": "E-mail que será enviado",
+	"unsubscribe.to": "Para",
+	"unsubscribe.subject": "Assunto",
+	"unsubscribe.body": "Texto",
+	"unsubscribe.emptyBody": "(vazio)",
 };

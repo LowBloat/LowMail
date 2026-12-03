@@ -131,7 +131,32 @@ export interface Message extends MessageSummary {
 	receiptTo: Address | null;
 	unsubscribe: string | null;
 	unsubscribePost: boolean;
+	unsubscribeInfo: UnsubscribeInfo | null;
 	headers: [string, string][];
+}
+
+/** How the engine leaves a mailing list: one-click POST, an e-mail, or the sender's page. */
+export type UnsubscribeMethod = "oneClick" | "mail" | "browser";
+
+export interface UnsubscribeInfo {
+	method: UnsubscribeMethod;
+	/** Host the request goes to, or the address the e-mail goes to. */
+	target: string;
+	/** Page to open, for "browser". */
+	url: string | null;
+	/** Subject and body of the e-mail, for "mail": chosen by the message, so shown before sending. */
+	subject: string | null;
+	body: string | null;
+	/** `list:<List-Id>` or `from:<sender address>`. */
+	list: string;
+	unsubscribedAt: number | null;
+}
+
+export interface UnsubscribeResult {
+	method: UnsubscribeMethod;
+	target: string;
+	url: string | null;
+	unsubscribedAt: number | null;
 }
 
 export interface MessageRef {

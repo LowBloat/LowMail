@@ -43,6 +43,10 @@
 
 `compose::prepare` builds replies and forwards (recipients, `Re:`/`Fwd:` without stacking `RES:`/`ENC:`, `In-Reply-To`/`References`, localized quote header), `compose::build` the MIME message with mail-builder: `multipart/alternative` text + HTML, `multipart/related` for pasted images (moved from `data:` URLs to `cid:` parts), `multipart/mixed` for files. The SMTP copy has no `Bcc` header; the copies in Sent and Drafts keep it. Drafts carry an `X-LowMail-Draft` header (identity, original message, format) so they reopen as they were.
 
+## Unsubscribing
+
+`unsubscribe.rs` reads `List-Unsubscribe` (RFC 2369) and `List-Unsubscribe-Post` and picks the method in the engine: with `List-Unsubscribe=One-Click` and an `https:` URI it sends the RFC 8058 POST itself (reqwest, HTTP/1.1 on rustls, no cookies, credentials, referrer or proxy, at most 3 redirects, 15 s); else it sends the `mailto:` e-mail through the account's SMTP (copy in Sent; the interface shows its subject and body, which the message chose, before sending); else it hands the page back for the browser. The POST only reaches public addresses: `https` only, no credentials in the URL, and private, loopback, link-local, CGNAT, multicast and reserved addresses refused for IP literals, for every redirect and in the resolver the client connects with, so DNS answers cannot point it inside the network. Lists left are kept in the `unsubscribed` table by `List-Id`, else the sender's address (not the domain, which may be shared by many lists), and later messages of the list say so.
+
 ## Filters
 
 The rules are kept as JSON inside the Sieve script LowMail writes (`# lowmail:<base64>`), so they can be edited again; the script itself is plain Sieve (`fileinto`, `imap4flags`, `copy`, `vacation` with `date`/`relational`, `body`, `reject`). Scripts written by other tools are shown, not overwritten.

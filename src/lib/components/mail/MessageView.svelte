@@ -3,6 +3,7 @@
 	import {
 		Archive,
 		ArrowLeft,
+		BellOff,
 		CircleAlert,
 		Download,
 		Ellipsis,
@@ -24,14 +25,15 @@
 		ReplyAll,
 		Trash2,
 	} from "@lucide/svelte";
-	import { call, isDesktop, openAttachment, openExternal, saveAttachment, saveMessage } from "../../api";
+	import { call, isDesktop, openAttachment, saveAttachment, saveMessage } from "../../api";
 	import { app } from "../../state/app.svelte";
 	import { compose } from "../../state/compose.svelte";
 	import { keyOf, mail } from "../../state/mail.svelte";
-	import { errorText, t } from "../../i18n/index.svelte";
+	import { errorText, i18n, t } from "../../i18n/index.svelte";
 	import { displayName, formatAddress, fullDate, initials, listDate, size } from "../../format";
 	import type { Address, AttachmentInfo, MessageSummary } from "../../types";
 	import MessageFrame from "./MessageFrame.svelte";
+	import UnsubscribeDialog from "./UnsubscribeDialog.svelte";
 	import { printMessage } from "../../print";
 
 	let { back = false }: { back?: boolean } = $props();
@@ -49,17 +51,15 @@
 	const wantsReceipt = $derived(
 		!!m?.receiptTo && !receiptDismissed && app.settings.readReceipts === "ask" && !m.flags.keywords?.some((k) => k.toLowerCase() === "$mdnsent") && inFolder?.role !== "sent",
 	);
-	const unsubscribe = $derived.by(() => {
-		const raw = m?.unsubscribe ?? "";
-		const links = [...raw.matchAll(/<([^>]+)>/g)].map((x) => x[1]);
-		return links.find((l) => /^https?:/i.test(l)) ?? links.find((l) => /^mailto:/i.test(l)) ?? null;
-	});
+	const unsubscribe = $derived(m?.unsubscribeInfo ?? null);
+	let unsubscribeOpen = $state(false);
 
 	$effect(() => {
 		void mail.open;
 		details = false;
 		showHeaders = false;
 		receiptDismissed = false;
+		unsubscribeOpen = false;
 	});
 
 	// The conversation of the open message, loaded after the message itself.
@@ -146,10 +146,8 @@
 		mail.search({ ...$state.snapshot(mail.filter), text: a.email, scope: "from" }, true);
 	}
 
-	async function unsubscribeNow() {
-		if (!unsubscribe) return;
-		if (/^mailto:/i.test(unsubscribe)) void compose.mailto(unsubscribe);
-		else void openExternal(unsubscribe);
+	function shortDate(ms: number) {
+		return new Date(ms).toLocaleDateString(i18n.dateLocale, { day: "numeric", month: "long", year: "numeric" });
 	}
 </script>
 
@@ -301,9 +299,16 @@
 			{/if}
 			{#if unsubscribe}
 				<div class="lm-banner lm-banner--quiet">
-					<span>{t("message.listMail")}</span>
-					<span class="lm-spacer"></span>
-					<Button variant="ghost" size="sm" onclick={unsubscribeNow}>{t("message.unsubscribe")}</Button>
+					{#if unsubscribe.unsubscribedAt}
+						<BellOff size={16} aria-hidden="true" />
+						<span>{t("unsubscribe.unsubscribed", { date: shortDate(unsubscribe.unsubscribedAt) })}</span>
+						<span class="lm-spacer"></span>
+						<Button variant="ghost" size="sm" onclick={() => (unsubscribeOpen = true)}>{t("unsubscribe.again")}</Button>
+					{:else}
+						<span>{t("message.listMail")}</span>
+						<span class="lm-spacer"></span>
+						<Button variant="ghost" size="sm" onclick={() => (unsubscribeOpen = true)}>{t("message.unsubscribe")}</Button>
+					{/if}
 				</div>
 			{/if}
 
@@ -391,6 +396,10 @@
 
 {#if lightbox >= 0 && lightboxItems.length}
 	<Lightbox open items={lightboxItems} index={lightbox} onclose={() => (lightbox = -1)} />
+{/if}
+
+{#if m?.unsubscribeInfo}
+	<UnsubscribeDialog message={m} bind:open={unsubscribeOpen} />
 {/if}
 
 <Dialog open={source !== null} title={t("action.viewSource")} size="xl" onOpenChange={(o) => !o && (source = null)}>

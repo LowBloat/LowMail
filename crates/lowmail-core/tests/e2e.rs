@@ -422,3 +422,103 @@ async fn saves_survive_dropped_connections() {
     let sent = c.list("Sent", 0, 50, &Sort::default(), &Filter::default()).await.unwrap();
     assert_eq!(sent.items.iter().filter(|m| m.subject == "Depois da queda").count(), 1);
 }
+
+fn list_mail(subject: &str, id: &str, extra: &str) -> Vec<u8> {
+    format!(
+        "From: Lista Rust <rust@lists.example>\r\nTo: alice@lowmail.test\r\nSubject: {subject}\r\nMessage-ID: <{id}>\r\nDate: Mon, 2 Mar 2026 10:00:00 -0300\r\n{extra}Content-Type: text/plain; charset=utf-8\r\n\r\nOi\r\n"
+    )
+    .into_bytes()
+}
+
+#[tokio::test]
+async fn unsubscribe_by_mail_is_sent_and_remembered() {
+    let (server, c) = setup().await;
+    let extra = "List-Id: Rust <rust.lists.example>\r\nList-Unsubscribe: <mailto:leave%2Brust@lists.example?subject=bye%20now&body=remove%20alice>, <https://lists.example/rust/u>\r\n";
+    let uid = server.deliver("alice@lowmail.test", "INBOX", &list_mail("Lista 1", "l1@lists.example", extra), &[]);
+    let m = c.message("INBOX", uid, false, false).await.unwrap();
+    let info = m.unsubscribe_info.clone().expect("unsubscribe offered");
+    assert_eq!(info.method, UnsubscribeMethod::Mail, "no List-Unsubscribe-Post: the e-mail, not the page");
+    assert_eq!(info.target, "leave+rust@lists.example");
+    assert_eq!(info.list, "list:rust.lists.example");
+    assert_eq!(info.subject.as_deref(), Some("bye now"), "shown before sending");
+    assert_eq!(info.body.as_deref(), Some("remove alice"));
+    assert_eq!(info.unsubscribed_at, None);
+
+    let before = server.outbound().len();
+    let result = dispatch(&c, "messages.unsubscribe", json!({ "folder": "INBOX", "uid": uid })).await.unwrap();
+    assert_eq!(result["method"], "mail");
+    assert_eq!(result["target"], "leave+rust@lists.example");
+    assert!(result["unsubscribedAt"].as_i64().is_some());
+
+    // Sent through the account's SMTP server, from the account.
+    let out = server.outbound();
+    assert_eq!(out.len(), before + 1);
+    let mail = out.last().unwrap();
+    assert_eq!(mail.from, "alice@lowmail.test");
+    assert_eq!(mail.rcpt, vec!["leave+rust@lists.example".to_string()]);
+    let raw = String::from_utf8_lossy(&mail.raw);
+    assert!(raw.contains("Subject: bye now"), "{raw}");
+    assert!(raw.contains("remove alice"), "{raw}");
+    assert!(raw.contains("To: <leave+rust@lists.example>") || raw.contains("To: leave+rust@lists.example"), "{raw}");
+    // A copy in Sent; the list address is not collected for suggestions.
+    let sent = c.list("Sent", 0, 20, &Sort::default(), &Filter::default()).await.unwrap();
+    assert!(sent.items.iter().any(|s| s.subject == "bye now"));
+    assert!(c.store().suggest(c.owner(), "leave", 5).unwrap().is_empty());
+
+    // Later messages of the same list show it.
+    let later = server.deliver("alice@lowmail.test", "INBOX", &list_mail("Lista 2", "l2@lists.example", extra), &[]);
+    let m = c.message("INBOX", later, false, false).await.unwrap();
+    assert_eq!(m.unsubscribe_info.unwrap().unsubscribed_at, result["unsubscribedAt"].as_i64());
+    // Another list of the same sender is a different list.
+    let other = extra.replace("rust.lists.example", "go.lists.example");
+    let uid = server.deliver("alice@lowmail.test", "INBOX", &list_mail("Lista Go", "g1@lists.example", &other), &[]);
+    assert_eq!(c.message("INBOX", uid, false, false).await.unwrap().unsubscribe_info.unwrap().unsubscribed_at, None);
+}
+
+#[tokio::test]
+async fn unsubscribe_one_click_refuses_local_targets_and_pages_are_handed_back() {
+    let (server, c) = setup().await;
+    let before = server.outbound().len();
+    for target in ["https://127.0.0.1:9/u", "https://localhost:9/u", "https://[::1]/u", "https://169.254.169.254/latest/meta-data"] {
+        let extra =
+            format!("List-Unsubscribe: <{target}>, <mailto:leave@lists.example>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n");
+        let uid =
+            server.deliver("alice@lowmail.test", "INBOX", &list_mail("Um clique", &format!("{}@x.example", uid_id(target)), &extra), &[]);
+        let m = c.message("INBOX", uid, false, false).await.unwrap();
+        assert_eq!(m.unsubscribe_info.as_ref().unwrap().method, UnsubscribeMethod::OneClick);
+        let err = dispatch(&c, "messages.unsubscribe", json!({ "folder": "INBOX", "uid": uid })).await.unwrap_err();
+        assert_eq!(err.kind, lowmail_core::ErrorKind::Invalid, "{target}: {err:?}");
+        // Not remembered, and no e-mail sent in its place.
+        let m = c.message("INBOX", uid, false, false).await.unwrap();
+        assert_eq!(m.unsubscribe_info.unwrap().unsubscribed_at, None);
+    }
+    assert_eq!(server.outbound().len(), before);
+
+    // A page only: handed back for the browser, nothing remembered.
+    let extra = "List-Unsubscribe: <https://eventos-tech.example/preferencias?u=alice>\r\n";
+    let page = server.deliver("alice@lowmail.test", "INBOX", &list_mail("Agenda", "page@x.example", extra), &[]);
+    let result = dispatch(&c, "messages.unsubscribe", json!({ "folder": "INBOX", "uid": page })).await.unwrap();
+    assert_eq!(result["method"], "browser");
+    assert_eq!(result["url"], "https://eventos-tech.example/preferencias?u=alice");
+    assert_eq!(result["target"], "eventos-tech.example");
+    assert!(result["unsubscribedAt"].is_null());
+    let m = c.message("INBOX", page, false, false).await.unwrap();
+    assert_eq!(m.unsubscribe_info.unwrap().unsubscribed_at, None);
+
+    // One-click with a public https URI and a List-Id.
+    let extra = "List-Id: LowMail Semanal <semanal.lowmail-news.example>\r\nList-Unsubscribe: <mailto:sair@lowmail-news.example>, <https://lowmail-news.example/u/1>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n";
+    let semanal = server.deliver("alice@lowmail.test", "INBOX", &list_mail("Semanal", "semanal@x.example", extra), &[]);
+    let info = c.message("INBOX", semanal, false, false).await.unwrap().unsubscribe_info.unwrap();
+    assert_eq!(info.method, UnsubscribeMethod::OneClick);
+    assert_eq!(info.target, "lowmail-news.example");
+    assert_eq!(info.list, "list:semanal.lowmail-news.example");
+
+    // Messages without the header cannot be unsubscribed from.
+    let plain = server.deliver("alice@lowmail.test", "INBOX", &list_mail("Sem lista", "plain@x.example", ""), &[]);
+    let err = dispatch(&c, "messages.unsubscribe", json!({ "folder": "INBOX", "uid": plain })).await.unwrap_err();
+    assert_eq!(err.kind, lowmail_core::ErrorKind::Invalid);
+}
+
+fn uid_id(target: &str) -> String {
+    target.chars().filter(|c| c.is_ascii_alphanumeric()).collect()
+}

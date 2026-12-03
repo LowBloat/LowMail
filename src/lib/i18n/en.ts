@@ -593,4 +593,23 @@ export const en: Dict = {
 	"updates.manual.package": "Installed by the system package manager: update it there or download the new package.",
 	"updates.manual.appimage": "This AppImage is in a read-only folder: download the new AppImage to replace it.",
 	"updates.manual.portable": "Portable copy: download the new version and replace this one, or use the installer for automatic updates.",
+
+	// unsubscribe
+	"unsubscribe.title": "Unsubscribe from {domain}?",
+	"unsubscribe.oneClick": "We will notify the sender ({target}) that you no longer want these messages. No page opens and nothing but the request is sent.",
+	"unsubscribe.mail": "We will send an unsubscribe e-mail to {target} from your account. A copy is kept in Sent.",
+	"unsubscribe.browser": "We will open the sender's page ({target}) in your browser. Finish unsubscribing there.",
+	"unsubscribe.confirmOneClick": "Unsubscribe",
+	"unsubscribe.confirmMail": "Send e-mail",
+	"unsubscribe.confirmBrowser": "Open page",
+	"unsubscribe.doneOneClick": "Unsubscribed. {domain} was notified.",
+	"unsubscribe.doneMail": "Unsubscribe e-mail sent to {target}.",
+	"unsubscribe.failed": "Could not unsubscribe.",
+	"unsubscribe.unsubscribed": "You unsubscribed from this list on {date}.",
+	"unsubscribe.again": "Unsubscribe again",
+	"unsubscribe.preview": "E-mail to be sent",
+	"unsubscribe.to": "To",
+	"unsubscribe.subject": "Subject",
+	"unsubscribe.body": "Text",
+	"unsubscribe.emptyBody": "(empty)",
 };
