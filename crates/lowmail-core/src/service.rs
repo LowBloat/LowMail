@@ -697,7 +697,8 @@ impl MailClient {
             Flags::default(),
             &ReadOptions { allow_remote: style.remote_images, ..Default::default() },
         )?;
-        original.html = original.html.map(|h| sanitize::strip_style_blocks(&h));
+        // The engine's link marks are for the reading pane only.
+        original.html = original.html.map(|h| sanitize::strip_link_marks(&sanitize::strip_style_blocks(&h)));
         let mut draft = compose::prepare(mode, &original, source.clone(), &identities, style, html);
 
         let keep_files = matches!(mode, ComposeMode::Forward | ComposeMode::EditAsNew | ComposeMode::Draft);

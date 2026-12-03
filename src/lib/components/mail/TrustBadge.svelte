@@ -53,7 +53,7 @@
 
 <Popover align="start">
 	{#snippet triggerChild(props)}
-		<button {...props} type="button" class="lm-auth" class:lm-auth--fail={auth.verdict === "fail"} aria-label={summary} title={summary}>
+		<button {...props} type="button" class="lm-auth" class:lm-auth--pass={auth.verdict === "pass"} class:lm-auth--fail={auth.verdict === "fail"} aria-label={summary} title={summary}>
 			{#if auth.verdict === "pass"}
 				<ShieldCheck size={14} aria-hidden="true" />
 			{:else if auth.verdict === "fail"}
@@ -68,7 +68,9 @@
 	{/snippet}
 	<div class="lm-auth__details">
 		<p class="lm-auth__title">{verdictLabel}</p>
-		<p class="lm-hint">{t("trust.auth.checkedBy", { server: auth.server })}</p>
+		{#if auth.server}
+			<p class="lm-hint">{t("trust.auth.checkedBy", { server: auth.server })}</p>
+		{/if}
 		<dl>
 			{#each checks as c (c.name)}
 				<dt>{c.name}</dt>
@@ -97,12 +99,15 @@
 		padding: var(--ca-space-0-5) var(--ca-space-1-5);
 		border: 1px solid var(--ca-outline-subtle);
 		background: transparent;
-		color: var(--ca-semantic-success, var(--ca-text-secondary));
+		color: var(--ca-text-secondary);
 		font: inherit;
 		cursor: pointer;
 	}
 	.lm-auth:hover {
 		background: var(--lm-row-hover);
+	}
+	.lm-auth--pass {
+		color: var(--ca-semantic-success, var(--ca-text-secondary));
 	}
 	.lm-auth--fail {
 		color: var(--lm-danger);

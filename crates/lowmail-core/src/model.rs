@@ -306,7 +306,8 @@ pub struct Trust {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthSummary {
-    /// The authserv-id of the trusted header (the receiving server).
+    /// The authserv-id of the trusted header (the receiving server); empty
+    /// when the server writes none (Microsoft 365).
     pub server: String,
     pub verdict: AuthVerdict,
     pub spf: Option<AuthCheck>,

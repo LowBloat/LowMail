@@ -358,6 +358,13 @@ async fn trust_signals() {
     let html = m.html.unwrap();
     assert!(html.contains("data-lm-link-host=\"arquivos.example\""), "{html}");
     assert_eq!(html.matches("data-lm-link-host").count(), 1);
+    // The mark stays in the reading pane: forwards and edits drop it.
+    let source = MessageRef { folder: "INBOX".into(), uid: uid_of("trust-link.seed@lowmail.test") };
+    for mode in [ComposeMode::Forward, ComposeMode::EditAsNew] {
+        let draft = c.prepare(mode, Some(source.clone()), true, &QuoteStyle::default()).await.unwrap();
+        let html = draft.html.unwrap();
+        assert!(html.contains("arquivos.example") && !html.contains("data-lm-link-host"), "{html}");
+    }
 
     // Tracking pixels, blocked even when images are shown.
     let m = c.message("INBOX", uid_of("trust-tracker.seed@lowmail.test"), false, false).await.unwrap();

@@ -308,6 +308,64 @@ fn visible_text(html: &str) -> String {
     unescape(&text).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Where the `</a>` closing the link whose content starts at `from` is.
+/// Tags are stepped over whole, so a `</a>` inside an attribute value (the
+/// serializer leaves `<` and `>` there as they are) does not end the link.
+fn anchor_end(html: &str, from: usize) -> usize {
+    let mut i = from;
+    while let Some(offset) = html[i..].find('<') {
+        let at = i + offset;
+        let rest = &html[at..];
+        if rest.len() >= 4 && rest.as_bytes()[..4].eq_ignore_ascii_case(b"</a>") {
+            return at;
+        }
+        i = if starts_tag(rest, "style") {
+            rest.find("</style>").map(|e| at + e + "</style>".len()).unwrap_or(html.len())
+        } else {
+            parse_start_tag(rest).map(|(_, n)| at + n).unwrap_or(at + 1)
+        };
+    }
+    html.len()
+}
+
+/// Removes the engine's link marks (`data-lm-link-host`), for HTML that
+/// leaves the reading pane (a reply, a forward, a message edited as new).
+pub fn strip_link_marks(html: &str) -> String {
+    if !html.contains(LINK_HOST_ATTR) {
+        return html.to_string();
+    }
+    let mut out = String::with_capacity(html.len());
+    let mut i = 0;
+    while let Some(offset) = html[i..].find('<') {
+        let start = i + offset;
+        out.push_str(&html[i..start]);
+        let rest = &html[start..];
+        if starts_tag(rest, "style") {
+            let end = rest.find("</style>").map(|e| start + e + "</style>".len()).unwrap_or(html.len());
+            out.push_str(&html[start..end]);
+            i = end;
+            continue;
+        }
+        match parse_start_tag(rest) {
+            Some((mut tag, len)) if tag.name == "a" && tag.get(LINK_HOST_ATTR).is_some() => {
+                tag.attrs.retain(|(k, _)| k != LINK_HOST_ATTR);
+                out.push_str(&tag.render());
+                i = start + len;
+            }
+            Some((_, len)) => {
+                out.push_str(&rest[..len]);
+                i = start + len;
+            }
+            None => {
+                out.push('<');
+                i = start + 1;
+            }
+        }
+    }
+    out.push_str(&html[i..]);
+    out
+}
+
 fn is_remote_url(src: &str) -> bool {
     let lower = src.trim().to_ascii_lowercase();
     lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("//")
@@ -361,7 +419,7 @@ fn inspect(html: &str, blocked: &[String], marker: &str) -> (String, Findings) {
                 }
             }
         } else if tag.name == "a" {
-            let close = html[after..].find("</a>").map(|e| after + e).unwrap_or(html.len());
+            let close = anchor_end(html, after);
             let text = visible_text(&html[after..close]);
             if let Some(shown) = tag.get("href").and_then(|href| crate::trust::link_mismatch(&text, href)) {
                 found.link_mismatches += 1;
@@ -677,6 +735,24 @@ mod tests {
         assert!(!s.html.contains("trusted.example"), "mail cannot set the mark itself");
         assert!(s.html.contains("rel=\"noopener noreferrer\""));
         assert_eq!(s.html.matches(LINK_HOST_ATTR).count(), 1);
+
+        // Marks are removed again for HTML that leaves the reading pane.
+        let stripped = strip_link_marks(&s.html);
+        assert!(!stripped.contains(LINK_HOST_ATTR), "{stripped}");
+        assert!(stripped.contains("href=\"https://evil.example/login?a=1&amp;b=2\""), "{stripped}");
+        assert_eq!(strip_link_marks("<p>x</p>"), "<p>x</p>");
+    }
+
+    #[test]
+    fn a_closing_tag_inside_an_attribute_does_not_end_the_link() {
+        for input in [
+            r#"<a href="https://evil.example/login"><span title="</a>">https://bank.example/login</span></a>"#,
+            r#"<a href="https://evil.example/login"><img alt="</a>" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">https://bank.example/login</a>"#,
+        ] {
+            let s = sanitize(input, &HashMap::new(), false);
+            assert_eq!(s.link_mismatches, 1, "{}", s.html);
+            assert!(s.html.contains(r#"data-lm-link-host="bank.example""#), "{}", s.html);
+        }
     }
 
     #[test]

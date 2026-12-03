@@ -298,7 +298,7 @@ pub fn parse_message(raw: &[u8], folder: &str, uid: u32, flags: Flags, opts: &Re
             from: summary.from.first(),
             reply_to: &reply_to,
             auth_results: &auth_results,
-            mailing_list: headers.contains("List-Id") || headers.contains("List-Post"),
+            list_domains: &trust::list_domains(raw_header(&headers, "List-Id").as_deref(), raw_header(&headers, "List-Post").as_deref()),
         },
         &opts.trust,
     );

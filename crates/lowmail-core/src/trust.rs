@@ -5,13 +5,18 @@
 //! Which Authentication-Results are trusted: a receiving server adds its
 //! header on top of the message and should remove copies carrying its own
 //! authserv-id that arrived with it (RFC 8601 section 5), so anything below
-//! may have been written by the sender. LowMail trusts the headers whose
-//! authserv-id belongs to the account's own organisation: the same
-//! registrable domain as the account's e-mail address or IMAP host
-//! (`mx.example.com` for `ana@example.com`). When no header matches and the
-//! message has exactly one, that one is used (single-server setups often
-//! name themselves with a bare host name). With several headers and none
-//! matching nothing is trusted and no badge is shown.
+//! may have been written by the sender. LowMail therefore looks only at the
+//! topmost header. It is the receiving server's when its authserv-id
+//! belongs to the account's own organisation (the same registrable domain
+//! as the account's e-mail address or IMAP host: `mx.example.com` for
+//! `ana@example.com`), when it is the message's only header (single-server
+//! setups often name themselves with a bare host name), or when it has no
+//! authserv-id at all (Microsoft 365 writes none). Results are then read
+//! from that header and from the headers right below it carrying exactly
+//! the same authserv-id (a server may add one per check), stopping at the
+//! first header with another id: nothing under it is read, not even a copy
+//! of the same id further down, nor a sibling id in the same organisation. An id-less topmost header is used alone. In every
+//! other case nothing is trusted and no badge is shown.
 //!
 //! Registrable domains are approximated without the Public Suffix List:
 //! the last two labels, or three under the usual second-level labels of
@@ -39,8 +44,9 @@ pub struct Sender<'a> {
     pub reply_to: &'a [Address],
     /// Raw `Authentication-Results` values, top to bottom.
     pub auth_results: &'a [String],
-    /// The message came through a mailing list (`List-Id`/`List-Post`).
-    pub mailing_list: bool,
+    /// The domains of the mailing list the message came through
+    /// (`List-Id`/`List-Post`, see [`list_domains`]).
+    pub list_domains: &'a [String],
 }
 
 /// Header checks (authentication, spoofing, Reply-To). Link and tracker
@@ -51,7 +57,7 @@ pub fn assess(sender: &Sender<'_>, ctx: &TrustContext) -> Trust {
     if auth.as_ref().is_some_and(|a| a.verdict == AuthVerdict::Fail) {
         warnings.push(TrustWarning::NotAuthenticated);
     }
-    let (sender_warnings, reply_to_domain) = sender_signals(sender.from, sender.reply_to, sender.mailing_list, ctx);
+    let (sender_warnings, reply_to_domain) = sender_signals(sender.from, sender.reply_to, sender.list_domains, ctx);
     warnings.extend(sender_warnings);
     Trust { auth, warnings, reply_to_domain, ..Default::default() }
 }
@@ -171,16 +177,60 @@ pub fn registrable_set<'a>(domains: impl IntoIterator<Item = &'a String>) -> BTr
     domains.into_iter().map(|d| registrable_domain(&to_ascii(d))).filter(|d| !d.is_empty()).collect()
 }
 
+/// Large mail providers. Their addresses are never reported as imitating
+/// another known domain: `mail.com` and `email.com` are not typos of
+/// `gmail.com`.
+const MAIL_PROVIDERS: &[&str] = &[
+    "aol.com",
+    "bol.com.br",
+    "email.com",
+    "fastmail.com",
+    "gmail.com",
+    "gmx.com",
+    "gmx.de",
+    "gmx.net",
+    "googlemail.com",
+    "hey.com",
+    "hotmail.com",
+    "icloud.com",
+    "ig.com.br",
+    "live.com",
+    "mac.com",
+    "mail.com",
+    "mail.ru",
+    "me.com",
+    "msn.com",
+    "outlook.com",
+    "pm.me",
+    "proton.me",
+    "protonmail.com",
+    "terra.com.br",
+    "tutanota.com",
+    "uol.com.br",
+    "web.de",
+    "yahoo.com",
+    "yahoo.com.br",
+    "yandex.com",
+    "yandex.ru",
+    "ymail.com",
+    "zoho.com",
+];
+
 /// The known domain `domain` imitates, if any: the same skeleton (IDN
-/// homographs, confusable characters), or one or two edits away from it
-/// (two only for names of 8 characters or more; names shorter than 4 are
-/// not compared). Subdomains of known domains are not lookalikes.
+/// homographs, confusable characters), or a name one or two edits away
+/// from a known one under the same suffix (two only for names of 8
+/// characters or more; names shorter than 4 are not compared). Not
+/// lookalikes: subdomains of known domains, the same name under another
+/// suffix (`acme.co` and `acme.com`), a name that is another one with
+/// letters added in front (`cloud.com` and `icloud.com`), and the large
+/// mail providers.
 pub fn lookalike(domain: &str, known: &BTreeSet<String>) -> Option<String> {
     let reg = registrable_domain(&to_ascii(domain));
-    if reg.is_empty() || reg.parse::<IpAddr>().is_ok() || known.contains(&reg) {
+    if reg.is_empty() || reg.parse::<IpAddr>().is_ok() || known.contains(&reg) || MAIL_PROVIDERS.contains(&reg.as_str()) {
         return None;
     }
     let skel = skeleton(&to_unicode(&reg));
+    let (name, suffix) = skel.split_once('.').unwrap_or((skel.as_str(), ""));
     let mut best: Option<(usize, &String)> = None;
     for k in known {
         if k.parse::<IpAddr>().is_ok() {
@@ -190,12 +240,19 @@ pub fn lookalike(domain: &str, known: &BTreeSet<String>) -> Option<String> {
         if ks == skel {
             return Some(k.clone());
         }
-        let name_len = k.split('.').next().unwrap_or("").chars().count();
+        let (known_name, known_suffix) = ks.split_once('.').unwrap_or((ks.as_str(), ""));
+        if known_suffix != suffix {
+            continue;
+        }
+        let name_len = known_name.chars().count();
         if name_len < 4 {
             continue;
         }
+        if name.len() != known_name.len() && (name.ends_with(known_name) || known_name.ends_with(name)) {
+            continue;
+        }
         let max = if name_len >= 8 { 2 } else { 1 };
-        let d = edit_distance(&skel, &ks);
+        let d = edit_distance(name, known_name);
         if (1..=max).contains(&d) && best.is_none_or(|(bd, _)| d < bd) {
             best = Some((d, k));
         }
@@ -217,12 +274,35 @@ fn addresses_in(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The domains a mailing list names in its `List-Id` (`<list.example.org>`,
+/// the id is a dotted name under the list's domain) and `List-Post`
+/// (`<mailto:list@example.org>`) headers.
+pub fn list_domains(list_id: Option<&str>, list_post: Option<&str>) -> Vec<String> {
+    let mut domains = Vec::new();
+    if let Some(id) = list_id {
+        let id = id.rsplit_once('<').map_or(id, |(_, rest)| rest.split('>').next().unwrap_or(""));
+        let id = id.trim().trim_end_matches('.').to_lowercase();
+        if id.contains('.') && !id.contains(char::is_whitespace) {
+            domains.push(id);
+        }
+    }
+    if let Some(post) = list_post {
+        for target in post.split(',') {
+            let target = target.trim().trim_start_matches('<').split('>').next().unwrap_or("").trim();
+            if let Some(mailto) = target.get(..7).filter(|s| s.eq_ignore_ascii_case("mailto:")).map(|_| &target[7..]) {
+                domains.extend(domain_of(mailto.split('?').next().unwrap_or("")));
+            }
+        }
+    }
+    domains
+}
+
 /// Display-name and lookalike warnings, and the Reply-To domain when it
 /// differs from the sender's.
 pub fn sender_signals(
     from: Option<&Address>,
     reply_to: &[Address],
-    mailing_list: bool,
+    list_domains: &[String],
     ctx: &TrustContext,
 ) -> (Vec<TrustWarning>, Option<String>) {
     let mut warnings = Vec::new();
@@ -232,9 +312,12 @@ pub fn sender_signals(
     let from_org = from_domain.as_deref().map(registrable_domain);
 
     // `"support@bank.example" <someone@elsewhere.example>`. Mailing lists
-    // that rewrite the sender write `alice@example.com via List`.
+    // that rewrite the sender to the list's own address write
+    // `alice@example.com via List`; that is only accepted when the From
+    // address really is in the list's domain.
     if let Some(name) = &from.name {
-        let rewritten_by_list = mailing_list && name.to_lowercase().contains(" via ");
+        let from_list = from_org.as_ref().is_some_and(|org| list_domains.iter().any(|d| registrable_domain(d) == *org));
+        let rewritten_by_list = from_list && name.to_lowercase().contains(" via ");
         if !rewritten_by_list {
             let shown = addresses_in(name).into_iter().find(|a| *a != email && domain_of(a).as_deref().map(registrable_domain) != from_org);
             if let Some(shown) = shown {
@@ -373,18 +456,25 @@ fn parse_result(value: &str) -> Option<AuthResult> {
 }
 
 /// Parses one header value: `authserv-id [version]; method=result
-/// [reason=...] [ptype.property=value ...]; ...`.
+/// [reason=...] [ptype.property=value ...]; ...`. Microsoft 365 leaves the
+/// authserv-id out and starts with the first result; the id is then empty.
 pub fn parse_auth_header(value: &str) -> Option<AuthHeader> {
     let clean = tighten_equals(&strip_comments(value));
-    let mut parts = split_unquoted(&clean, |c| c == ';').into_iter();
-    let first = parts.next()?;
-    let authserv_id = first.split_whitespace().next()?.trim_matches('"').to_lowercase();
-    if authserv_id.is_empty() || authserv_id.contains('=') {
-        return None;
-    }
+    let parts = split_unquoted(&clean, |c| c == ';');
+    let first = parts.first()?;
+    let first_token = first.split_whitespace().next()?;
+    let (authserv_id, parts) = if first_token.contains('=') {
+        (String::new(), &parts[..])
+    } else {
+        let id = first_token.trim_matches('"').to_lowercase();
+        if id.is_empty() {
+            return None;
+        }
+        (id, &parts[1..])
+    };
     let mut results = Vec::new();
     for part in parts {
-        let tokens = split_unquoted(&part, char::is_whitespace);
+        let tokens = split_unquoted(part, char::is_whitespace);
         let Some((head, rest)) = tokens.split_first() else { continue };
         let Some((method, value)) = head.split_once('=') else { continue };
         let method = method.split('/').next().unwrap_or("").to_ascii_lowercase();
@@ -404,12 +494,12 @@ pub fn parse_auth_header(value: &str) -> Option<AuthHeader> {
 /// SPF/DKIM/DMARC from the trusted headers (see the module notes).
 pub fn auth_summary(values: &[String], account_domains: &[String]) -> Option<AuthSummary> {
     let headers: Vec<AuthHeader> = values.iter().filter_map(|v| parse_auth_header(v)).collect();
+    let top = headers.first()?;
     let ours: Vec<String> = account_domains.iter().map(|d| registrable_domain(d)).filter(|d| !d.is_empty()).collect();
-    let matching: Vec<&AuthHeader> = headers.iter().filter(|h| ours.contains(&registrable_domain(&h.authserv_id))).collect();
-    let trusted: Vec<&AuthHeader> = if !matching.is_empty() {
-        matching
-    } else if headers.len() == 1 {
-        headers.iter().collect()
+    let trusted: Vec<&AuthHeader> = if top.authserv_id.is_empty() {
+        vec![top]
+    } else if headers.len() == 1 || ours.contains(&registrable_domain(&top.authserv_id)) {
+        headers.iter().take_while(|h| h.authserv_id == top.authserv_id).collect()
     } else {
         return None;
     };
@@ -431,14 +521,16 @@ pub fn auth_summary(values: &[String], account_domains: &[String]) -> Option<Aut
     Some(AuthSummary { server: trusted[0].authserv_id.clone(), verdict, spf, dkim, dmarc })
 }
 
-/// Fail: DMARC failed, or SPF failed (or soft-failed) and no DKIM signature
-/// passed. Pass: DMARC passed, or SPF or DKIM passed with nothing failing
-/// and no DMARC policy. Anything else is partial.
+/// Fail: DMARC failed, or SPF failed (or soft-failed) and DKIM failed too.
+/// SPF failing with no DKIM signature is only partial: forwarded mail
+/// soft-fails SPF and small senders often do not sign. Pass: DMARC passed,
+/// or SPF or DKIM passed with nothing failing and no DMARC policy. Anything
+/// else is partial.
 fn verdict(spf: Option<&AuthCheck>, dkim: Option<&AuthCheck>, dmarc: Option<&AuthCheck>) -> AuthVerdict {
     let (spf, dkim, dmarc) = (spf.map(|c| c.result), dkim.map(|c| c.result), dmarc.map(|c| c.result));
     let spf_fails = matches!(spf, Some(AuthResult::Fail | AuthResult::Softfail));
     let dkim_fails = matches!(dkim, Some(AuthResult::Fail));
-    if dmarc == Some(AuthResult::Fail) || (spf_fails && dkim != Some(AuthResult::Pass)) {
+    if dmarc == Some(AuthResult::Fail) || (spf_fails && dkim_fails) {
         return AuthVerdict::Fail;
     }
     if dmarc == Some(AuthResult::Pass) {
@@ -466,11 +558,17 @@ const FILE_EXTENSIONS: &[&str] = &[
 /// `bank.example`). In ASCII (punycode) form.
 pub fn text_host(text: &str) -> Option<String> {
     let t = text.trim().trim_start_matches(['(', '<', '[']).trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '>', ']']);
-    if t.is_empty() || t.chars().any(char::is_whitespace) || t.contains('@') {
+    if t.is_empty() || t.chars().any(char::is_whitespace) {
         return None;
     }
     let lower = t.to_lowercase();
     let has_scheme = lower.starts_with("http://") || lower.starts_with("https://");
+    // An `@` before the path is an e-mail address (or user info); one in
+    // the path or query (`/login?u=ana@bank.example`) is fine.
+    let authority = lower.split_once("://").map_or(lower.as_str(), |(_, rest)| rest);
+    if authority.split(['/', '?', '#']).next().unwrap_or("").contains('@') {
+        return None;
+    }
     if !has_scheme && !lower.starts_with("www.") {
         let host = lower.split(['/', '?', '#']).next()?;
         let labels: Vec<&str> = host.split('.').collect();
@@ -629,9 +727,9 @@ mod tests {
         assert_eq!(s.server, "mx.example.com");
         assert_eq!(s.verdict, AuthVerdict::Fail);
         assert_eq!(s.dmarc.unwrap().result, AuthResult::Fail);
-        // The forged one is ignored even when it comes first.
-        let s = auth_summary(&[forged.clone(), ours], &account).unwrap();
-        assert_eq!(s.verdict, AuthVerdict::Fail);
+        // A foreign header on top means the receiving server added none:
+        // nothing can be trusted.
+        assert!(auth_summary(&[forged.clone(), ours], &account).is_none());
         // A single header from an unknown server is used.
         let s = auth_summary(std::slice::from_ref(&forged), &account).unwrap();
         assert_eq!(s.verdict, AuthVerdict::Pass);
@@ -642,13 +740,70 @@ mod tests {
     }
 
     #[test]
+    fn sibling_ids_are_not_merged() {
+        // The server only checks SPF; the sender adds DKIM and DMARC under
+        // another id of the same organisation, which the server does not
+        // strip.
+        let account = vec!["example.com".to_string()];
+        let real = "mx.example.com; spf=fail smtp.mailfrom=bank.example".to_string();
+        for id in ["example.com", "auth.example.com"] {
+            let forged = format!("{id}; dkim=pass header.d=bank.example; dmarc=pass header.from=bank.example");
+            let s = auth_summary(&[real.clone(), forged], &account).unwrap();
+            assert_eq!(s.server, "mx.example.com");
+            assert_eq!(s.spf.as_ref().unwrap().result, AuthResult::Fail);
+            assert!(s.dkim.is_none() && s.dmarc.is_none(), "{id}: {s:?}");
+            assert_ne!(s.verdict, AuthVerdict::Pass);
+        }
+        // Hosted domain: the provider's header does not match the account;
+        // a forged one below in the account's domain is not used either.
+        let google = "mx.google.com; spf=fail smtp.mailfrom=bank.example; dmarc=fail header.from=bank.example".to_string();
+        let forged = "example.com; spf=pass; dkim=pass; dmarc=pass".to_string();
+        assert!(auth_summary(&[google.clone(), forged], &account).is_none());
+        assert_eq!(auth_summary(&[google], &account).unwrap().verdict, AuthVerdict::Fail);
+        // One server adding a header per check: all of them are read.
+        let s = auth_summary(&["mx.example.com; dkim=pass".to_string(), "mx.example.com; spf=pass".to_string()], &account).unwrap();
+        assert!(s.spf.is_some() && s.dkim.is_some());
+        // Only the run at the top: the same id below another header is not.
+        let s = auth_summary(
+            &[
+                "mx.example.com; spf=fail".to_string(),
+                "relay.other.example; spf=pass".to_string(),
+                "mx.example.com; dkim=pass; dmarc=pass".to_string(),
+            ],
+            &account,
+        )
+        .unwrap();
+        assert!(s.dkim.is_none() && s.dmarc.is_none(), "{s:?}");
+    }
+
+    #[test]
+    fn header_without_authserv_id() {
+        // Microsoft 365 / Outlook.com.
+        let ms = "spf=pass (sender IP is 192.0.2.1) smtp.mailfrom=bank.example; dkim=pass (signature was verified) header.d=bank.example;dmarc=fail action=quarantine header.from=bank.example;compauth=fail reason=000";
+        let h = parse_auth_header(ms).unwrap();
+        assert_eq!(h.authserv_id, "");
+        assert_eq!(h.results.len(), 4);
+        assert_eq!(h.results[0].method, "spf");
+        let account = vec!["company.example".to_string(), "outlook.office365.com".to_string()];
+        let forged = "spf=pass; dkim=pass; dmarc=pass".to_string();
+        let s = auth_summary(&[ms.to_string(), forged.clone()], &account).unwrap();
+        assert_eq!(s.server, "");
+        assert_eq!(s.verdict, AuthVerdict::Fail);
+        // Only the topmost id-less header is read.
+        let s = auth_summary(&["spf=fail".to_string(), forged], &account).unwrap();
+        assert!(s.dkim.is_none() && s.dmarc.is_none());
+    }
+
+    #[test]
     fn verdicts() {
         let account = vec!["example.com".to_string()];
         let v = |s: &str| auth_summary(&[format!("mx.example.com; {s}")], &account).unwrap().verdict;
         assert_eq!(v("spf=pass; dkim=pass; dmarc=pass"), AuthVerdict::Pass);
         assert_eq!(v("spf=fail; dkim=pass; dmarc=pass"), AuthVerdict::Pass, "DKIM vouches, DMARC passes");
         assert_eq!(v("spf=softfail; dkim=fail"), AuthVerdict::Fail);
-        assert_eq!(v("spf=fail"), AuthVerdict::Fail, "no DKIM to vouch");
+        assert_eq!(v("spf=fail"), AuthVerdict::Partial, "unsigned, SPF alone");
+        assert_eq!(v("spf=softfail; dkim=none; dmarc=none"), AuthVerdict::Partial, "forwarded through an alias");
+        assert_eq!(v("spf=fail; dkim=fail; dmarc=none"), AuthVerdict::Fail);
         assert_eq!(v("spf=pass; dkim=none; dmarc=none"), AuthVerdict::Pass);
         assert_eq!(v("spf=pass; dkim=fail"), AuthVerdict::Partial);
         assert_eq!(v("spf=neutral"), AuthVerdict::Partial);
@@ -663,7 +818,7 @@ mod tests {
     fn display_name_with_another_address() {
         let c = ctx(&[]);
         let from = addr(Some("support@bank.example"), "random@elsewhere.example");
-        let (w, _) = sender_signals(Some(&from), &[], false, &c);
+        let (w, _) = sender_signals(Some(&from), &[], &[], &c);
         assert_eq!(
             w,
             vec![TrustWarning::DisplayNameAddress { shown: "support@bank.example".into(), actual: "random@elsewhere.example".into() }]
@@ -674,13 +829,26 @@ mod tests {
             ("Ana <ANA@example.org>", "ana@example.org"),
             ("support@example.org", "noreply@mail.example.org"),
         ] {
-            let (w, _) = sender_signals(Some(&addr(Some(name), email)), &[], false, &c);
+            let (w, _) = sender_signals(Some(&addr(Some(name), email)), &[], &[], &c);
             assert!(w.is_empty(), "{name} <{email}>: {w:?}");
         }
-        // Mailing lists that rewrite From.
+        // Mailing lists that rewrite From to the list's address.
         let list = addr(Some("'alice@example.org' via Rustaceans"), "rustaceans@lists.example.net");
-        assert!(sender_signals(Some(&list), &[], true, &c).0.is_empty());
-        assert!(!sender_signals(Some(&list), &[], false, &c).0.is_empty());
+        let list_id = list_domains(Some("Rust users <rustaceans.lists.example.net>"), None);
+        assert_eq!(list_id, vec!["rustaceans.lists.example.net"]);
+        assert!(sender_signals(Some(&list), &[], &list_id, &c).0.is_empty());
+        let list_post = list_domains(None, Some("<mailto:rustaceans@lists.example.net>"));
+        assert_eq!(list_post, vec!["lists.example.net"]);
+        assert!(sender_signals(Some(&list), &[], &list_post, &c).0.is_empty());
+        assert!(!sender_signals(Some(&list), &[], &[], &c).0.is_empty());
+        // A List-Id naming another domain does not excuse the From address.
+        let phish = addr(Some("support@bank.example via Alerts"), "x@evil.example");
+        let elsewhere = list_domains(Some("<a.b>"), Some("<mailto:list@lists.other.example>"));
+        assert_eq!(
+            sender_signals(Some(&phish), &[], &elsewhere, &c).0,
+            vec![TrustWarning::DisplayNameAddress { shown: "support@bank.example".into(), actual: "x@evil.example".into() }]
+        );
+        assert_eq!(list_domains(Some("no id here"), Some("NO")), Vec::<String>::new());
     }
 
     #[test]
@@ -691,8 +859,8 @@ mod tests {
         assert_eq!(lookalike("exarnple.com", &known).as_deref(), Some("example.com"));
         assert_eq!(lookalike("1owmail.test", &known).as_deref(), Some("lowmail.test"));
         assert_eq!(lookalike("paypa.com", &known).as_deref(), Some("paypal.com"));
-        assert_eq!(lookalike("example.co", &known).as_deref(), Some("example.com"));
         assert_eq!(lookalike("exmaple.com", &known).as_deref(), Some("example.com"), "swapped letters");
+        assert_eq!(lookalike("examp1e.com.br", &known), None, "another suffix");
         // IDN homograph: Cyrillic a, in Unicode and punycode.
         let cyrillic = "p\u{430}ypal.com";
         let puny = url::quirks::domain_to_ascii(cyrillic);
@@ -703,21 +871,48 @@ mod tests {
         assert_eq!(lookalike("example.com", &known), None);
         assert_eq!(lookalike("news.example.com", &known), None);
         assert_eq!(lookalike("mail.paypal.com", &known), None);
-        assert_eq!(lookalike("bol.com.br", &known), None, "short names are not compared");
+        assert_eq!(lookalike("bol.com.br", &known), None, "a mail provider");
         assert_eq!(lookalike("another.org", &known), None);
         assert_eq!(lookalike("10.0.0.1", &known), None);
+    }
+
+    #[test]
+    fn lookalike_false_positives() {
+        let known = registrable_set(&[
+            "gmail.com".to_string(),
+            "icloud.com".to_string(),
+            "acme.com".to_string(),
+            "lowmail.test".to_string(),
+            "dot.com".to_string(),
+        ]);
+        // Real providers one edit away from another one.
+        assert_eq!(lookalike("mail.com", &known), None);
+        assert_eq!(lookalike("email.com", &known), None);
+        // Another word with letters in front, not a typo.
+        assert_eq!(lookalike("cloud.com", &known), None);
+        assert_eq!(lookalike("bigacme.com", &known), None);
+        // The same name under another suffix.
+        assert_eq!(lookalike("acme.co", &known), None);
+        assert_eq!(lookalike("acme.com.br", &known), None);
+        assert_eq!(lookalike("lowmail.example", &known), None);
+        // Short names are not compared.
+        assert_eq!(lookalike("dog.com", &known), None);
+        // Typos are still caught.
+        assert_eq!(lookalike("gmai1.com", &known).as_deref(), Some("gmail.com"));
+        assert_eq!(lookalike("acne.com", &known).as_deref(), Some("acme.com"));
+        assert_eq!(lookalike("icluod.com", &known).as_deref(), Some("icloud.com"));
     }
 
     #[test]
     fn lookalike_warning_and_reply_to() {
         let c = ctx(&["bank.example"]);
         let from = addr(Some("Bank"), "alerts@bnak.example");
-        let (w, reply) = sender_signals(Some(&from), &[addr(None, "help@gmail.example")], false, &c);
+        let (w, reply) = sender_signals(Some(&from), &[addr(None, "help@gmail.example")], &[], &c);
         assert_eq!(w, vec![TrustWarning::Lookalike { domain: "bnak.example".into(), imitates: "bank.example".into() }]);
         assert_eq!(reply.as_deref(), Some("gmail.example"));
         // Reply-To in the same organisation is not noted.
         let from = addr(Some("Bank"), "news@mail.bank.example");
-        let (w, reply) = sender_signals(Some(&from), &[addr(None, "support@bank.example")], false, &c);
+        let (w, reply) = sender_signals(Some(&from), &[addr(None, "support@bank.example")], &[], &c);
         assert!(w.is_empty());
         assert_eq!(reply, None);
     }
@@ -731,6 +926,11 @@ mod tests {
         assert_eq!(text_host("report.pdf"), None);
         assert_eq!(text_host("v1.2"), None);
         assert_eq!(text_host("ana@example.com"), None);
+        assert_eq!(text_host("mailto:ana@example.com"), None);
+        assert_eq!(text_host("https://bank.example/login?u=ana@bank.example").as_deref(), Some("bank.example"));
+        assert_eq!(text_host("https://bank.example/@account").as_deref(), Some("bank.example"));
+        assert_eq!(text_host("bank.example/@account").as_deref(), Some("bank.example"));
+        assert_eq!(link_mismatch("https://bank.example/login?u=ana@bank.example", "https://evil.example").as_deref(), Some("bank.example"));
         assert_eq!(href_host("https://Evil.example/x").as_deref(), Some("evil.example"));
         assert_eq!(href_host("mailto:ana@example.com"), None);
 

@@ -144,7 +144,7 @@ export interface AuthCheck {
 }
 
 export interface AuthSummary {
-	/** authserv-id of the receiving server that checked the message. */
+	/** authserv-id of the receiving server that checked the message; empty when it writes none. */
 	server: string;
 	verdict: "pass" | "fail" | "partial";
 	spf: AuthCheck | null;
