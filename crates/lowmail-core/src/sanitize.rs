@@ -294,17 +294,71 @@ fn starts_tag(rest: &str, name: &str) -> bool {
         && matches!(rest.as_bytes()[name.len() + 1], b' ' | b'\t' | b'\n' | b'\r' | b'>' | b'/')
 }
 
-/// The text of an HTML fragment, tags removed.
-fn visible_text(html: &str) -> String {
-    let mut text = String::new();
-    let mut rest = html;
-    while let Some(p) = rest.find('<') {
-        text.push_str(&rest[..p]);
-        let tail = &rest[p..];
-        let skip = parse_start_tag(tail).map(|(_, n)| n).or_else(|| tail.find('>').map(|e| e + 1)).unwrap_or(tail.len());
-        rest = &tail[skip..];
+/// Elements without an end tag.
+const VOID_TAGS: &[&str] = &["area", "br", "col", "embed", "hr", "img", "input", "source", "track", "wbr"];
+
+/// Where the element whose start tag `name` ends at `from` closes (after
+/// its end tag), counting nested elements of the same name.
+fn element_end(html: &str, from: usize, name: &str) -> usize {
+    let close = format!("</{name}>");
+    let mut depth = 1;
+    let mut i = from;
+    while let Some(offset) = html[i..].find('<') {
+        let at = i + offset;
+        let rest = &html[at..];
+        if rest.len() >= close.len() && rest.as_bytes()[..close.len()].eq_ignore_ascii_case(close.as_bytes()) {
+            depth -= 1;
+            if depth == 0 {
+                return at + close.len();
+            }
+            i = at + close.len();
+            continue;
+        }
+        i = match parse_start_tag(rest) {
+            Some((tag, n)) => {
+                if tag.name == name {
+                    depth += 1;
+                }
+                at + n
+            }
+            None => at + 1,
+        };
     }
-    text.push_str(rest);
+    html.len()
+}
+
+/// Some element in the fragment makes its text show again (its own
+/// non-zero `font-size` or `visibility:visible`).
+fn has_reset_element(html: &str) -> bool {
+    html.match_indices('<')
+        .any(|(at, _)| parse_start_tag(&html[at..]).is_some_and(|(tag, _)| tag.get("style").is_some_and(crate::trust::shows_text)))
+}
+
+/// The text of an HTML fragment as the reader sees it: tags removed, and
+/// elements hidden by their inline style left out (unless an element inside
+/// may show again: `font-size:0` around text with its own size).
+fn visible_text(html: &str) -> String {
+    use crate::trust::{Hidden, hides_text};
+    let mut text = String::new();
+    let mut i = 0;
+    while let Some(offset) = html[i..].find('<') {
+        let at = i + offset;
+        text.push_str(&html[i..at]);
+        let tail = &html[at..];
+        i = match parse_start_tag(tail) {
+            Some((tag, n)) if !VOID_TAGS.contains(&tag.name.as_str()) => {
+                let end = || element_end(html, at + n, &tag.name);
+                match tag.get("style").map_or(Hidden::No, hides_text) {
+                    Hidden::Always => end(),
+                    Hidden::UnlessReset if !has_reset_element(&html[at + n..end()]) => end(),
+                    _ => at + n,
+                }
+            }
+            Some((_, n)) => at + n,
+            None => tail.find('>').map_or(html.len(), |e| at + e + 1),
+        };
+    }
+    text.push_str(&html[i..]);
     unescape(&text).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -753,6 +807,35 @@ mod tests {
             assert_eq!(s.link_mismatches, 1, "{}", s.html);
             assert!(s.html.contains(r#"data-lm-link-host="bank.example""#), "{}", s.html);
         }
+    }
+
+    #[test]
+    fn hidden_text_in_a_link_does_not_hide_the_mismatch() {
+        for input in [
+            // A hidden space splitting the address.
+            r#"<a href="https://evil.example/login">https://bank.example/<span style="font-size:0"> </span>login</a>"#,
+            // A styled child that does not make the text show again.
+            r#"<a href="https://evil.example/login">https://bank.example/<span style="font-size:0"><b style="color:red"> </b></span>login</a>"#,
+            r#"<a href="https://evil.example/login">bank.example<span style="display:none"> x</span>/login</a>"#,
+            // A hidden decoy naming the real destination first.
+            r#"<a href="https://evil.example/login"><span style="display:none">https://evil.example </span>https://bank.example/login</a>"#,
+            r#"<a href="https://evil.example/login"><div style="opacity:0"><b style="color:red">evil.example</b></div>bank.example</a>"#,
+            // A zero-width space inside the domain.
+            "<a href=\"https://evil.example\">bank&#8203;.example</a>",
+            "<a href=\"https://evil.example\">bank\u{200b}.example</a>",
+        ] {
+            let s = sanitize(input, &HashMap::new(), false);
+            assert_eq!(s.link_mismatches, 1, "{input} -> {}", s.html);
+            assert!(s.html.contains(r#"data-lm-link-host="bank.example""#), "{}", s.html);
+        }
+        // Text inside a font-size:0 wrapper that sets its own size shows.
+        let input =
+            r#"<a href="https://evil.example"><span style="font-size:0"><span style="font-size:16px">bank.example</span></span></a>"#;
+        assert_eq!(sanitize(input, &HashMap::new(), false).link_mismatches, 1);
+        // Hidden text is ignored, not the link: an honest one stays unmarked.
+        let input = r#"<a href="https://bank.example"><span style="display:none">evil.example</span>bank.example</a>"#;
+        assert_eq!(sanitize(input, &HashMap::new(), false).link_mismatches, 0);
+        assert_eq!(visible_text(r#"a<span style="display:none">b<span>c</span>d</span>e<br>f"#), "aef");
     }
 
     #[test]

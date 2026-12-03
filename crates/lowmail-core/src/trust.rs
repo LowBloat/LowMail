@@ -52,12 +52,19 @@ pub struct Sender<'a> {
 /// Header checks (authentication, spoofing, Reply-To). Link and tracker
 /// counts come from the sanitizer and are filled in by the caller.
 pub fn assess(sender: &Sender<'_>, ctx: &TrustContext) -> Trust {
-    let auth = auth_summary(sender.auth_results, &ctx.account_domains);
+    let from_domain = sender.from.and_then(|a| domain_of(&a.email));
+    let mut auth = auth_summary(sender.auth_results, &ctx.account_domains, from_domain.as_deref());
     let mut warnings = Vec::new();
     if auth.as_ref().is_some_and(|a| a.verdict == AuthVerdict::Fail) {
         warnings.push(TrustWarning::NotAuthenticated);
     }
     let (sender_warnings, reply_to_domain) = sender_signals(sender.from, sender.reply_to, sender.list_domains, ctx);
+    // A domain that imitates another, or a name showing someone else's
+    // address, may well authenticate as itself; "Sender verified" next to
+    // that warning would read as a vouch for whom it pretends to be.
+    if let Some(a) = auth.as_mut().filter(|a| a.verdict == AuthVerdict::Pass && !sender_warnings.is_empty()) {
+        a.verdict = AuthVerdict::Partial;
+    }
     warnings.extend(sender_warnings);
     Trust { auth, warnings, reply_to_domain, ..Default::default() }
 }
@@ -491,8 +498,30 @@ pub fn parse_auth_header(value: &str) -> Option<AuthHeader> {
     Some(AuthHeader { authserv_id, results })
 }
 
+/// The domain a check vouches for: `smtp.mailfrom` (SPF; an address or a
+/// bare domain, `smtp.helo` when there is no envelope sender) or
+/// `header.d` (DKIM; `header.i` as a fallback).
+fn checked_domain(method: &str, details: &[String]) -> Option<String> {
+    let keys: &[&str] = if method == "spf" { &["smtp.mailfrom", "smtp.helo"] } else { &["header.d", "header.i"] };
+    keys.iter().find_map(|key| {
+        let value = details.iter().find_map(|d| d.split_once('=').filter(|(k, _)| k == key).map(|(_, v)| v))?;
+        let domain = value.rsplit_once('@').map_or(value, |(_, d)| d).trim().trim_end_matches('.').to_lowercase();
+        (!domain.is_empty()).then_some(domain)
+    })
+}
+
+/// A check vouches for the From domain (DMARC relaxed alignment: the same
+/// registrable domain).
+fn aligned(method: &str, details: &[String], from_domain: Option<&str>) -> bool {
+    let Some(from) = from_domain.map(registrable_domain).filter(|d| !d.is_empty()) else { return false };
+    checked_domain(method, details).is_some_and(|d| registrable_domain(&d) == from)
+}
+
 /// SPF/DKIM/DMARC from the trusted headers (see the module notes).
-pub fn auth_summary(values: &[String], account_domains: &[String]) -> Option<AuthSummary> {
+/// `from_domain` is the domain of the From address: without a DMARC pass,
+/// a passing SPF or DKIM only verifies the sender when it is for that
+/// domain.
+pub fn auth_summary(values: &[String], account_domains: &[String], from_domain: Option<&str>) -> Option<AuthSummary> {
     let headers: Vec<AuthHeader> = values.iter().filter_map(|v| parse_auth_header(v)).collect();
     let top = headers.first()?;
     let ours: Vec<String> = account_domains.iter().map(|d| registrable_domain(d)).filter(|d| !d.is_empty()).collect();
@@ -505,11 +534,16 @@ pub fn auth_summary(values: &[String], account_domains: &[String]) -> Option<Aut
     };
 
     // The topmost trusted header that reports the method; of several DKIM
-    // signatures, a passing one.
+    // signatures, a passing one for the From domain, then any passing one.
     let pick = |method: &str| -> Option<AuthCheck> {
         trusted.iter().find_map(|h| {
             let all: Vec<&MethodResult> = h.results.iter().filter(|r| r.method == method && r.result.is_some()).collect();
-            let best = all.iter().find(|r| r.result == Some(AuthResult::Pass)).or(all.first())?;
+            let passing = |r: &&&MethodResult| r.result == Some(AuthResult::Pass);
+            let best = all
+                .iter()
+                .find(|r| passing(r) && aligned(method, &r.details, from_domain))
+                .or_else(|| all.iter().find(passing))
+                .or(all.first())?;
             Some(AuthCheck { result: best.result?, details: best.details.clone() })
         })
     };
@@ -517,16 +551,22 @@ pub fn auth_summary(values: &[String], account_domains: &[String]) -> Option<Aut
     if spf.is_none() && dkim.is_none() && dmarc.is_none() {
         return None;
     }
-    let verdict = verdict(spf.as_ref(), dkim.as_ref(), dmarc.as_ref());
+    let verdict = verdict(spf.as_ref(), dkim.as_ref(), dmarc.as_ref(), from_domain);
     Some(AuthSummary { server: trusted[0].authserv_id.clone(), verdict, spf, dkim, dmarc })
 }
 
 /// Fail: DMARC failed, or SPF failed (or soft-failed) and DKIM failed too.
 /// SPF failing with no DKIM signature is only partial: forwarded mail
 /// soft-fails SPF and small senders often do not sign. Pass: DMARC passed,
-/// or SPF or DKIM passed with nothing failing and no DMARC policy. Anything
-/// else is partial.
-fn verdict(spf: Option<&AuthCheck>, dkim: Option<&AuthCheck>, dmarc: Option<&AuthCheck>) -> AuthVerdict {
+/// or, with nothing failing and no DMARC policy, SPF or DKIM passed for the
+/// From domain (relaxed alignment: the same registrable domain). A pass for
+/// another domain says nothing about the From address: anyone can sign
+/// their own mail. Anything else is partial.
+fn verdict(spf: Option<&AuthCheck>, dkim: Option<&AuthCheck>, dmarc: Option<&AuthCheck>, from_domain: Option<&str>) -> AuthVerdict {
+    let aligned_pass = |method: &str, check: Option<&AuthCheck>| {
+        check.is_some_and(|c| c.result == AuthResult::Pass && aligned(method, &c.details, from_domain))
+    };
+    let passes = aligned_pass("spf", spf) || aligned_pass("dkim", dkim);
     let (spf, dkim, dmarc) = (spf.map(|c| c.result), dkim.map(|c| c.result), dmarc.map(|c| c.result));
     let spf_fails = matches!(spf, Some(AuthResult::Fail | AuthResult::Softfail));
     let dkim_fails = matches!(dkim, Some(AuthResult::Fail));
@@ -536,7 +576,6 @@ fn verdict(spf: Option<&AuthCheck>, dkim: Option<&AuthCheck>, dmarc: Option<&Aut
     if dmarc == Some(AuthResult::Pass) {
         return AuthVerdict::Pass;
     }
-    let passes = spf == Some(AuthResult::Pass) || dkim == Some(AuthResult::Pass);
     if passes && !spf_fails && !dkim_fails && matches!(dmarc, None | Some(AuthResult::None)) {
         AuthVerdict::Pass
     } else {
@@ -547,18 +586,36 @@ fn verdict(spf: Option<&AuthCheck>, dkim: Option<&AuthCheck>, dmarc: Option<&Aut
 // ---------------------------------------------------------------------------
 // Links
 
-/// Endings that make `name.ext` a file name rather than a domain.
+/// Endings that make `name.ext` a file or a code library (`Node.js`)
+/// rather than a domain.
 const FILE_EXTENSIONS: &[&str] = &[
-    "asp", "aspx", "csv", "doc", "docx", "eml", "gif", "htm", "html", "ics", "jpeg", "jpg", "json", "jsp", "mp3", "mp4", "odt", "pdf",
-    "php", "png", "ppt", "pptx", "svg", "txt", "vcf", "webp", "xls", "xlsx", "xml",
+    "asp", "aspx", "csv", "doc", "docx", "eml", "gif", "htm", "html", "ics", "jpeg", "jpg", "js", "json", "jsp", "jsx", "md", "mp3", "mp4",
+    "odt", "pdf", "php", "png", "ppt", "pptx", "py", "rb", "svg", "ts", "tsx", "txt", "vcf", "webp", "xls", "xlsx", "xml",
 ];
 
-/// The host a link's visible text names, when the text is a URL or a
-/// domain (`https://bank.example/login`, `www.bank.example`,
-/// `bank.example`). In ASCII (punycode) form.
+/// Characters that take no room on screen: zero-width spaces and joiners,
+/// soft hyphens, bidirectional controls and the byte-order mark. A link
+/// text can hide them inside a domain (`bank&#8203;.example`).
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+}
+
+/// The host a link's visible text names, when the text is or contains a
+/// URL or a domain (`https://bank.example/login`, `www.bank.example`,
+/// `bank.example`, `Acesse https://bank.example/ agora`): the first such
+/// word counts. In ASCII (punycode) form.
 pub fn text_host(text: &str) -> Option<String> {
-    let t = text.trim().trim_start_matches(['(', '<', '[']).trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '>', ']']);
-    if t.is_empty() || t.chars().any(char::is_whitespace) {
+    let text: String = text.chars().filter(|c| !is_invisible(*c)).collect();
+    text.split_whitespace().find_map(word_host)
+}
+
+/// The host one word of a link text names (see [`text_host`]). A bare
+/// domain (no scheme, no `www.`) must end in a lowercase suffix that is not
+/// a file extension, unless a path follows: `Node.js` and `ASP.NET` are
+/// names, not sites.
+fn word_host(word: &str) -> Option<String> {
+    let t = word.trim_start_matches(['(', '<', '[', '"', '\'']).trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '>', ']', '"', '\'']);
+    if t.is_empty() {
         return None;
     }
     let lower = t.to_lowercase();
@@ -579,7 +636,9 @@ pub fn text_host(text: &str) -> Option<String> {
         if tld.chars().count() < 2 || !tld.chars().all(char::is_alphabetic) {
             return None;
         }
-        if !lower.contains('/') && FILE_EXTENSIONS.contains(&tld) {
+        let written_tld = t.split(['/', '?', '#']).next().unwrap_or("").rsplit('.').next().unwrap_or("");
+        let has_path = lower.contains('/');
+        if !has_path && (FILE_EXTENSIONS.contains(&tld) || written_tld.chars().any(char::is_uppercase)) {
             return None;
         }
     }
@@ -587,6 +646,52 @@ pub fn text_host(text: &str) -> Option<String> {
     let url = url::Url::parse(&candidate).ok()?;
     let host = url.host_str()?.trim_end_matches('.').to_string();
     host.contains('.').then_some(host)
+}
+
+/// How an inline style hides an element's text, so a link text can slip a
+/// word break or a decoy into it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hidden {
+    No,
+    /// `display:none`, `opacity:0`: nothing inside shows.
+    Always,
+    /// `font-size:0`, `visibility:hidden`: an element inside can show
+    /// again with its own style.
+    UnlessReset,
+}
+
+/// The declarations of an inline style: lowercase property, lowercase value
+/// without `!important`, and whether the value is a zero number.
+fn style_decls(style: &str) -> impl Iterator<Item = (String, String, bool)> + '_ {
+    style.split(';').filter_map(|decl| {
+        let (prop, value) = decl.split_once(':')?;
+        let prop = prop.trim().to_ascii_lowercase();
+        let value = value.trim().trim_end_matches("!important").trim().to_ascii_lowercase();
+        let number: String = value.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+        let zero = number.parse::<f32>().is_ok_and(|n| n <= 0.0);
+        Some((prop, value, zero))
+    })
+}
+
+pub fn hides_text(style: &str) -> Hidden {
+    let mut hidden = Hidden::No;
+    for (prop, value, zero) in style_decls(style) {
+        match prop.as_str() {
+            "display" if value == "none" => return Hidden::Always,
+            "opacity" if zero => return Hidden::Always,
+            "visibility" if value == "hidden" || value == "collapse" => hidden = Hidden::UnlessReset,
+            "font-size" if zero => hidden = Hidden::UnlessReset,
+            _ => {}
+        }
+    }
+    hidden
+}
+
+/// An inline style that makes text show again inside a
+/// [`Hidden::UnlessReset`] element: a non-zero `font-size` or
+/// `visibility:visible`.
+pub fn shows_text(style: &str) -> bool {
+    style_decls(style).any(|(prop, value, zero)| (prop == "font-size" && !zero) || (prop == "visibility" && value == "visible"))
 }
 
 /// The host of an `http(s)` link.
@@ -723,20 +828,20 @@ mod tests {
         let ours = "mx.example.com; spf=fail smtp.mailfrom=bank.example; dkim=none; dmarc=fail header.from=bank.example".to_string();
         let forged = "mail.attacker.example; spf=pass; dkim=pass; dmarc=pass".to_string();
         let account = vec!["example.com".to_string()];
-        let s = auth_summary(&[ours.clone(), forged.clone()], &account).unwrap();
+        let s = auth_summary(&[ours.clone(), forged.clone()], &account, None).unwrap();
         assert_eq!(s.server, "mx.example.com");
         assert_eq!(s.verdict, AuthVerdict::Fail);
         assert_eq!(s.dmarc.unwrap().result, AuthResult::Fail);
         // A foreign header on top means the receiving server added none:
         // nothing can be trusted.
-        assert!(auth_summary(&[forged.clone(), ours], &account).is_none());
+        assert!(auth_summary(&[forged.clone(), ours], &account, None).is_none());
         // A single header from an unknown server is used.
-        let s = auth_summary(std::slice::from_ref(&forged), &account).unwrap();
+        let s = auth_summary(std::slice::from_ref(&forged), &account, None).unwrap();
         assert_eq!(s.verdict, AuthVerdict::Pass);
         // Several, none ours: nothing to trust.
-        assert!(auth_summary(&[forged.clone(), forged], &account).is_none());
-        assert!(auth_summary(&[], &account).is_none());
-        assert!(auth_summary(&["mx.example.com; none".to_string()], &account).is_none());
+        assert!(auth_summary(&[forged.clone(), forged], &account, None).is_none());
+        assert!(auth_summary(&[], &account, None).is_none());
+        assert!(auth_summary(&["mx.example.com; none".to_string()], &account, None).is_none());
     }
 
     #[test]
@@ -748,7 +853,7 @@ mod tests {
         let real = "mx.example.com; spf=fail smtp.mailfrom=bank.example".to_string();
         for id in ["example.com", "auth.example.com"] {
             let forged = format!("{id}; dkim=pass header.d=bank.example; dmarc=pass header.from=bank.example");
-            let s = auth_summary(&[real.clone(), forged], &account).unwrap();
+            let s = auth_summary(&[real.clone(), forged], &account, None).unwrap();
             assert_eq!(s.server, "mx.example.com");
             assert_eq!(s.spf.as_ref().unwrap().result, AuthResult::Fail);
             assert!(s.dkim.is_none() && s.dmarc.is_none(), "{id}: {s:?}");
@@ -758,10 +863,10 @@ mod tests {
         // a forged one below in the account's domain is not used either.
         let google = "mx.google.com; spf=fail smtp.mailfrom=bank.example; dmarc=fail header.from=bank.example".to_string();
         let forged = "example.com; spf=pass; dkim=pass; dmarc=pass".to_string();
-        assert!(auth_summary(&[google.clone(), forged], &account).is_none());
-        assert_eq!(auth_summary(&[google], &account).unwrap().verdict, AuthVerdict::Fail);
+        assert!(auth_summary(&[google.clone(), forged], &account, None).is_none());
+        assert_eq!(auth_summary(&[google], &account, None).unwrap().verdict, AuthVerdict::Fail);
         // One server adding a header per check: all of them are read.
-        let s = auth_summary(&["mx.example.com; dkim=pass".to_string(), "mx.example.com; spf=pass".to_string()], &account).unwrap();
+        let s = auth_summary(&["mx.example.com; dkim=pass".to_string(), "mx.example.com; spf=pass".to_string()], &account, None).unwrap();
         assert!(s.spf.is_some() && s.dkim.is_some());
         // Only the run at the top: the same id below another header is not.
         let s = auth_summary(
@@ -771,6 +876,7 @@ mod tests {
                 "mx.example.com; dkim=pass; dmarc=pass".to_string(),
             ],
             &account,
+            None,
         )
         .unwrap();
         assert!(s.dkim.is_none() && s.dmarc.is_none(), "{s:?}");
@@ -786,32 +892,85 @@ mod tests {
         assert_eq!(h.results[0].method, "spf");
         let account = vec!["company.example".to_string(), "outlook.office365.com".to_string()];
         let forged = "spf=pass; dkim=pass; dmarc=pass".to_string();
-        let s = auth_summary(&[ms.to_string(), forged.clone()], &account).unwrap();
+        let s = auth_summary(&[ms.to_string(), forged.clone()], &account, None).unwrap();
         assert_eq!(s.server, "");
         assert_eq!(s.verdict, AuthVerdict::Fail);
         // Only the topmost id-less header is read.
-        let s = auth_summary(&["spf=fail".to_string(), forged], &account).unwrap();
+        let s = auth_summary(&["spf=fail".to_string(), forged], &account, None).unwrap();
         assert!(s.dkim.is_none() && s.dmarc.is_none());
     }
 
     #[test]
     fn verdicts() {
         let account = vec!["example.com".to_string()];
-        let v = |s: &str| auth_summary(&[format!("mx.example.com; {s}")], &account).unwrap().verdict;
+        let v = |s: &str| auth_summary(&[format!("mx.example.com; {s}")], &account, Some("bank.example")).unwrap().verdict;
         assert_eq!(v("spf=pass; dkim=pass; dmarc=pass"), AuthVerdict::Pass);
         assert_eq!(v("spf=fail; dkim=pass; dmarc=pass"), AuthVerdict::Pass, "DKIM vouches, DMARC passes");
         assert_eq!(v("spf=softfail; dkim=fail"), AuthVerdict::Fail);
         assert_eq!(v("spf=fail"), AuthVerdict::Partial, "unsigned, SPF alone");
         assert_eq!(v("spf=softfail; dkim=none; dmarc=none"), AuthVerdict::Partial, "forwarded through an alias");
         assert_eq!(v("spf=fail; dkim=fail; dmarc=none"), AuthVerdict::Fail);
-        assert_eq!(v("spf=pass; dkim=none; dmarc=none"), AuthVerdict::Pass);
-        assert_eq!(v("spf=pass; dkim=fail"), AuthVerdict::Partial);
+        assert_eq!(v("spf=pass smtp.mailfrom=bounce@bank.example; dkim=none; dmarc=none"), AuthVerdict::Pass);
+        assert_eq!(v("spf=pass smtp.mailfrom=mail.bank.example"), AuthVerdict::Pass, "relaxed alignment");
+        assert_eq!(v("dkim=pass header.d=bank.example; dmarc=none"), AuthVerdict::Pass);
+        assert_eq!(v("dkim=pass header.i=@news.bank.example"), AuthVerdict::Pass);
+        assert_eq!(v("spf=pass; dkim=none; dmarc=none"), AuthVerdict::Partial, "for which domain?");
+        assert_eq!(v("spf=pass smtp.mailfrom=bank.example; dkim=fail"), AuthVerdict::Partial);
         assert_eq!(v("spf=neutral"), AuthVerdict::Partial);
         assert_eq!(v("spf=pass; dkim=pass; dmarc=fail"), AuthVerdict::Fail);
         // Several DKIM signatures: one passing is enough.
-        let s =
-            auth_summary(&["mx.example.com; dkim=fail header.d=a.example; dkim=pass header.d=b.example".to_string()], &account).unwrap();
+        let s = auth_summary(&["mx.example.com; dkim=fail header.d=a.example; dkim=pass header.d=b.example".to_string()], &account, None)
+            .unwrap();
         assert_eq!(s.dkim.unwrap().details, vec!["header.d=b.example"]);
+    }
+
+    #[test]
+    fn passes_for_another_domain_do_not_verify_the_sender() {
+        // A forged From in a domain without DMARC, sent from the attacker's
+        // own server: SPF and DKIM pass, for the attacker's domain.
+        let account = vec!["lowmail.test".to_string()];
+        let spoof =
+            "mx.lowmail.test; spf=pass smtp.mailfrom=evil.example; dkim=pass header.d=evil.example; dmarc=none header.from=empresa.com.br";
+        let s = auth_summary(&[spoof.to_string()], &account, Some("empresa.com.br")).unwrap();
+        assert_eq!(s.verdict, AuthVerdict::Partial);
+        // SPF alone, unaligned.
+        let v = |s: &str| auth_summary(&[format!("mx.lowmail.test; {s}")], &account, Some("empresa.com.br")).unwrap().verdict;
+        assert_eq!(v("spf=pass smtp.mailfrom=bounce@evil.example; dmarc=none"), AuthVerdict::Partial);
+        // DKIM alone, unaligned; a lookalike suffix is not the same domain.
+        assert_eq!(v("dkim=pass header.d=evil.example; dmarc=none"), AuthVerdict::Partial);
+        assert_eq!(v("dkim=pass header.d=empresa.com.br.evil.example"), AuthVerdict::Partial);
+        // An unknown From domain cannot be aligned with.
+        assert_eq!(auth_summary(&[spoof.to_string()], &account, None).unwrap().verdict, AuthVerdict::Partial);
+        // A DMARC pass is aligned by definition.
+        assert_eq!(v("spf=pass smtp.mailfrom=evil.example; dmarc=pass header.from=empresa.com.br"), AuthVerdict::Pass);
+        // Of several passing signatures, the From domain's is shown.
+        let s = auth_summary(
+            &["mx.lowmail.test; dkim=pass header.d=esp.example; dkim=pass header.d=empresa.com.br; dmarc=none".to_string()],
+            &account,
+            Some("news.empresa.com.br"),
+        )
+        .unwrap();
+        assert_eq!(s.verdict, AuthVerdict::Pass);
+        assert_eq!(s.dkim.unwrap().details, vec!["header.d=empresa.com.br"]);
+    }
+
+    #[test]
+    fn spoofing_caps_a_pass() {
+        // The lookalike domain authenticates as itself: not "verified".
+        let c = ctx(&["bank.example"]);
+        let from = addr(Some("Bank"), "alerts@bnak.example");
+        let results = ["mx.example.com; spf=pass smtp.mailfrom=bnak.example; dkim=pass header.d=bnak.example; dmarc=pass".to_string()];
+        let sender = Sender { from: Some(&from), reply_to: &[], auth_results: &results, list_domains: &[] };
+        let t = assess(&sender, &c);
+        assert_eq!(t.auth.unwrap().verdict, AuthVerdict::Partial);
+        assert_eq!(t.warnings, vec![TrustWarning::Lookalike { domain: "bnak.example".into(), imitates: "bank.example".into() }]);
+        // Without a warning the pass stands.
+        let from = addr(Some("Bank"), "alerts@bank.example");
+        let results = ["mx.example.com; spf=pass smtp.mailfrom=bank.example; dmarc=none".to_string()];
+        let sender = Sender { from: Some(&from), reply_to: &[], auth_results: &results, list_domains: &[] };
+        let t = assess(&sender, &c);
+        assert_eq!(t.auth.unwrap().verdict, AuthVerdict::Pass);
+        assert!(t.warnings.is_empty());
     }
 
     #[test]
@@ -942,6 +1101,51 @@ mod tests {
         assert_eq!(link_mismatch("www.example.com.br", "https://example.com.br"), None);
         assert_eq!(link_mismatch("Read more", "https://evil.example"), None);
         assert_eq!(link_mismatch("bank.example", "mailto:x@bank.example"), None);
+    }
+
+    #[test]
+    fn link_text_evasions() {
+        // Invisible characters inside the domain.
+        assert_eq!(link_mismatch("bank\u{200b}.example", "https://evil.example").as_deref(), Some("bank.example"));
+        assert_eq!(link_mismatch("ba\u{ad}nk.example", "https://evil.example").as_deref(), Some("bank.example"));
+        assert_eq!(link_mismatch("\u{feff}https://bank\u{2060}.example/login", "https://evil.example").as_deref(), Some("bank.example"));
+        // A space (made invisible in the HTML) splitting the address, or
+        // words around it: the first address counts.
+        assert_eq!(link_mismatch("https://bank.example/ login", "https://evil.example/login").as_deref(), Some("bank.example"));
+        assert_eq!(link_mismatch("Acesse https://bank.example agora", "https://evil.example").as_deref(), Some("bank.example"));
+        assert_eq!(link_mismatch("Acesse bank.example/conta", "https://evil.example").as_deref(), Some("bank.example"));
+        assert_eq!(link_mismatch("Acesse www.bank.example agora", "https://www.bank.example/x"), None);
+    }
+
+    #[test]
+    fn link_text_false_positives() {
+        // Library and product names are not sites.
+        for name in ["Node.js", "node.js", "ASP.NET", "Vue.js", "Next.js", "README.md", "Get started with Node.js today"] {
+            assert_eq!(text_host(name), None, "{name}");
+            assert_eq!(link_mismatch(name, "https://nodejs.org"), None, "{name}");
+        }
+        assert_eq!(link_mismatch("Learn ASP.NET Core", "https://dotnet.microsoft.com"), None);
+        // Plain words, numbers and sentences without a domain.
+        for text in ["Veja mais", "R$ 1.299,90", "v2.0 lançada", "Sr. Silva", "e.g. this", "fim.Veja"] {
+            assert_eq!(text_host(text), None, "{text}");
+        }
+        // A mixed-case name still counts with a lowercase suffix or a path.
+        assert_eq!(text_host("PayPal.com").as_deref(), Some("paypal.com"));
+        assert_eq!(text_host("Bank.Example/login").as_deref(), Some("bank.example"));
+    }
+
+    #[test]
+    fn hidden_styles() {
+        assert_eq!(hides_text("font-size:0"), Hidden::UnlessReset);
+        assert_eq!(hides_text("FONT-SIZE: 0px !important"), Hidden::UnlessReset);
+        assert_eq!(hides_text("visibility:hidden"), Hidden::UnlessReset);
+        assert_eq!(hides_text("color:red; display:none"), Hidden::Always);
+        assert_eq!(hides_text("opacity:0"), Hidden::Always);
+        assert_eq!(hides_text("font-size:0.8em"), Hidden::No);
+        assert_eq!(hides_text("font-size:10px; opacity:0.5"), Hidden::No);
+        assert_eq!(hides_text(""), Hidden::No);
+        assert!(shows_text("font-size:16px") && shows_text("visibility: visible"));
+        assert!(!shows_text("font-size:0") && !shows_text("color:red"));
     }
 
     #[test]

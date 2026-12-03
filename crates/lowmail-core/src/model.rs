@@ -318,11 +318,13 @@ pub struct AuthSummary {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AuthVerdict {
-    /// DMARC passed, or SPF/DKIM passed with nothing failing.
+    /// DMARC passed, or SPF/DKIM passed for the From domain with nothing
+    /// failing; and no warning about the From address.
     Pass,
-    /// DMARC failed, or SPF failed with no passing DKIM signature.
+    /// DMARC failed, or SPF and DKIM both failed.
     Fail,
-    /// Anything in between (no policy, neutral or temporary results).
+    /// Anything in between (no policy, a pass for another domain, neutral
+    /// or temporary results, a sender warning).
     Partial,
 }
 

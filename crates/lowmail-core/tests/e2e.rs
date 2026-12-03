@@ -345,11 +345,14 @@ async fn trust_signals() {
         }]
     );
     assert_eq!(m.trust.reply_to_domain.as_deref(), Some("gmail.example"));
-    assert_eq!(m.trust.auth.as_ref().unwrap().verdict, AuthVerdict::Pass);
+    // SPF passes for the real sender's domain, but "verified" would vouch
+    // for the address in the name.
+    assert_eq!(m.trust.auth.as_ref().unwrap().verdict, AuthVerdict::Partial);
 
-    // A lookalike of the account's own domain.
+    // A lookalike of the account's own domain, authenticated as itself.
     let m = c.message("INBOX", uid_of("trust-lookalike.seed@lowmail.test"), false, false).await.unwrap();
     assert_eq!(m.trust.warnings, vec![TrustWarning::Lookalike { domain: "1owmail.test".into(), imitates: "lowmail.test".into() }]);
+    assert_eq!(m.trust.auth.as_ref().unwrap().verdict, AuthVerdict::Partial);
 
     // A deceptive link, marked in the HTML; the honest one is not.
     let m = c.message("INBOX", uid_of("trust-link.seed@lowmail.test"), false, false).await.unwrap();
@@ -394,6 +397,19 @@ async fn trust_signals() {
     assert_eq!(value["trust"]["warnings"][0], json!({ "kind": "lookalike", "domain": "bnak.example", "imitates": "bank.example" }));
     assert_eq!(value["trust"]["auth"], serde_json::Value::Null);
     assert_eq!(value["trust"]["linkMismatches"], 0);
+
+    // A forged From in a domain without DMARC: SPF and DKIM pass, but for
+    // the attacker's own domain. Not "verified".
+    server.deliver(
+        "alice@lowmail.test",
+        "INBOX",
+        b"Authentication-Results: mx.lowmail.test; spf=pass smtp.mailfrom=bounce@evil.example; dkim=pass header.d=evil.example; dmarc=none header.from=empresa.com.br\r\nFrom: Diretor <diretor@empresa.com.br>\r\nTo: alice@lowmail.test\r\nSubject: Pagamento urgente\r\nDate: Mon, 26 Oct 2026 11:00:00 -0300\r\nMessage-ID: <spoof@evil.example>\r\n\r\nPague hoje.\r\n",
+        &[],
+    );
+    let page = c.list("INBOX", 0, 500, &Sort::default(), &Filter::default()).await.unwrap();
+    let uid = page.items.iter().find(|m| m.message_id.as_deref() == Some("spoof@evil.example")).unwrap().uid;
+    let m = c.message("INBOX", uid, false, false).await.unwrap();
+    assert_eq!(m.trust.auth.as_ref().unwrap().verdict, AuthVerdict::Partial);
 }
 
 #[tokio::test]
