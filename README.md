@@ -58,6 +58,7 @@ Every [release](https://github.com/LowBloat/LowMail/releases/latest) has:
 - **Contacts**: address book with groups, collected addresses, vCard import and export, CSV import (Roundcube, Gmail, Outlook).
 - **Server filters (ManageSieve)**: rules on sender, recipients, subject, body, any header or size, with move, copy, mark as read, flag, forward, delete or reject; the **vacation reply** with dates. Filters run on the server, with LowMail closed.
 - **Folders**: create, rename, move, delete, show or hide (subscriptions); Sent, Drafts, Trash, Spam and Archive found through SPECIAL-USE or common names in English and Portuguese, `INBOX.` namespaces (Courier, cPanel) shown as top level.
+- **Command palette** (`Ctrl+K`, `⌘K` on macOS): fuzzy search over every action — write, go to any folder (with unread counts), contacts or a settings page, search the mail, switch theme, density or reading pane, reply, archive, move to a folder, mark, print, view source, switch account — with each command's shortcut, and recently used commands first.
 - **Interface**: Portuguese (Brazil) and English, light and dark themes, compact or comfortable density, phone layout, LowBloat design built with [@codeatlasdev/ui](https://ui.codeatlas.com.br/).
 
 ## Run the webmail

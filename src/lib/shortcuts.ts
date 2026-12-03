@@ -34,19 +34,24 @@ export const SHORTCUTS: ShortcutHelp[] = [
 	{ keys: ["F5"], label: "shortcuts.refresh" },
 	{ keys: ["Ctrl+Enter"], label: "shortcuts.send" },
 	{ keys: ["?"], label: "shortcuts.help" },
+	// command-palette
+	{ keys: ["Ctrl+K"], label: "shortcuts.palette" },
+	{ keys: ["Ctrl+K"], label: "shortcuts.insertLink" },
 ];
+
+export { isPaletteKey, keepsCtrlK } from "./palette-keys";
 
 function typing(target: EventTarget | null) {
 	const el = target as HTMLElement | null;
 	return !!el?.closest?.("input, textarea, select, [contenteditable=''], [contenteditable='true'], iframe");
 }
 
-function modalOpen() {
+export function modalOpen() {
 	return !!document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"], dialog[open], [role="menu"]');
 }
 
-/** The message the reply/forward shortcuts act on. */
-function source() {
+/** The message the reply/forward shortcuts and commands act on. */
+export function source() {
 	const key = mail.open ?? mail.focused;
 	return key ? parseKey(key) : null;
 }

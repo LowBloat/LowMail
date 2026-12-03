@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { Button, FormSection, SegmentedControl, Select, SettingItem, Switch, toast } from "@codeatlasdev/ui";
-	import { BookOpen, Filter, Folder, Info, PenLine, Plane, Settings, UserRound, Users } from "@lucide/svelte";
 	import { desktop, isDesktop, isMobile } from "../../api";
 	import { app } from "../../state/app.svelte";
+	import { SETTINGS_ICONS, settingsSectionLabel, settingsSections } from "../../navigation";
 	import { updates } from "../../state/updates.svelte";
 	import { errorText, t } from "../../i18n/index.svelte";
 	import { requestNotificationPermission } from "../../notify";
@@ -13,22 +13,9 @@
 	import VacationSettings from "./VacationSettings.svelte";
 	import AccountsSettings from "./AccountsSettings.svelte";
 
-	type Section = "general" | "reading" | "composing" | "identities" | "folders" | "filters" | "vacation" | "accounts" | "about";
-	let section = $state<Section>("general");
-
-	const sections = $derived(
-		[
-			{ id: "general", label: t("settings.general"), icon: Settings },
-			{ id: "reading", label: t("settings.reading"), icon: BookOpen },
-			{ id: "composing", label: t("settings.composing"), icon: PenLine },
-			{ id: "identities", label: t("settings.identities"), icon: UserRound },
-			{ id: "folders", label: t("settings.folders"), icon: Folder },
-			app.account?.filters && { id: "filters", label: t("settings.filters"), icon: Filter },
-			app.account?.filters && { id: "vacation", label: t("settings.vacation"), icon: Plane },
-			isDesktop && { id: "accounts", label: t("settings.accounts"), icon: Users },
-			{ id: "about", label: t("settings.about"), icon: Info },
-		].filter(Boolean) as { id: Section; label: string; icon: typeof Settings }[],
-	);
+	const sections = $derived(settingsSections().map((id) => ({ id, label: settingsSectionLabel(id), icon: SETTINGS_ICONS[id] })));
+	// The section a command chose may not exist for this account (no filters).
+	const section = $derived(sections.some((x) => x.id === app.settingsSection) ? app.settingsSection : "general");
 
 	const s = $derived(app.settings);
 
@@ -68,7 +55,7 @@
 	<nav class="lm-settings__nav" aria-label={t("nav.settings")}>
 		<div class="lm-bar"><span class="lm-bar__title">{t("nav.settings")}</span></div>
 		{#each sections as item (item.id)}
-			<button type="button" class:active={section === item.id} aria-current={section === item.id ? "page" : undefined} onclick={() => (section = item.id)}>
+			<button type="button" class:active={section === item.id} aria-current={section === item.id ? "page" : undefined} onclick={() => (app.settingsSection = item.id)}>
 				<item.icon size={16} />
 				{item.label}
 			</button>

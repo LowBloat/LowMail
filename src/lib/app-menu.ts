@@ -3,6 +3,15 @@
 
 export const IS_MAC = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 
+type ModKeyEvent = Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "key">;
+
+/** Ctrl+`key` on Windows and Linux, Command+`key` on macOS. Ctrl stays free on
+ * macOS, where text fields use it (Ctrl+K deletes to the end of the line). */
+export function isModKey(e: ModKeyEvent, key: string, mac = IS_MAC): boolean {
+	const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+	return mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === key;
+}
+
 export interface MenuItem {
 	label: string;
 	/** Written for Windows ("Ctrl+T") and shown in the platform's notation. The

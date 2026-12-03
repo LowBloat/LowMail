@@ -73,6 +73,8 @@ class MailState {
 	messageError = $state<string | null>(null);
 	/** Remote images allowed for this message by a click. */
 	allowRemote = $state(false);
+	/** Raw source of the open message, while its dialog is shown. */
+	source = $state<string | null>(null);
 	private messageToken = 0;
 	private markTimer: ReturnType<typeof setTimeout> | undefined;
 	private stopEvents: (() => void) | null = null;
@@ -355,6 +357,7 @@ class MailState {
 		this.messageError = null;
 		this.messageLoading = false;
 		this.allowRemote = false;
+		this.source = null;
 	}
 
 	private trustsSender(m: { from: { email: string }[] }) {
@@ -427,6 +430,18 @@ class MailState {
 			}
 		}
 		void this.openMessage(this.open, true);
+	}
+
+	/** Shows the raw message (headers and MIME parts) of the open message. */
+	async viewSource() {
+		const m = this.message;
+		if (!m) return;
+		try {
+			const res = await call<{ source: string }>("messages.source", { folder: m.folder, uid: m.uid });
+			if (this.message === m) this.source = res.source;
+		} catch (e) {
+			toast.error(errorText(e));
+		}
 	}
 
 	async sendReceipt() {

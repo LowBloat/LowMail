@@ -6,20 +6,23 @@
 <script lang="ts">
 	import { onDestroy } from "svelte";
 	import { Avatar, DropdownMenu, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, Tooltip } from "@codeatlasdev/ui";
-	import { ArrowUpCircle, Check, LogOut, Mail, Plus, Settings, SquarePen, UserRound, WifiOff } from "@lucide/svelte";
+	import { ArrowUpCircle, Check, Command, LogOut, Mail, Plus, Settings, SquarePen, UserRound, WifiOff } from "@lucide/svelte";
 	import { isDesktop } from "../api";
 	import { app, type View } from "../state/app.svelte";
 	import { compose } from "../state/compose.svelte";
 	import { updates } from "../state/updates.svelte";
 	import { mail } from "../state/mail.svelte";
-	import { errorText, t } from "../i18n/index.svelte";
+	import { palette } from "../state/palette.svelte";
+	import { t } from "../i18n/index.svelte";
 	import { initials } from "../format";
-	import { handleShortcut } from "../shortcuts";
-	import { toast } from "@codeatlasdev/ui";
+	import { IS_MAC, shortcutLabel } from "../app-menu";
+	import { go, switchAccount } from "../navigation";
+	import { handleShortcut, isPaletteKey, keepsCtrlK, modalOpen } from "../shortcuts";
 	import MailView from "./mail/MailView.svelte";
 	import ContactsView from "./contacts/ContactsView.svelte";
 	import SettingsView from "./settings/SettingsView.svelte";
 	import ShortcutsDialog from "./ShortcutsDialog.svelte";
+	import Palette from "./palette/Palette.svelte";
 
 	let showShortcuts = $state(false);
 
@@ -29,23 +32,16 @@
 		{ view: "settings", label: t("nav.settings"), icon: Settings },
 	]);
 
-	function go(view: View) {
-		app.view = view;
-		if (view !== "mail") compose.hide();
-	}
-
-	async function switchAccount(id: string) {
-		if (id === app.account?.id) return;
-		if (compose.active && !(await compose.closeAsking())) return;
-		mail.stop();
-		try {
-			await app.openAccount(id);
-		} catch (e) {
-			toast.error(errorText(e));
-		}
-	}
+	const paletteLabel = $derived(`${t("palette.open")} (${shortcutLabel("Ctrl+K")})`);
 
 	function onKeydown(e: KeyboardEvent) {
+		if (isPaletteKey(e)) {
+			// Text fields and the editor keep Ctrl+K; another dialog keeps the keyboard.
+			if (e.defaultPrevented || keepsCtrlK(e.target) || (!palette.open && modalOpen())) return;
+			e.preventDefault();
+			palette.toggle();
+			return;
+		}
 		if (e.key === "?" && !isTyping(e)) {
 			e.preventDefault();
 			showShortcuts = true;
@@ -95,6 +91,11 @@
 		<Tooltip content={`${t("action.compose")} (C)`} side="right">
 			<button type="button" class="lm-rail__compose" aria-label={t("action.compose")} onclick={() => (compose.active ? compose.show() : compose.open("new"))}>
 				<SquarePen size={18} />
+			</button>
+		</Tooltip>
+		<Tooltip content={paletteLabel} side="right">
+			<button type="button" class="lm-rail__item" aria-label={t("palette.open")} aria-keyshortcuts={IS_MAC ? "Meta+K" : "Control+K"} onclick={() => palette.show()}>
+				<Command size={18} />
 			</button>
 		</Tooltip>
 		{#each items as item (item.view)}
@@ -148,6 +149,9 @@
 				</DropdownMenuItem>
 			{/if}
 			<DropdownMenuSeparator />
+			<!-- After the menu closed and gave the focus back to its trigger (still in
+			     this tap), so the keyboard primed by `show` keeps the focus on phones. -->
+			<DropdownMenuItem onclick={() => queueMicrotask(() => palette.show())}>{t("palette.open")}</DropdownMenuItem>
 			<DropdownMenuItem onclick={() => (showShortcuts = true)}>{t("shortcuts.title")}</DropdownMenuItem>
 			{#if !isDesktop}
 				<DropdownMenuItem onclick={() => app.signOut()}>
@@ -170,6 +174,7 @@
 </div>
 
 <ShortcutsDialog bind:open={showShortcuts} />
+<Palette />
 
 <style>
 	.lm-shell {

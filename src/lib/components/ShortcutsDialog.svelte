@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Dialog } from "@codeatlasdev/ui";
 	import { SHORTCUTS } from "../shortcuts";
+	import { shortcutLabel } from "../app-menu";
 	import { t } from "../i18n/index.svelte";
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();
@@ -10,7 +11,7 @@
 	<dl class="lm-keys">
 		{#each SHORTCUTS as s (s.label)}
 			<dt>
-				{#each s.keys as key, i (key)}{#if i > 0}<span class="lm-hint"> / </span>{/if}<kbd>{key}</kbd>{/each}
+				{#each s.keys as key, i (key)}{#if i > 0}<span class="lm-hint"> / </span>{/if}<kbd>{shortcutLabel(key)}</kbd>{/each}
 			</dt>
 			<dd>{t(s.label)}</dd>
 		{/each}
