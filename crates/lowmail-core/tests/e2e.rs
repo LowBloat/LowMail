@@ -1137,3 +1137,90 @@ async fn failed_send_is_saved_in_drafts_when_possible() {
     assert_eq!(back.draft_ref.as_ref().map(|r| r.uid), Some(copy.uid));
     assert_eq!(back.to.len(), 101);
 }
+
+/// The conversation of `uid` among `threads`.
+fn conversation_of(threads: &[Vec<u32>], uid: u32) -> Vec<u32> {
+    threads.iter().find(|t| t.contains(&uid)).cloned().unwrap_or_else(|| panic!("{uid} is in a conversation"))
+}
+
+#[tokio::test]
+async fn conversations_in_the_list() {
+    let (server, c) = setup().await;
+    // The same account grouped in the engine, without the server's THREAD.
+    let engine =
+        MailClient::connect(account(&server, "alice@lowmail.test"), "alice".into(), Arc::new(Store::memory().unwrap()), "x".into(), 2)
+            .await
+            .unwrap();
+    engine.disable_server_threads_for_tests();
+    let (sort, all) = (Sort::default(), Filter::default());
+
+    let flat = c.list("INBOX", 0, 500, &sort, &all).await.unwrap();
+    assert!(flat.threads.is_none());
+    let pos = |u: u32| flat.uids.iter().position(|x| *x == u).unwrap();
+    // The seeded thread: four messages linked by References.
+    let mut migration: Vec<u32> = flat.items.iter().filter(|m| m.subject.contains("Migração do servidor")).map(|m| m.uid).collect();
+    assert_eq!(migration.len(), 4);
+    migration.sort_by_key(|&u| pos(u));
+
+    for client in [&c, &engine] {
+        let page = client.list_conversations("INBOX", 0, 500, &sort, &all).await.unwrap();
+        let threads = page.threads.clone().expect("grouped");
+        // Every message once; `uids` is the conversations one after another.
+        assert_eq!(page.uids, threads.concat());
+        assert_eq!(page.total, flat.total);
+        let mut sorted = page.uids.clone();
+        sorted.sort_unstable();
+        let mut expected = flat.uids.clone();
+        expected.sort_unstable();
+        assert_eq!(sorted, expected);
+        // In list order: a conversation where its newest message is, its messages newest first.
+        assert!(threads.windows(2).all(|w| pos(w[0][0]) < pos(w[1][0])));
+        assert!(threads.iter().all(|t| t.windows(2).all(|w| pos(w[0]) < pos(w[1]))));
+        assert_eq!(conversation_of(&threads, migration[0]), migration);
+        assert!(threads.len() < flat.uids.len());
+        // The first page's summaries follow the grouped order.
+        assert_eq!(page.items.iter().map(|m| m.uid).collect::<Vec<_>>(), page.uids[..page.items.len()]);
+    }
+
+    // New mail joins its conversation: the cache sees the new UID.
+    let reply = format!(
+        "From: Carlos Pereira <carlos.pereira@acme.com.br>\r\nTo: alice@lowmail.test\r\nSubject: Re: Migração do servidor de e-mail\r\nDate: {}\r\nMessage-ID: <migracao-late@acme.com.br>\r\nIn-Reply-To: <migracao-4.seed@acme.com.br>\r\nReferences: <migracao-1.seed@acme.com.br> <migracao-4.seed@acme.com.br>\r\n\r\nMais uma coisa.\r\n",
+        chrono::Utc::now().to_rfc2822()
+    );
+    let late = server.deliver("alice@lowmail.test", "INBOX", reply.as_bytes(), &[]);
+    // A reply from a client that sends no references: joins by subject (engine fallback; RFC 5256 on the server).
+    let orphan = format!(
+        "From: Mariana Costa <mariana.costa@acme.com.br>\r\nTo: alice@lowmail.test\r\nSubject: RE: Migração do servidor de e-mail\r\nDate: {}\r\nMessage-ID: <migracao-orphan@acme.com.br>\r\n\r\nEsqueci de responder.\r\n",
+        chrono::Utc::now().to_rfc2822()
+    );
+    let orphan = server.deliver("alice@lowmail.test", "INBOX", orphan.as_bytes(), &[]);
+    for client in [&c, &engine] {
+        let threads = client.list_conversations("INBOX", 0, 50, &sort, &all).await.unwrap().threads.unwrap();
+        let conv = conversation_of(&threads, migration[0]);
+        assert!(conv.contains(&late) && conv.contains(&orphan), "{conv:?}");
+        assert_eq!(conv.len(), 6);
+        assert_eq!(threads[0], conv, "the newest conversation comes first");
+    }
+
+    // A search is grouped among its results.
+    let unread = Filter { unread: true, ..Default::default() };
+    let page = c.list_conversations("INBOX", 0, 500, &sort, &unread).await.unwrap();
+    let ids: std::collections::HashSet<u32> = page.uids.iter().copied().collect();
+    let all_unread = c.list("INBOX", 0, 500, &sort, &unread).await.unwrap();
+    assert_eq!(ids, all_unread.uids.iter().copied().collect());
+    assert!(conversation_of(page.threads.as_ref().unwrap(), late).iter().all(|u| ids.contains(u)));
+
+    // Through the RPC, and every folder at once: Alice's reply in Sent joins too.
+    let res = dispatch(&c, "messages.list", json!({ "folder": "INBOX", "group": true, "limit": 5 })).await.unwrap();
+    assert!(res["threads"].is_array() && res["uids"].as_array().unwrap().len() as u64 == res["total"].as_u64().unwrap());
+    let res = dispatch(&c, "messages.list", json!({ "folder": "INBOX", "limit": 5 })).await.unwrap();
+    assert!(res.get("threads").is_none());
+    let res = dispatch(&c, "messages.searchAll", json!({ "filter": { "text": "Migração do servidor" }, "group": true })).await.unwrap();
+    let items = res["items"].as_array().unwrap();
+    let threads: Vec<Vec<usize>> = serde_json::from_value(res["threads"].clone()).unwrap();
+    assert_eq!(threads.concat().len(), items.len());
+    let folders: std::collections::HashSet<&str> = threads[0].iter().map(|&i| items[i]["folder"].as_str().unwrap()).collect();
+    assert!(folders.contains("INBOX") && folders.contains("Sent"), "{folders:?}");
+    let plain = dispatch(&c, "messages.searchAll", json!({ "filter": { "text": "Migração do servidor" } })).await.unwrap();
+    assert!(plain.is_array());
+}

@@ -11,6 +11,7 @@ use super::{Conn, quote, uid_set};
 use crate::error::{Error, Result};
 use crate::mime;
 use crate::model::{Filter, Flags, MessageSummary, Sort, SortField};
+use crate::threads::{self, Links};
 
 /// Header fields the list needs; the rest of the message stays on the server.
 const LIST_HEADERS: &str = "DATE FROM TO CC SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES X-PRIORITY IMPORTANCE PRIORITY LIST-UNSUBSCRIBE";
@@ -18,6 +19,16 @@ const LIST_HEADERS: &str = "DATE FROM TO CC SUBJECT MESSAGE-ID IN-REPLY-TO REFER
 const CHUNK: usize = 500;
 /// Most messages whose BODYSTRUCTURE one `has:attachment` search checks.
 const MAX_CHECKS: usize = 10_000;
+/// What conversations need of a message.
+const THREAD_QUERY: &str = "(UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (DATE SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES)])";
+/// Largest `THREAD` answer read (a folder of a million messages fits).
+const MAX_THREAD_ANSWER: usize = 64 << 20;
+
+/// The size of the literal announced at the end of a response line (`{12}`).
+fn literal_size(line: &str) -> usize {
+    let Some(open) = line.strip_suffix('}').and_then(|l| l.rfind('{').map(|i| &l[i + 1..])) else { return 0 };
+    open.trim_end_matches('+').parse().unwrap_or(0)
+}
 
 /// What decides whether a message matches a query with `has:attachment`.
 #[derive(Debug, Clone, Copy)]
@@ -443,6 +454,105 @@ impl Conn {
         })
         .await?;
         Ok(uids)
+    }
+
+    /// Every UID of the selected folder.
+    pub async fn all_uids(&mut self) -> Result<Vec<u32>> {
+        if self.selected.as_ref().is_some_and(|s| s.exists == 0) {
+            return Ok(Vec::new());
+        }
+        self.raw_search("ALL", false).await
+    }
+
+    /// What threading needs of `uids` (ids, subject, date), fetched in
+    /// batches of [`CHUNK`].
+    pub async fn thread_links(&mut self, uids: &[u32]) -> Result<Vec<(u32, Links)>> {
+        let mut out = Vec::with_capacity(uids.len());
+        for chunk in uids.chunks(CHUNK) {
+            let fetches: Vec<_> = self.session.uid_fetch(uid_set(chunk), THREAD_QUERY).await?.try_collect().await?;
+            for fetch in &fetches {
+                let Some(uid) = fetch.uid else { continue };
+                let internal = fetch.internal_date().map(|d| d.timestamp_millis());
+                let s = mime::summary_from_headers(fetch.header().unwrap_or_default(), "", uid, 0, internal, Flags::default(), false);
+                out.push((uid, Links::of(&s)));
+            }
+        }
+        self.drain_unsolicited();
+        Ok(out)
+    }
+
+    /// `UID THREAD REFERENCES UTF-8 ALL` (RFC 5256): the UIDs of each
+    /// top-level thread of the selected folder.
+    ///
+    /// async-imap cannot parse `* THREAD` (its parser would fail and leave
+    /// the connection unusable), so the answer is read here from the stream
+    /// itself, up to the command's tagged completion. Nothing else is in
+    /// flight on the connection at that moment.
+    pub async fn thread_references(&mut self) -> Result<Vec<Vec<u32>>> {
+        use tokio::io::AsyncReadExt;
+        let tag = self.session.run_command("UID THREAD REFERENCES UTF-8 ALL").await?.0;
+        let done = format!("{tag} ");
+        let mut threads: Option<Vec<Vec<u32>>> = None;
+        let mut buf: Vec<u8> = Vec::new();
+        let mut chunk = vec![0u8; 64 * 1024];
+        // Bytes of a literal still to skip (`{n}` at the end of a line).
+        let mut skip = 0usize;
+        let mut total = 0usize;
+        // Where the search for the end of the line goes on (a long line comes
+        // in many reads).
+        let mut scanned = 0usize;
+        loop {
+            let n = self.session.get_mut().read(&mut chunk).await?;
+            if n == 0 {
+                return Err(Error::new(crate::error::ErrorKind::Network, "The server closed the connection."));
+            }
+            total += n;
+            if total > MAX_THREAD_ANSWER {
+                return Err(Error::new(crate::error::ErrorKind::Network, "The server's thread list is too large."));
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            loop {
+                if skip > 0 {
+                    let take = skip.min(buf.len());
+                    buf.drain(..take);
+                    skip -= take;
+                    scanned = 0;
+                    if skip > 0 {
+                        break;
+                    }
+                }
+                let from = scanned.saturating_sub(1);
+                let Some(end) = buf[from..].windows(2).position(|w| w == b"\r\n").map(|i| i + from) else {
+                    scanned = buf.len();
+                    break;
+                };
+                let line = String::from_utf8_lossy(&buf[..end]).into_owned();
+                buf.drain(..end + 2);
+                scanned = 0;
+                if let Some(rest) = line.strip_prefix(&done) {
+                    let status = rest.split(' ').next().unwrap_or("").to_ascii_uppercase();
+                    if status != "OK" {
+                        return Err(Error::server("The server refused the operation.").with_detail(rest.to_string()));
+                    }
+                    return threads.ok_or_else(|| Error::server("The server sent no thread list."));
+                }
+                if let Some(list) = line.strip_prefix("* THREAD") {
+                    threads =
+                        Some(threads::parse_thread_response(list).ok_or_else(|| Error::server("The server's thread list is not valid."))?);
+                } else if let Some(sel) = self.selected.as_mut() {
+                    // Changes the server reports meanwhile keep the count right.
+                    let words: Vec<&str> = line.split(' ').collect();
+                    if let ["*", n, kind, ..] = words.as_slice() {
+                        match kind.to_ascii_uppercase().as_str() {
+                            "EXISTS" => sel.exists = n.parse().unwrap_or(sel.exists),
+                            "EXPUNGE" => sel.exists = sel.exists.saturating_sub(1),
+                            _ => {}
+                        }
+                    }
+                }
+                skip = literal_size(&line);
+            }
+        }
     }
 
     /// UID of the message with `message_id` in the selected folder.

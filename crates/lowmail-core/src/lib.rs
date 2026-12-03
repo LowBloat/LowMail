@@ -15,6 +15,7 @@ pub mod service;
 pub mod sieve;
 pub mod smtp;
 pub mod store;
+pub mod threads;
 pub mod trust;
 pub mod unsubscribe;
 pub mod utf7;
