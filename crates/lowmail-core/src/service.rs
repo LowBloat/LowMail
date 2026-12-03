@@ -2,8 +2,8 @@
 //! IMAP pool, SMTP, ManageSieve and the local store.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -14,7 +14,9 @@ use crate::compose::{self, DraftMeta, QuoteStyle, ResolvedAttachment};
 use crate::error::{Error, ErrorKind, Result};
 use crate::imap::{FolderList, Pool};
 use crate::mime::{self, ReadOptions};
+pub use crate::model::SendResult;
 use crate::model::*;
+use crate::outbox::{self, Failure, Outbox};
 use crate::sanitize;
 use crate::sieve;
 use crate::smtp;
@@ -122,16 +124,6 @@ pub struct Moved {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SendResult {
-    pub message_id: String,
-    /// A copy was saved in Sent.
-    pub saved: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct AccountInfo {
     pub id: String,
     pub email: String,
@@ -151,6 +143,8 @@ pub struct MailClient {
     stop_watch: Mutex<Option<watch::Sender<bool>>>,
     /// Engine tests only: one-click unsubscribe may reach local servers.
     unsubscribe_local: AtomicBool,
+    /// Messages held before sending ("undo send").
+    outbox: Outbox,
 }
 
 impl MailClient {
@@ -165,16 +159,29 @@ impl MailClient {
         let pool = Pool::new(account, password, pool_size);
         drop(pool.get().await?);
         let (events, _) = broadcast::channel(64);
-        Ok(Arc::new(MailClient {
-            owner,
-            pool,
-            store,
-            cache: Mutex::new(RawCache::default()),
-            uploads: Mutex::new(HashMap::new()),
-            folders: Mutex::new(None),
-            events,
-            stop_watch: Mutex::new(None),
-            unsubscribe_local: AtomicBool::new(false),
+        Ok(Arc::new_cyclic(|me: &Weak<MailClient>| {
+            let me = me.clone();
+            let deliver = outbox::deliver(move |draft, save_copy| {
+                let me = me.clone();
+                async move {
+                    match me.upgrade() {
+                        Some(client) => client.deliver_held(draft, save_copy).await,
+                        None => Err(Failure { error: Error::new(ErrorKind::SessionExpired, "The account was closed."), rescued: None }),
+                    }
+                }
+            });
+            MailClient {
+                owner,
+                pool,
+                store,
+                cache: Mutex::new(RawCache::default()),
+                uploads: Mutex::new(HashMap::new()),
+                folders: Mutex::new(None),
+                outbox: Outbox::new(deliver, events.clone()),
+                events,
+                stop_watch: Mutex::new(None),
+                unsubscribe_local: AtomicBool::new(false),
+            }
         }))
     }
 
@@ -224,7 +231,9 @@ impl MailClient {
         tokio::spawn(crate::imap::watch::run(Arc::downgrade(self), rx));
     }
 
+    /// Signs out: held messages go out first, then the connections close.
     pub async fn close(&self) {
+        self.outbox.close().await;
         if let Some(tx) = self.stop_watch.lock().take() {
             let _ = tx.send(true);
         }
@@ -825,8 +834,10 @@ impl MailClient {
         self.delete_messages(&draft_ref.folder, &[draft_ref.uid], true).await.map(|_| ())
     }
 
-    pub async fn send(&self, mut draft: Draft, save_copy: bool) -> Result<SendResult> {
-        let (from, identity) = self.sender(&draft)?;
+    /// The sender and envelope recipients of `draft`, after adding the
+    /// identity's automatic Bcc and Reply-To; checks every address.
+    fn envelope(&self, draft: &mut Draft) -> Result<(Address, Vec<String>)> {
+        let (from, identity) = self.sender(draft)?;
         if let Some(i) = &identity {
             if let Some(bcc) = i.bcc.as_ref().map(|b| b.trim()).filter(|b| !b.is_empty())
                 && !draft.bcc.iter().any(|a| a.email.eq_ignore_ascii_case(bcc))
@@ -839,7 +850,7 @@ impl MailClient {
                 draft.reply_to.push(Address::new(None, rt));
             }
         }
-        let recipients = compose::envelope_recipients(&draft);
+        let recipients = compose::envelope_recipients(draft);
         if recipients.is_empty() {
             return Err(Error::invalid("Add at least one recipient."));
         }
@@ -847,6 +858,75 @@ impl MailClient {
             compose::validate_address(r)?;
         }
         compose::validate_address(&from.email)?;
+        Ok((from, recipients))
+    }
+
+    /// Holds a message in the outbox until `send_at` (milliseconds since the
+    /// epoch), then sends it like `send`. Checked now, so a message that
+    /// cannot go out is refused at once rather than when the timer fires.
+    pub fn send_later(&self, draft: Draft, save_copy: bool, send_at: i64) -> Result<OutboxItem> {
+        self.envelope(&mut draft.clone())?;
+        for a in &draft.attachments {
+            if let AttachmentSource::Upload { id } = &a.source
+                && self.upload_bytes(id).is_none()
+            {
+                return Err(Error::not_found(format!("The attached file \"{}\" expired. Attach it again.", a.filename)));
+            }
+        }
+        self.outbox.hold(draft, save_copy, send_at)
+    }
+
+    /// Takes a held message back, exactly as it was handed in (or as saved
+    /// in Drafts after a failure), so the editor can reopen it.
+    pub fn cancel_send(&self, id: &str) -> Result<Draft> {
+        self.outbox.cancel(id)
+    }
+
+    pub fn outbox(&self) -> Vec<OutboxItem> {
+        self.outbox.list()
+    }
+
+    /// Held messages that have not gone out yet.
+    pub fn pending_sends(&self) -> usize {
+        self.outbox.pending()
+    }
+
+    /// Forgets a failed message the user has seen.
+    pub fn dismiss_send(&self, id: &str) -> Result<()> {
+        self.outbox.dismiss(id)
+    }
+
+    /// Sends every held message now (quitting the app, installing an update).
+    pub async fn flush_outbox(&self) {
+        self.outbox.flush().await;
+    }
+
+    /// Stops (`false`) or starts again accepting messages to hold; while
+    /// stopped, `send_later` is refused and nothing new waits.
+    pub fn set_outbox_open(&self, open: bool) {
+        self.outbox.set_open(open);
+    }
+
+    /// The outbox's delivery: `send`, and when that fails, a copy in Drafts
+    /// so the message is not lost even if nobody reopens it.
+    async fn deliver_held(&self, draft: Draft, save_copy: bool) -> outbox::Delivered {
+        match self.send(draft.clone(), save_copy).await {
+            Ok(result) => Ok(result),
+            Err(error) => {
+                let rescued = match self.save_draft(draft).await {
+                    Ok(saved) => Some(Box::new(saved)),
+                    Err(e) => {
+                        tracing::warn!("unsent message not saved in Drafts: {}", e.detail.unwrap_or(e.message));
+                        None
+                    }
+                };
+                Err(Failure { error, rescued })
+            }
+        }
+    }
+
+    pub async fn send(&self, mut draft: Draft, save_copy: bool) -> Result<SendResult> {
+        let (from, recipients) = self.envelope(&mut draft)?;
         let files = self.resolve_attachments(&draft.attachments).await?;
         let outgoing = compose::build(&draft, &from, &files, false, None)?;
         draft.message_id = Some(outgoing.message_id.clone());
@@ -1103,6 +1183,9 @@ mod send_check {
             let _ = c.prepare(ComposeMode::Reply, None, true, &QuoteStyle::default()).await;
             let _ = c.save_draft(Draft::default()).await;
             let _ = c.send(Draft::default(), true).await;
+            let _ = c.deliver_held(Draft::default(), true).await;
+            c.flush_outbox().await;
+            c.close().await;
             let _ = c.send_receipt("INBOX", 1).await;
             let _ = c.unsubscribe("INBOX", 1, None, true).await;
             let _ = c.delete_folder("x").await;

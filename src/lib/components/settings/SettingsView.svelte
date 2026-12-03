@@ -4,6 +4,7 @@
 	import { app } from "../../state/app.svelte";
 	import { SETTINGS_ICONS, settingsSectionLabel, settingsSections } from "../../navigation";
 	import { updates } from "../../state/updates.svelte";
+	import { UNDO_SEND_CHOICES } from "../../state/outbox.svelte";
 	import { errorText, t } from "../../i18n/index.svelte";
 	import { requestNotificationPermission } from "../../notify";
 	import type { DesktopSettings, Settings as S } from "../../types";
@@ -139,6 +140,14 @@
 					</SettingItem>
 					<SettingItem label={t("settings.saveSent")} description={t("settings.saveSent.hint")}>
 						<Switch checked={s.saveSent} aria-label={t("settings.saveSent")} onchange={(v) => set("saveSent", v)} />
+					</SettingItem>
+					<SettingItem label={t("settings.undoSend")} description={t("settings.undoSend.hint")}>
+						<Select
+							size="sm"
+							value={String(s.undoSendSeconds)}
+							options={UNDO_SEND_CHOICES.map((n) => ({ value: String(n), label: n === 0 ? t("settings.undoSend.off") : t("settings.undoSend.seconds", { n }) }))}
+							onchange={(v) => set("undoSendSeconds", Number(v))}
+						/>
 					</SettingItem>
 					<SettingItem label={t("settings.autosave")}>
 						<Select size="sm" value={String(s.autosaveSeconds)} options={opts([["30", t("settings.autosave.every", { n: 30 })], ["60", t("settings.autosave.every", { n: 60 })], ["300", t("settings.autosave.every", { n: 300 })], ["0", t("settings.autosave.off")]])} onchange={(v) => set("autosaveSeconds", Number(v))} />

@@ -72,17 +72,26 @@ impl Sessions {
         }
     }
 
-    /// Ends idle sessions; runs every minute.
+    /// Ends idle sessions; runs every minute. They close together, so one
+    /// slow flush of held messages does not hold the others back.
     pub async fn reap(&self, idle: Duration) {
         let expired: Vec<Arc<Session>> = {
             let mut map = self.map.write();
             let ids: Vec<String> = map.iter().filter(|(_, s)| s.last_seen.lock().elapsed() > idle).map(|(k, _)| k.clone()).collect();
             ids.iter().filter_map(|id| map.remove(id)).collect()
         };
-        for s in expired {
+        futures::future::join_all(expired.iter().map(|s| {
             tracing::info!(user = %s.email, "session expired");
-            s.client.close().await;
-        }
+            s.client.close()
+        }))
+        .await;
+    }
+
+    /// Ends every session (the server is stopping). Closing a mail client
+    /// sends the messages it still holds, so none is lost.
+    pub async fn close_all(&self) {
+        let all: Vec<Arc<Session>> = self.map.write().drain().map(|(_, s)| s).collect();
+        futures::future::join_all(all.iter().map(|s| s.client.close())).await;
     }
 
     pub fn count(&self) -> usize {

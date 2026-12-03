@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS: Settings = {
 	replyOnTop: true,
 	saveSent: true,
 	autosaveSeconds: 60,
+	undoSendSeconds: 10,
 	confirmPermanentDelete: true,
 	readReceipts: "ask",
 	notifications: true,

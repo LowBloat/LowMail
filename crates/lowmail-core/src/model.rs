@@ -672,6 +672,47 @@ pub struct Upload {
     pub size: u64,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendResult {
+    pub message_id: String,
+    /// A copy was saved in Sent.
+    pub saved: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OutboxStatus {
+    /// Held until `send_at`; it can still be taken back.
+    Waiting,
+    /// On its way to the SMTP server.
+    Sending,
+    /// Sending failed; the message waits to be reopened.
+    Failed,
+}
+
+/// A message in the outbox (see `outbox.rs`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutboxItem {
+    pub id: String,
+    /// When it goes out, in milliseconds since the epoch.
+    pub send_at: i64,
+    /// Milliseconds left until `send_at` when this was written, so a page
+    /// whose clock differs from the engine's can still count down.
+    pub wait_ms: u64,
+    pub status: OutboxStatus,
+    pub subject: String,
+    /// Every recipient (To, Cc and Bcc).
+    pub recipients: Vec<Address>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<crate::error::Error>,
+    /// After a failure: a copy was saved in Drafts.
+    pub saved_in_drafts: bool,
+}
+
 /// Something the UI should react to without asking.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -684,6 +725,13 @@ pub enum MailEvent {
     Counts { folders: Vec<FolderCount> },
     /// The connection to the server was lost or came back.
     Connection { online: bool },
+    /// A message held in the outbox was sent.
+    OutboxSent { id: String, subject: String, result: SendResult },
+    /// A message held in the outbox could not be sent. It stays there
+    /// (`messages.cancelSend` hands it back) and, when `saved_in_drafts`, a
+    /// copy waits in Drafts too.
+    #[serde(rename_all = "camelCase")]
+    OutboxFailed { id: String, subject: String, error: crate::error::Error, saved_in_drafts: bool },
 }
 
 #[derive(Debug, Clone, Serialize)]

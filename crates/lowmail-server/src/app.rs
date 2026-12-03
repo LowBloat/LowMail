@@ -3,6 +3,7 @@
 use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -40,6 +41,32 @@ pub struct AppState {
     pub store: Arc<Store>,
     pub sessions: Sessions,
     pub limiter: LoginLimiter,
+    /// The server is stopping: sign-ins are refused.
+    pub stopping: AtomicBool,
+    /// Becomes true once the sessions are closed: event streams end.
+    pub stopped: tokio::sync::watch::Sender<bool>,
+}
+
+impl AppState {
+    pub fn new(config: Config, store: Arc<Store>) -> Self {
+        AppState {
+            config,
+            store,
+            sessions: Sessions::default(),
+            limiter: LoginLimiter::default(),
+            stopping: AtomicBool::new(false),
+            stopped: tokio::sync::watch::channel(false).0,
+        }
+    }
+
+    /// Ends every session, which sends the messages held for "undo send",
+    /// then ends the event streams so the server can finish its graceful
+    /// shutdown (an open stream would otherwise keep it waiting for ever).
+    pub async fn shutdown(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        self.sessions.close_all().await;
+        self.stopped.send_replace(true);
+    }
 }
 
 pub type Shared = Arc<AppState>;
@@ -169,6 +196,9 @@ async fn login(
     jar: CookieJar,
     Json(body): Json<LoginBody>,
 ) -> ApiResult<(CookieJar, Json<Value>)> {
+    if state.stopping.load(Ordering::SeqCst) {
+        return Err(Error::new(ErrorKind::Network, "The server is restarting. Try again in a moment.").into());
+    }
     let email = state.config.normalize_login(&body.email).map_err(Error::invalid)?;
     let ip = client_ip(&state, addr, &headers);
     if state.limiter.blocked(ip, &email) {
@@ -232,6 +262,25 @@ async fn events(State(state): State<Shared>, jar: CookieJar) -> ApiResult<Sse<im
         shared.sessions.touch(&id);
         Event::default().comment("ping")
     });
+    // The stream ends when the server stops, after the sessions closed. The
+    // mail events end when the closed client goes away, or a moment after
+    // the stop, so the outcome of held messages sent on the way out still
+    // gets through.
+    let stopped = {
+        let mut stopped = state.stopped.subscribe();
+        async move {
+            let _ = stopped.wait_for(|s| *s).await;
+        }
+    };
+    let mail_stopped = {
+        let mut stopped = state.stopped.subscribe();
+        async move {
+            let _ = stopped.wait_for(|s| *s).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    };
+    let mail = futures::StreamExt::take_until(mail, mail_stopped);
+    let alive = futures::StreamExt::take_until(alive, stopped);
     let stream = mail.merge(alive).map(Ok::<_, Infallible>);
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }

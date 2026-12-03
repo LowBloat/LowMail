@@ -13,6 +13,8 @@ services:
     image: lowmail:0.1.0
     container_name: lowmail
     restart: unless-stopped
+    # Time to send the messages held for "undo send" before the container stops.
+    stop_grace_period: 30s
     ports:
       - "8480:8480"
     volumes:

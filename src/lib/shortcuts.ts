@@ -6,6 +6,7 @@ import { isDesktop } from "./api";
 import { app } from "./state/app.svelte";
 import { compose } from "./state/compose.svelte";
 import { mail, parseKey } from "./state/mail.svelte";
+import { outbox } from "./state/outbox.svelte";
 
 export interface ShortcutHelp {
 	keys: string[];
@@ -34,6 +35,7 @@ export const SHORTCUTS: ShortcutHelp[] = [
 	{ keys: ["Ctrl+A"], label: "shortcuts.selectAll" },
 	{ keys: ["F5"], label: "shortcuts.refresh" },
 	{ keys: ["Ctrl+Enter"], label: "shortcuts.send" },
+	{ keys: ["Z"], label: "shortcuts.undoSend" },
 	{ keys: ["?"], label: "shortcuts.help" },
 	// command-palette
 	{ keys: ["Ctrl+K"], label: "shortcuts.palette" },
@@ -59,6 +61,12 @@ export function source() {
 
 export function handleShortcut(e: KeyboardEvent) {
 	if (e.defaultPrevented || typing(e.target) || modalOpen()) return;
+	// Undo send works on any screen while the snackbar counts down.
+	if (e.key.toLowerCase() === "z" && !e.ctrlKey && !e.metaKey && !e.altKey && outbox.current?.status === "waiting") {
+		e.preventDefault();
+		void outbox.undo();
+		return;
+	}
 	if (app.view !== "mail" || compose.visible) return;
 	const ctrl = e.ctrlKey || e.metaKey;
 	const k = e.key;

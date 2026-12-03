@@ -915,3 +915,225 @@ async fn search_operators_and_saved_searches_over_rpc() {
     dispatch(&c, "searches.delete", json!({ "id": id })).await.unwrap();
     assert_eq!(dispatch(&c, "searches.list", json!({})).await.unwrap(), json!([]));
 }
+
+// ---- outbox (undo send) ----
+
+/// The next outbox event (a minute at most: refused connections are slow on Windows).
+async fn outbox_event(events: &mut tokio::sync::broadcast::Receiver<MailEvent>) -> MailEvent {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            match events.recv().await {
+                Ok(e @ (MailEvent::OutboxSent { .. } | MailEvent::OutboxFailed { .. })) => return e,
+                Ok(_) => continue,
+                Err(e) => panic!("event channel: {e}"),
+            }
+        }
+    })
+    .await
+    .expect("an outbox event")
+}
+
+fn in_ms(ms: i64) -> i64 {
+    lowmail_core::outbox::now_ms() + ms
+}
+
+#[tokio::test]
+async fn held_message_goes_out_after_the_delay_like_a_normal_send() {
+    let (server, c) = setup().await;
+    let page = c.list("INBOX", 0, 5, &Sort::default(), &Filter::default()).await.unwrap();
+    let original = page.items[0].clone();
+    let source = MessageRef { folder: "INBOX".into(), uid: original.uid };
+    let mut draft = c.prepare(ComposeMode::Reply, Some(source), true, &QuoteStyle::default()).await.unwrap();
+    draft.to = vec![Address::new(None, "someone@example.com")];
+    draft.subject = "Segura e envia".into();
+    let saved = c.save_draft(draft).await.unwrap();
+    let outbound_before = server.outbound().len();
+    let mut events = c.subscribe();
+
+    let item = c.send_later(saved, true, in_ms(700)).unwrap();
+    assert_eq!(item.status, OutboxStatus::Waiting);
+    assert_eq!(c.outbox().len(), 1);
+    assert_eq!(c.pending_sends(), 1);
+    assert_eq!(server.outbound().len(), outbound_before, "held, not sent yet");
+
+    match outbox_event(&mut events).await {
+        MailEvent::OutboxSent { id, subject, result } => {
+            assert_eq!(id, item.id);
+            assert_eq!(subject, "Segura e envia");
+            assert!(result.saved, "{:?}", result.warnings);
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    assert!(c.outbox().is_empty());
+    let out = server.outbound();
+    assert_eq!(out.len(), outbound_before + 1);
+    assert!(out.last().unwrap().rcpt.iter().any(|r| r == "someone@example.com"));
+    // Copy in Sent, draft removed, original answered: exactly like `send`.
+    let sent = c.list("Sent", 0, 50, &Sort::default(), &Filter::default()).await.unwrap();
+    assert_eq!(sent.items.iter().filter(|m| m.subject == "Segura e envia").count(), 1);
+    let drafts = c.list("Drafts", 0, 50, &Sort::default(), &Filter::default()).await.unwrap();
+    assert!(drafts.items.iter().all(|m| m.subject != "Segura e envia"));
+    assert!(c.summaries("INBOX", &[original.uid]).await.unwrap()[0].flags.answered);
+}
+
+#[tokio::test]
+async fn cancelled_message_comes_back_intact_and_is_never_sent() {
+    let (server, c) = setup().await;
+    let page = c.list("INBOX", 0, 5, &Sort::default(), &Filter::default()).await.unwrap();
+    let source = MessageRef { folder: "INBOX".into(), uid: page.items[0].uid };
+    let mut draft = c.prepare(ComposeMode::Reply, Some(source.clone()), true, &QuoteStyle::default()).await.unwrap();
+    let identity = c.identities().unwrap()[0].id.clone();
+    draft.identity_id = Some(identity.clone());
+    draft.to = vec![Address::new(Some("Bob".into()), "bob@lowmail.test")];
+    draft.cc = vec![Address::new(None, "carol@example.com")];
+    draft.bcc = vec![Address::new(None, "hidden@example.com")];
+    draft.subject = "Desfazer".into();
+    draft.html = Some("<p>Oi <img src=\"data:image/png;base64,iVBORw0KGgo=\"></p>".into());
+    draft.priority = Priority::High;
+    draft.request_receipt = true;
+    let up = c.add_upload("notas.txt", "text/plain", b"linha".to_vec()).unwrap();
+    draft.attachments.push(DraftAttachment {
+        source: AttachmentSource::Upload { id: up.id.clone() },
+        filename: up.filename.clone(),
+        content_type: up.content_type.clone(),
+        size: up.size,
+        inline: false,
+        content_id: None,
+    });
+    let in_reply_to = draft.in_reply_to.clone();
+    assert!(in_reply_to.is_some());
+    let references = draft.references.clone();
+    let outbound_before = server.outbound().len();
+
+    // Through the RPC, as the UI does.
+    let item = dispatch(&c, "messages.sendLater", json!({ "draft": draft, "saveCopy": true, "delaySeconds": 2 })).await.unwrap();
+    let id = item["id"].as_str().unwrap().to_string();
+    assert_eq!(item["status"], "waiting");
+    assert_eq!(dispatch(&c, "messages.outbox", json!({})).await.unwrap().as_array().unwrap().len(), 1);
+    let back: Draft = serde_json::from_value(dispatch(&c, "messages.cancelSend", json!({ "id": id })).await.unwrap()).unwrap();
+
+    assert_eq!(back.identity_id.as_deref(), Some(identity.as_str()));
+    assert_eq!(back.mode, ComposeMode::Reply);
+    assert_eq!(back.source.as_ref().map(|s| s.uid), Some(source.uid));
+    assert_eq!(back.to, draft.to);
+    assert_eq!(back.cc, draft.cc);
+    assert_eq!(back.bcc, draft.bcc, "the identity's automatic Bcc is not added to the editor");
+    assert_eq!(back.subject, "Desfazer");
+    assert_eq!(back.html, draft.html, "inline images stay in the body");
+    assert_eq!(back.priority, Priority::High);
+    assert!(back.request_receipt);
+    assert_eq!(back.in_reply_to, in_reply_to);
+    assert_eq!(back.references, references);
+    assert_eq!(back.attachments.len(), 1);
+    assert!(c.upload_bytes(&up.id).is_some(), "the attached file is still there");
+
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(server.outbound().len(), outbound_before, "nothing was sent");
+    let sent = c.list("Sent", 0, 50, &Sort::default(), &Filter::default()).await.unwrap();
+    assert!(sent.items.iter().all(|m| m.subject != "Desfazer"));
+    let err = dispatch(&c, "messages.cancelSend", json!({ "id": id })).await.unwrap_err();
+    assert_eq!(err.kind, lowmail_core::ErrorKind::NotFound);
+}
+
+#[tokio::test]
+async fn send_later_refuses_what_cannot_go_out() {
+    let (_server, c) = setup().await;
+    let mut draft = c.prepare(ComposeMode::New, None, true, &QuoteStyle::default()).await.unwrap();
+    assert_eq!(c.send_later(draft.clone(), true, in_ms(5000)).unwrap_err().kind, lowmail_core::ErrorKind::Invalid);
+    draft.to = vec![Address::new(None, "not an address")];
+    assert!(c.send_later(draft.clone(), true, in_ms(5000)).is_err());
+    draft.to = vec![Address::new(None, "bob@lowmail.test")];
+    draft.attachments.push(DraftAttachment {
+        source: AttachmentSource::Upload { id: "gone".into() },
+        filename: "x.txt".into(),
+        content_type: "text/plain".into(),
+        size: 1,
+        inline: false,
+        content_id: None,
+    });
+    assert_eq!(c.send_later(draft, true, in_ms(5000)).unwrap_err().kind, lowmail_core::ErrorKind::NotFound);
+    assert!(c.outbox().is_empty());
+    let err = dispatch(&c, "messages.sendLater", json!({ "draft": { "to": [{ "email": "bob@lowmail.test" }] } })).await.unwrap_err();
+    assert_eq!(err.kind, lowmail_core::ErrorKind::Invalid, "a time is required");
+}
+
+#[tokio::test]
+async fn closing_the_account_sends_held_messages_at_once() {
+    let (server, c) = setup().await;
+    let mut draft = c.prepare(ComposeMode::New, None, true, &QuoteStyle::default()).await.unwrap();
+    draft.to = vec![Address::new(None, "someone@example.com")];
+    draft.subject = "Antes de sair".into();
+    draft.html = Some("<p>Tchau</p>".into());
+    let outbound_before = server.outbound().len();
+    c.send_later(draft, true, in_ms(60_000)).unwrap();
+
+    let started = std::time::Instant::now();
+    c.close().await;
+    assert!(started.elapsed() < Duration::from_secs(30), "did not wait for the timer");
+    assert_eq!(server.outbound().len(), outbound_before + 1);
+    assert!(c.outbox().is_empty());
+
+    let again =
+        MailClient::connect(account(&server, "alice@lowmail.test"), "alice".into(), Arc::new(Store::memory().unwrap()), "x".into(), 1)
+            .await
+            .unwrap();
+    let sent = again.list("Sent", 0, 50, &Sort::default(), &Filter::default()).await.unwrap();
+    assert_eq!(sent.items.iter().filter(|m| m.subject == "Antes de sair").count(), 1);
+}
+
+#[tokio::test]
+async fn failed_send_is_reported_and_the_message_kept() {
+    let (server, c) = setup().await;
+    let mut draft = c.prepare(ComposeMode::New, None, true, &QuoteStyle::default()).await.unwrap();
+    draft.to = vec![Address::new(None, "someone@example.com")];
+    draft.subject = "Sem servidor".into();
+    let mut events = c.subscribe();
+    let item = c.send_later(draft, true, in_ms(500)).unwrap();
+    // The mail server goes away before the timer fires.
+    server.shutdown().await;
+
+    match outbox_event(&mut events).await {
+        MailEvent::OutboxFailed { id, subject, error, saved_in_drafts } => {
+            assert_eq!(id, item.id);
+            assert_eq!(subject, "Sem servidor");
+            assert!(error.is_connection_error(), "{error:?}");
+            assert!(!saved_in_drafts, "Drafts was unreachable too");
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    let listed = c.outbox();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].status, OutboxStatus::Failed);
+    assert_eq!(c.pending_sends(), 0);
+    let back = c.cancel_send(&item.id).unwrap();
+    assert_eq!(back.subject, "Sem servidor");
+    assert!(c.outbox().is_empty());
+}
+
+#[tokio::test]
+async fn failed_send_is_saved_in_drafts_when_possible() {
+    let (_server, c) = setup().await;
+    let mut draft = c.prepare(ComposeMode::New, None, true, &QuoteStyle::default()).await.unwrap();
+    // The test SMTP server refuses more than 100 recipients; IMAP still works.
+    draft.to = (0..101).map(|i| Address::new(None, format!("pessoa{i}@example.com"))).collect();
+    draft.subject = "Recusada".into();
+    draft.html = Some("<p>Para todos</p>".into());
+    let mut events = c.subscribe();
+    let item = c.send_later(draft, true, in_ms(300)).unwrap();
+    match outbox_event(&mut events).await {
+        MailEvent::OutboxFailed { id, saved_in_drafts, .. } => {
+            assert_eq!(id, item.id);
+            assert!(saved_in_drafts);
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    let listed = c.outbox();
+    assert_eq!(listed[0].status, OutboxStatus::Failed);
+    assert!(listed[0].saved_in_drafts);
+    let drafts = c.list("Drafts", 0, 50, &Sort::default(), &Filter::default()).await.unwrap();
+    let copy = drafts.items.iter().find(|m| m.subject == "Recusada").expect("a copy in Drafts");
+    // Reopening continues that copy, so sending it later replaces it.
+    let back = c.cancel_send(&item.id).unwrap();
+    assert_eq!(back.draft_ref.as_ref().map(|r| r.uid), Some(copy.uid));
+    assert_eq!(back.to.len(), 101);
+}

@@ -311,12 +311,30 @@ export type MailEvent =
 	| { type: "newMail"; folder: string; unread: number; latest: MessageSummary[] }
 	| { type: "folderChanged"; folder: string }
 	| { type: "counts"; folders: FolderCount[] }
-	| { type: "connection"; online: boolean };
+	| { type: "connection"; online: boolean }
+	| { type: "outboxSent"; id: string; subject: string; result: SendResult }
+	| { type: "outboxFailed"; id: string; subject: string; error: { kind: string; message: string; detail?: string }; savedInDrafts: boolean };
 
 export interface SendResult {
 	messageId: string;
 	saved: boolean;
 	warnings?: string[];
+}
+
+export type OutboxStatus = "waiting" | "sending" | "failed";
+
+/** A message held before sending ("undo send"; outbox.rs). */
+export interface OutboxItem {
+	id: string;
+	/** Milliseconds since the epoch, by the engine's clock. */
+	sendAt: number;
+	/** Milliseconds left until `sendAt`, measured by the engine. */
+	waitMs: number;
+	status: OutboxStatus;
+	subject: string;
+	recipients: Address[];
+	error?: { kind: string; message: string; detail?: string };
+	savedInDrafts: boolean;
 }
 
 // ---- filters (sieve.rs) ----
@@ -391,6 +409,8 @@ export interface Settings {
 	replyOnTop: boolean;
 	saveSent: boolean;
 	autosaveSeconds: number;
+	/** Seconds a sent message is held so it can be undone; 0 sends at once. */
+	undoSendSeconds: number;
 	confirmPermanentDelete: boolean;
 	readReceipts: "ask" | "always" | "never";
 	notifications: boolean;

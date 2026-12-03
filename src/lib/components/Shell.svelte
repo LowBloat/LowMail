@@ -23,6 +23,7 @@
 	import SettingsView from "./settings/SettingsView.svelte";
 	import ShortcutsDialog from "./ShortcutsDialog.svelte";
 	import Palette from "./palette/Palette.svelte";
+	import OutboxSnackbar from "./compose/OutboxSnackbar.svelte";
 
 	let showShortcuts = $state(false);
 
@@ -175,6 +176,7 @@
 
 <ShortcutsDialog bind:open={showShortcuts} />
 <Palette />
+<OutboxSnackbar />
 
 <style>
 	.lm-shell {

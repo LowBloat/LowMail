@@ -291,6 +291,48 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
             let a: A = params(p)?;
             ok(client.send(a.draft, a.save_copy).await?)
         }
+        // ---- outbox (undo send) ----
+        "messages.sendLater" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct A {
+                #[serde(alias = "message")]
+                draft: Draft,
+                #[serde(default = "yes")]
+                save_copy: bool,
+                /// Seconds from now, measured by the engine's clock (undo send).
+                #[serde(default)]
+                delay_seconds: Option<u32>,
+                /// Milliseconds since the epoch.
+                #[serde(default)]
+                send_at: Option<i64>,
+            }
+            let a: A = params(p)?;
+            let send_at = match (a.send_at, a.delay_seconds) {
+                (Some(at), _) => at,
+                (None, Some(secs)) => crate::outbox::now_ms() + i64::from(secs) * 1000,
+                (None, None) => return Err(Error::invalid("Say when to send the message.")),
+            };
+            ok(client.send_later(a.draft, a.save_copy, send_at)?)
+        }
+        "messages.cancelSend" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+            }
+            let a: A = params(p)?;
+            ok(client.cancel_send(&a.id)?)
+        }
+        "messages.outboxDismiss" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+            }
+            let a: A = params(p)?;
+            client.dismiss_send(&a.id)?;
+            ok(())
+        }
+        "messages.outbox" => ok(client.outbox()),
         "compose.suggest" => {
             #[derive(Deserialize)]
             struct A {

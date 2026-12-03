@@ -40,6 +40,8 @@ reqwest.workspace = true
 [dev-dependencies]
 lowmail-testserver = { path = "../lowmail-testserver" }
 rcgen = "0.14"
+# Paused time for the outbox timers.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

@@ -89,6 +89,8 @@
 
 	/* search-operators: the autocomplete list of the search box */
 	--lm-suggest-max-h: min(50vh, 340px);
+	/* Undo send */
+	--lm-snackbar-w: 380px;
 }
 
 :root.dark {
