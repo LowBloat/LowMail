@@ -381,6 +381,7 @@ impl Gen {
         mails.extend(self.encodings());
         mails.extend(self.special_headers());
         mails.extend(self.other_folders());
+        mails.extend(self.trust_signals());
         mails
     }
 
@@ -1187,6 +1188,105 @@ impl Gen {
         let date = self.at(55, 100);
         let head = self.head(date, &addr("BI Reports", "bi@acme.com.br"), &me, "Relatório de uso do produto", "rel2.seed@acme.com.br", "");
         mails.push(self.mail("Projetos/Relat&APM-rios", date, SEEN, head + &qp_text_part("Usuários ativos mensais: 12.430 (+6%).\n")));
+        mails
+    }
+
+    /// Messages for the trust signals: a DMARC failure (under a forged
+    /// "pass" from another server), a spoofed display name, a lookalike of
+    /// the user's own domain, a deceptive link and tracking pixels. The
+    /// receiving server is `mx.lowmail.test`.
+    fn trust_signals(&self) -> Vec<Mail> {
+        let me = self.me_addr();
+        let mut mails = Vec::new();
+        let page = |body: &str| format!("<html><body style=\"font-family:Arial,sans-serif\">{body}</body></html>");
+
+        // DMARC fail.
+        let date = self.at(0, 25);
+        let extra = "Authentication-Results: mx.lowmail.test; spf=fail (sender IP is 203.0.113.7) smtp.mailfrom=bancoroxo.example; dkim=fail (signature did not verify) header.d=bancoroxo.example; dmarc=fail (p=reject) header.from=bancoroxo.example\r\nAuthentication-Results: mail.bancoroxo.example; spf=pass; dkim=pass; dmarc=pass\r\n";
+        let head = self.head(
+            date,
+            &addr("Banco Roxo", "fatura@bancoroxo.example"),
+            &me,
+            "Sua fatura venceu: regularize hoje",
+            "trust-dmarc.seed@lowmail.test",
+            extra,
+        );
+        let html = page(
+            "<h2>Fatura em atraso</h2><p>Evite o bloqueio do seu cartão: regularize o pagamento ainda hoje.</p><p><a href=\"https://bancoroxo-pagamentos.example/fatura\">Pagar fatura</a></p>",
+        );
+        let body = multipart(
+            "alternative",
+            "trust-dmarc",
+            &[qp_text_part("Fatura em atraso. Pague em https://bancoroxo-pagamentos.example/fatura\n"), html_part(&html)],
+        );
+        mails.push(self.mail("INBOX", date, UNREAD, head + &body));
+
+        // Display name showing another address, replies going elsewhere.
+        let date = self.at(0, 50);
+        let extra = format!(
+            "Authentication-Results: mx.lowmail.test; spf=pass smtp.mailfrom=central-roxo.example; dkim=none; dmarc=none header.from=central-roxo.example\r\nReply-To: {}\r\n",
+            addr("", "atendimento.roxo@gmail.example")
+        );
+        let head = self.head(
+            date,
+            &addr("suporte@bancoroxo.example", "atendimento@central-roxo.example"),
+            &me,
+            "Atualize seus dados cadastrais",
+            "trust-display.seed@lowmail.test",
+            &extra,
+        );
+        mails.push(self.mail(
+            "INBOX",
+            date,
+            UNREAD,
+            head + &qp_text_part("Prezado cliente,\n\nPrecisamos que você confirme seus dados respondendo este e-mail com CPF e senha do cartão.\n\nSuporte\n"),
+        ));
+
+        // A lookalike of the user's own domain (1owmail.test).
+        let date = self.at(0, 95);
+        let head = self.head(
+            date,
+            &addr("Equipe LowMail", "seguranca@1owmail.test"),
+            &me,
+            "Sua caixa de entrada está cheia",
+            "trust-lookalike.seed@lowmail.test",
+            "Authentication-Results: mx.lowmail.test; spf=pass smtp.mailfrom=1owmail.test; dkim=pass header.d=1owmail.test; dmarc=pass header.from=1owmail.test\r\n",
+        );
+        let html = page(
+            "<p>Sua caixa de entrada atingiu 99% do espaço. Novas mensagens serão recusadas.</p><p><a href=\"https://1owmail.test/espaco\">Liberar espaço agora</a></p>",
+        );
+        mails.push(self.mail("INBOX", date, UNREAD, head + &html_part(&html)));
+
+        // A link whose text shows one site and opens another.
+        let date = self.at(1, 15);
+        let head = self.head(
+            date,
+            &addr("Caixa de Arquivos", "share@arquivos.example"),
+            &me,
+            "Documento compartilhado: contrato.pdf",
+            "trust-link.seed@lowmail.test",
+            "Authentication-Results: mx.lowmail.test; spf=pass smtp.mailfrom=arquivos.example; dkim=pass header.d=arquivos.example; dmarc=pass header.from=arquivos.example\r\n",
+        );
+        let html = page(
+            "<p><b>Mariana Costa</b> compartilhou <b>contrato.pdf</b> com você.</p><p>Abra em <a href=\"https://arquivos-login.example/s/abc123\">https://arquivos.example/s/abc123</a></p><p>Ajuda: <a href=\"https://www.arquivos.example/ajuda\">arquivos.example/ajuda</a></p>",
+        );
+        mails.push(self.mail("INBOX", date, UNREAD, head + &html_part(&html)));
+
+        // Tracking pixels: one 1x1 from a known tracker, one hidden.
+        let date = self.at(1, 300);
+        let extra = "Authentication-Results: mx.lowmail.test; spf=pass smtp.mailfrom=lojaexemplo.example; dkim=pass header.d=lojaexemplo.example; dmarc=pass header.from=lojaexemplo.example\r\nList-Id: <ofertas.lojaexemplo.example>\r\nList-Unsubscribe: <https://lojaexemplo.example/unsub/alice>\r\nPrecedence: bulk\r\n";
+        let head = self.head(
+            date,
+            &addr("Loja Exemplo", "ofertas@lojaexemplo.example"),
+            &me,
+            "Black Friday: tudo pela metade",
+            "trust-tracker.seed@lowmail.test",
+            extra,
+        );
+        let html = page(
+            "<h1>Black Friday</h1><img src=\"https://img.lojaexemplo.example/black-friday.jpg\" width=\"600\" alt=\"Black Friday\"><p>Tudo pela metade até domingo.</p><p><a href=\"https://lojaexemplo.example/ofertas\">Ver ofertas</a></p><img src=\"https://u1234.ct.sendgrid.net/wf/open?upn=abc\" width=\"1\" height=\"1\" alt=\"\"><img src=\"https://lojaexemplo.example/px.gif?id=42\" style=\"display:none\" alt=\"\">",
+        );
+        mails.push(self.mail("INBOX", date, UNREAD, head + &html_part(&html)));
         mails
     }
 }

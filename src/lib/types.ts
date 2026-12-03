@@ -133,6 +133,39 @@ export interface Message extends MessageSummary {
 	unsubscribePost: boolean;
 	unsubscribeInfo: UnsubscribeInfo | null;
 	headers: [string, string][];
+	trust: Trust;
+}
+
+export type AuthResult = "pass" | "fail" | "softfail" | "neutral" | "none" | "temperror" | "permerror" | "policy";
+
+export interface AuthCheck {
+	result: AuthResult;
+	/** `smtp.mailfrom=example.com`, `header.d=example.com`, `reason=...` */
+	details: string[];
+}
+
+export interface AuthSummary {
+	/** authserv-id of the receiving server that checked the message; empty when it writes none. */
+	server: string;
+	verdict: "pass" | "fail" | "partial";
+	spf: AuthCheck | null;
+	dkim: AuthCheck | null;
+	dmarc: AuthCheck | null;
+}
+
+export type TrustWarning =
+	| { kind: "notAuthenticated" }
+	| { kind: "displayNameAddress"; shown: string; actual: string }
+	| { kind: "lookalike"; domain: string; imitates: string };
+
+/** Trust signals computed by the engine for the reading pane. */
+export interface Trust {
+	auth: AuthSummary | null;
+	warnings: TrustWarning[];
+	replyToDomain: string | null;
+	linkMismatches: number;
+	trackers: number;
+	blockedImages: number;
 }
 
 /** How the engine leaves a mailing list: one-click POST, an e-mail, or the sender's page. */

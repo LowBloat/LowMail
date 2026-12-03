@@ -30,6 +30,7 @@ lettre = { version = "0.11", default-features = false, features = ["smtp-transpo
 ammonia = "4"
 html2text = "0.16"
 linkify = "0.10"
+url = "2"
 rusqlite = { version = "0.40", features = ["bundled"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }

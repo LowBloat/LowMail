@@ -321,6 +321,98 @@ async fn rpc_and_events() {
 }
 
 #[tokio::test]
+async fn trust_signals() {
+    let (server, c) = setup().await;
+    let page = c.list("INBOX", 0, 500, &Sort::default(), &Filter::default()).await.unwrap();
+    let uid_of = |id: &str| page.items.iter().find(|m| m.message_id.as_deref() == Some(id)).map(|m| m.uid).expect(id);
+
+    // DMARC fail, under a forged "pass" from another server.
+    let m = c.message("INBOX", uid_of("trust-dmarc.seed@lowmail.test"), false, false).await.unwrap();
+    let auth = m.trust.auth.as_ref().expect("trusted Authentication-Results");
+    assert_eq!(auth.server, "mx.lowmail.test");
+    assert_eq!(auth.verdict, AuthVerdict::Fail);
+    assert_eq!(auth.dmarc.as_ref().unwrap().result, AuthResult::Fail);
+    assert_eq!(auth.spf.as_ref().unwrap().details, vec!["smtp.mailfrom=bancoroxo.example"]);
+    assert_eq!(m.trust.warnings, vec![TrustWarning::NotAuthenticated]);
+
+    // Display name with another address; replies go elsewhere.
+    let m = c.message("INBOX", uid_of("trust-display.seed@lowmail.test"), false, false).await.unwrap();
+    assert_eq!(
+        m.trust.warnings,
+        vec![TrustWarning::DisplayNameAddress {
+            shown: "suporte@bancoroxo.example".into(),
+            actual: "atendimento@central-roxo.example".into()
+        }]
+    );
+    assert_eq!(m.trust.reply_to_domain.as_deref(), Some("gmail.example"));
+    // SPF passes for the real sender's domain, but "verified" would vouch
+    // for the address in the name.
+    assert_eq!(m.trust.auth.as_ref().unwrap().verdict, AuthVerdict::Partial);
+
+    // A lookalike of the account's own domain, authenticated as itself.
+    let m = c.message("INBOX", uid_of("trust-lookalike.seed@lowmail.test"), false, false).await.unwrap();
+    assert_eq!(m.trust.warnings, vec![TrustWarning::Lookalike { domain: "1owmail.test".into(), imitates: "lowmail.test".into() }]);
+    assert_eq!(m.trust.auth.as_ref().unwrap().verdict, AuthVerdict::Partial);
+
+    // A deceptive link, marked in the HTML; the honest one is not.
+    let m = c.message("INBOX", uid_of("trust-link.seed@lowmail.test"), false, false).await.unwrap();
+    assert_eq!(m.trust.link_mismatches, 1);
+    assert!(m.trust.warnings.is_empty());
+    let html = m.html.unwrap();
+    assert!(html.contains("data-lm-link-host=\"arquivos.example\""), "{html}");
+    assert_eq!(html.matches("data-lm-link-host").count(), 1);
+    // The mark stays in the reading pane: forwards and edits drop it.
+    let source = MessageRef { folder: "INBOX".into(), uid: uid_of("trust-link.seed@lowmail.test") };
+    for mode in [ComposeMode::Forward, ComposeMode::EditAsNew] {
+        let draft = c.prepare(mode, Some(source.clone()), true, &QuoteStyle::default()).await.unwrap();
+        let html = draft.html.unwrap();
+        assert!(html.contains("arquivos.example") && !html.contains("data-lm-link-host"), "{html}");
+    }
+
+    // Tracking pixels, blocked even when images are shown.
+    let m = c.message("INBOX", uid_of("trust-tracker.seed@lowmail.test"), false, false).await.unwrap();
+    assert_eq!((m.trust.trackers, m.trust.blocked_images), (2, 3));
+    assert!(m.trust.warnings.is_empty() && m.trust.reply_to_domain.is_none());
+    let shown = c.message("INBOX", uid_of("trust-tracker.seed@lowmail.test"), true, false).await.unwrap();
+    assert_eq!((shown.trust.trackers, shown.trust.blocked_images), (2, 0));
+    let html = shown.html.unwrap();
+    assert!(html.contains("https://img.lojaexemplo.example/black-friday.jpg"));
+    assert!(!html.contains("sendgrid") && !html.contains("px.gif"), "{html}");
+
+    // An ordinary message has no signals.
+    let plain = c.message("INBOX", uid_of("simple0.seed@lowmail.test"), false, false).await.unwrap();
+    assert!(plain.trust.auth.is_none() && plain.trust.warnings.is_empty() && plain.trust.link_mismatches == 0);
+
+    // Contacts teach the engine which domains the user knows.
+    dispatch(&c, "contacts.save", json!({ "contact": { "name": "Banco", "emails": ["fatura@bank.example"] } })).await.unwrap();
+    server.deliver(
+        "alice@lowmail.test",
+        "INBOX",
+        b"From: Bank <alerts@bnak.example>\r\nTo: alice@lowmail.test\r\nSubject: Conta bloqueada\r\nDate: Mon, 26 Oct 2026 10:00:00 -0300\r\nMessage-ID: <bnak@bnak.example>\r\n\r\nClique aqui.\r\n",
+        &[],
+    );
+    let page = c.list("INBOX", 0, 500, &Sort::default(), &Filter::default()).await.unwrap();
+    let uid = page.items.iter().find(|m| m.message_id.as_deref() == Some("bnak@bnak.example")).unwrap().uid;
+    let value = dispatch(&c, "messages.get", json!({ "folder": "INBOX", "uid": uid })).await.unwrap();
+    assert_eq!(value["trust"]["warnings"][0], json!({ "kind": "lookalike", "domain": "bnak.example", "imitates": "bank.example" }));
+    assert_eq!(value["trust"]["auth"], serde_json::Value::Null);
+    assert_eq!(value["trust"]["linkMismatches"], 0);
+
+    // A forged From in a domain without DMARC: SPF and DKIM pass, but for
+    // the attacker's own domain. Not "verified".
+    server.deliver(
+        "alice@lowmail.test",
+        "INBOX",
+        b"Authentication-Results: mx.lowmail.test; spf=pass smtp.mailfrom=bounce@evil.example; dkim=pass header.d=evil.example; dmarc=none header.from=empresa.com.br\r\nFrom: Diretor <diretor@empresa.com.br>\r\nTo: alice@lowmail.test\r\nSubject: Pagamento urgente\r\nDate: Mon, 26 Oct 2026 11:00:00 -0300\r\nMessage-ID: <spoof@evil.example>\r\n\r\nPague hoje.\r\n",
+        &[],
+    );
+    let page = c.list("INBOX", 0, 500, &Sort::default(), &Filter::default()).await.unwrap();
+    let uid = page.items.iter().find(|m| m.message_id.as_deref() == Some("spoof@evil.example")).unwrap().uid;
+    let m = c.message("INBOX", uid, false, false).await.unwrap();
+    assert_eq!(m.trust.auth.as_ref().unwrap().verdict, AuthVerdict::Partial);
+}
+
+#[tokio::test]
 async fn conversation_and_image_previews() {
     let (_server, c) = setup().await;
     let page = c.list("INBOX", 0, 500, &Sort::default(), &Filter::default()).await.unwrap();

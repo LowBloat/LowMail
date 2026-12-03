@@ -19,6 +19,7 @@ use crate::sanitize;
 use crate::sieve;
 use crate::smtp;
 use crate::store::Store;
+use crate::trust::{self, TrustContext};
 use crate::unsubscribe;
 
 /// Runs `$body` (an async block body using `$conn: &mut Conn`) on a pooled
@@ -441,9 +442,27 @@ impl MailClient {
         Ok(self.raw_and_flags(folder, uid).await?.0)
     }
 
+    /// The account's domains and the domains the reader knows (own
+    /// addresses, identities, contacts and people written to), for the
+    /// trust signals of the messages they read.
+    fn trust_context(&self) -> TrustContext {
+        let a = self.account();
+        let mut account_domains: Vec<String> = trust::domain_of(&a.email).into_iter().collect();
+        account_domains.push(a.imap.host.trim().to_lowercase());
+        let mut known_domains = self.store.contact_domains(&self.owner).unwrap_or_default();
+        known_domains.extend(trust::domain_of(&a.email));
+        if let Ok(identities) = self.identities() {
+            known_domains.extend(identities.iter().filter_map(|i| trust::domain_of(&i.email)));
+        }
+        known_domains.sort();
+        known_domains.dedup();
+        TrustContext { account_domains, known_domains }
+    }
+
     pub async fn message(&self, folder: &str, uid: u32, allow_remote: bool, mark_seen: bool) -> Result<Message> {
         let (raw, flags) = self.raw_and_flags(folder, uid).await?;
-        let mut message = mime::parse_message(&raw, folder, uid, flags, &ReadOptions { allow_remote })?;
+        let opts = ReadOptions { allow_remote, trust: self.trust_context() };
+        let mut message = mime::parse_message(&raw, folder, uid, flags, &opts)?;
         if let Some(info) = message.unsubscribe_info.as_mut() {
             info.unsubscribed_at = self.store.unsubscribed_at(&self.owner, &info.list)?;
         }
@@ -679,9 +698,15 @@ impl MailClient {
             });
         };
         let raw = self.raw(&source.folder, source.uid).await?;
-        let mut original =
-            mime::parse_message(&raw, &source.folder, source.uid, Flags::default(), &ReadOptions { allow_remote: style.remote_images })?;
-        original.html = original.html.map(|h| sanitize::strip_style_blocks(&h));
+        let mut original = mime::parse_message(
+            &raw,
+            &source.folder,
+            source.uid,
+            Flags::default(),
+            &ReadOptions { allow_remote: style.remote_images, ..Default::default() },
+        )?;
+        // The engine's link marks are for the reading pane only.
+        original.html = original.html.map(|h| sanitize::strip_link_marks(&sanitize::strip_style_blocks(&h)));
         let mut draft = compose::prepare(mode, &original, source.clone(), &identities, style, html);
 
         let keep_files = matches!(mode, ComposeMode::Forward | ComposeMode::EditAsNew | ComposeMode::Draft);
