@@ -6,6 +6,7 @@
 -->
 <script lang="ts">
 	import { CommandPalette, toast, type IconComponent, type IconProps, type NavModule } from "@codeatlasdev/ui";
+	import { tick } from "svelte";
 	import { Search } from "@lucide/svelte";
 	import { isDesktop } from "../../api";
 	import { rank, read, registry, type Command } from "../../commands";
@@ -27,6 +28,15 @@
 	const shell = isDesktop ? "desktop" : "web";
 
 	let query = $state("");
+	/** The query the list on screen was built for. The palette keeps its
+	 * selection on the same row when the list changes (it only clamps it), so
+	 * after a keystroke the list is empty for one update: that puts the
+	 * selection back on the first row, the best match, before anything paints. */
+	let listedQuery = $state("");
+	$effect(() => {
+		const q = query;
+		if (q !== listedQuery) void tick().then(() => (listedQuery = q));
+	});
 	/** Commands of the list on screen, by path. Plain values: written while deriving. */
 	let shown = new Map<string, Command>();
 	let lastModules: NavModule[] = [];
@@ -41,6 +51,7 @@
 	// plays its closing animation the last list stays on screen.
 	const modules = $derived.by((): NavModule[] => {
 		if (!palette.open) return lastModules;
+		if (query !== listedQuery) return [];
 		const q = query.trim();
 		const sections = rank(registry, registry.available(shell), q, palette.recent);
 		const byPath = new Map<string, Command>();
@@ -95,7 +106,12 @@
 		if (palette.open && session === opened) palette.open = false;
 	}
 
+	/** A command is on its way: Enter held down repeats its key down, and each
+	 * one would run the command again (deleting one message after another). */
+	let running = false;
+
 	async function onNavigate(path: string) {
+		if (running) return;
 		const opened = session;
 		const q = query.trim();
 		let run: () => unknown;
@@ -106,8 +122,14 @@
 			palette.used(command.id);
 			run = command.run;
 		}
-		// A click closes the palette before this runs; Enter closes it on key up.
-		await closed(opened);
+		running = true;
+		try {
+			// A click closes the palette before this runs; Enter closes it on key up.
+			await closed(opened);
+		} finally {
+			// Closed: no more key downs reach it, and the next opening runs commands again.
+			running = false;
+		}
 		try {
 			await run();
 		} catch (e) {

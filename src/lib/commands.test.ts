@@ -64,6 +64,16 @@ describe("fuzzyScore", () => {
 		// "pro" inside "approve" first, then as a word in "Projects".
 		expect(fuzzyScore("pro", "Approve / Projects")!).toBeGreaterThan(fuzzyScore("pro", "Approve")!);
 	});
+
+	test("letters in order always match, even when a later word start would not fit", () => {
+		// "s" of "msgs" inside "Mensagens"; jumping to the "S" of "Spam" would leave "g" unmatched.
+		expect(fuzzyScore("msgs", "Mensagens / Spam")).not.toBeNull();
+		expect(matchScore("msgs", "Mensagens / Spam")).not.toBeNull();
+		expect(fuzzyScore("abl", "Trabalho / Arquivo")).not.toBeNull();
+		expect(fuzzyScore("ma", "Mensagens / Arquivo")).not.toBeNull();
+		// Still prefers the word start when the rest fits after it.
+		expect(fuzzyScore("ms", "Mensagens / Spam")!).toBeGreaterThan(fuzzyScore("ms", "Mensagens")!);
+	});
 });
 
 describe("matchScore", () => {

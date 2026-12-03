@@ -129,6 +129,18 @@ function atBoundary(text: string, i: number): boolean {
 	return i === 0 || BOUNDARY.test(text[i - 1]);
 }
 
+/** Whether the letters of `q` from `k` on appear in order in `s` from `from` on (spaces skipped). */
+function inOrder(q: string, k: number, s: string, from: number): boolean {
+	let at = from;
+	for (let j = k; j < q.length; j++) {
+		if (q[j] === " ") continue;
+		at = s.indexOf(q[j], at);
+		if (at < 0) return false;
+		at++;
+	}
+	return true;
+}
+
 /**
  * How well `query` matches `text`, or `null` when it does not. Higher is
  * better, in tiers: the text starting with the query, then the query at the
@@ -147,18 +159,21 @@ export function fuzzyScore(query: string, text: string): number | null {
 		for (let i = at; i >= 0; i = s.indexOf(q, i + 1)) if (atBoundary(s, i)) return 3000 - Math.min(i, 999);
 		return 2000 - Math.min(at, 999);
 	}
+	if (!inOrder(q, 0, s, 0)) return null;
 	let score = 0;
 	let from = 0;
 	let previous = -2;
-	for (const ch of q) {
+	for (let k = 0; k < q.length; k++) {
+		const ch = q[k];
 		if (ch === " ") continue;
+		// The earliest occurrence always leaves the rest of the query matchable.
 		let found = s.indexOf(ch, from);
-		if (found < 0) return null;
 		// A later match at the start of a word reads better than an earlier one inside one,
-		// unless the earlier one continues the previous match.
+		// unless the earlier one continues the previous match, or the rest of the query
+		// only fits between the two ("msgs" in "Mensagens / Spam").
 		if (found !== previous + 1 && !atBoundary(s, found)) {
 			for (let i = s.indexOf(ch, found + 1); i >= 0; i = s.indexOf(ch, i + 1)) {
-				if (atBoundary(s, i)) {
+				if (atBoundary(s, i) && inOrder(q, k + 1, s, i + 1)) {
 					found = i;
 					break;
 				}

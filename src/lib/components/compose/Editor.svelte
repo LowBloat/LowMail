@@ -25,7 +25,7 @@
 		Underline,
 	} from "@lucide/svelte";
 	import { frameTheme } from "../../frame-theme";
-	import { shortcutLabel } from "../../app-menu";
+	import { isModKey, shortcutLabel } from "../../app-menu";
 	import { prompt } from "../../state/dialogs.svelte";
 	import { t } from "../../i18n/index.svelte";
 
@@ -118,7 +118,7 @@ a{color:${paper.link}}
 		doc.addEventListener("selectionchange", updateStates);
 		doc.addEventListener("keydown", (e) => {
 			// Ctrl+K (Command+K) inserts a link here; elsewhere it opens the command palette.
-			if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+			if (isModKey(e, "k")) {
 				e.preventDefault();
 				void link();
 				return;

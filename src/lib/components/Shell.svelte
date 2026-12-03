@@ -94,7 +94,7 @@
 			</button>
 		</Tooltip>
 		<Tooltip content={paletteLabel} side="right">
-			<button type="button" class="lm-rail__item" aria-label={t("palette.open")} aria-keyshortcuts={IS_MAC ? "Meta+K" : "Control+K"} onclick={() => (palette.open = true)}>
+			<button type="button" class="lm-rail__item" aria-label={t("palette.open")} aria-keyshortcuts={IS_MAC ? "Meta+K" : "Control+K"} onclick={() => palette.show()}>
 				<Command size={18} />
 			</button>
 		</Tooltip>
@@ -149,7 +149,7 @@
 				</DropdownMenuItem>
 			{/if}
 			<DropdownMenuSeparator />
-			<DropdownMenuItem onclick={() => (palette.open = true)}>{t("palette.open")}</DropdownMenuItem>
+			<DropdownMenuItem onclick={() => palette.show()}>{t("palette.open")}</DropdownMenuItem>
 			<DropdownMenuItem onclick={() => (showShortcuts = true)}>{t("shortcuts.title")}</DropdownMenuItem>
 			{#if !isDesktop}
 				<DropdownMenuItem onclick={() => app.signOut()}>

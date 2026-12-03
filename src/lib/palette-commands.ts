@@ -77,6 +77,20 @@ export async function searchMail(text?: string) {
 }
 
 async function checkUpdates() {
+	// A background check in flight would make this one return at once, with
+	// nothing to show: wait for it (it gives up on its own after a while).
+	const deadline = Date.now() + 45_000;
+	while (updates.checking && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+	if (updates.checking) {
+		toast.error(t("updates.checkFailed"));
+		return;
+	}
+	// Found and downloading (or installing): `check` shows the update instead of
+	// checking again, and the error and "up to date" of earlier checks do not apply.
+	if (updates.downloading || updates.installing) {
+		await updates.check(true);
+		return;
+	}
 	await updates.check(true);
 	if (updates.upToDate) toast.success(t("updates.upToDate"));
 	else if (updates.error) toast.error(updates.error);
