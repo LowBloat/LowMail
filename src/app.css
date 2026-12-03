@@ -242,10 +242,16 @@ body {
 	inset: calc((var(--lm-resizer) - 1px) / 2) 0;
 }
 
-/* Visible keyboard focus everywhere. */
-:focus-visible {
-	outline: var(--lm-stroke) solid var(--lm-signal);
-	outline-offset: calc(-1 * var(--lm-stroke));
+/*
+ * Visible keyboard focus everywhere. In the kit's base layer so components
+ * that draw their own focus (a text field's border) can turn it off: an
+ * unlayered rule would win over theirs and draw a second ring inside.
+ */
+@layer ca.base {
+	:focus-visible {
+		outline: var(--lm-stroke) solid var(--lm-signal);
+		outline-offset: calc(-1 * var(--lm-stroke));
+	}
 }
 
 kbd,
