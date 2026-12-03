@@ -90,10 +90,16 @@ async function http<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 /** Calls an engine method (see crates/lowmail-core/src/rpc.rs). */
 export async function call<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+	return callAs<T>(accountId, method, params);
+}
+
+/** Calls an engine method for a given desktop account, open or not (the
+ * web session has just one, so `account` is ignored there). */
+export async function callAs<T = unknown>(account: string | null, method: string, params: Record<string, unknown> = {}): Promise<T> {
 	if (isDesktop) {
 		const { invoke } = await tauri();
 		try {
-			return await invoke<T>("rpc", { accountId, method, params });
+			return await invoke<T>("rpc", { accountId: account, method, params });
 		} catch (e) {
 			throw toApiError(e);
 		}
@@ -255,6 +261,19 @@ export async function listen(onEvent: (event: MailEvent) => void, onError?: () =
 			if (e.payload.accountId === id) onEvent(e.payload.event);
 		});
 	}
+	return openEventSource(onEvent, onError);
+}
+
+/** Desktop: the events of every account watched since the app started,
+ * with the account they belong to (the web session has just one account, so
+ * this listens to nothing there). */
+export async function listenAllAccounts(onEvent: (accountId: string, event: MailEvent) => void): Promise<() => void> {
+	if (!isDesktop) return () => {};
+	const { listen } = await import("@tauri-apps/api/event");
+	return await listen<{ accountId: string; event: MailEvent }>("mail-event", (e) => onEvent(e.payload.accountId, e.payload.event));
+}
+
+function openEventSource(onEvent: (event: MailEvent) => void, onError?: () => void): () => void {
 	let source: EventSource | null = null;
 	let stopped = false;
 	let retry: ReturnType<typeof setTimeout> | undefined;

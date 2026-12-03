@@ -307,6 +307,15 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
             let a: A = params(p)?;
             ok(client.cancel_send(&a.id)?)
         }
+        "messages.outboxDismiss" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+            }
+            let a: A = params(p)?;
+            client.dismiss_send(&a.id)?;
+            ok(())
+        }
         "messages.outbox" => ok(client.outbox()),
         "compose.suggest" => {
             #[derive(Deserialize)]

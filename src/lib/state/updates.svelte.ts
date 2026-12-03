@@ -185,22 +185,28 @@ class Updates {
 		try {
 			// Clicked while the background download runs: let it finish first.
 			if (this.prefetching) await this.prefetching;
-			// The installer may end the app at once: messages held for "undo send" go out first.
-			await invoke("outbox_flush").catch(() => {});
-			if (this.ready) {
-				this.progress = 1;
-				await update.install();
-			} else {
+			if (!this.ready) {
 				this.progress = null;
 				let total = 0;
 				let received = 0;
-				await update.downloadAndInstall((event) => {
+				await update.download((event) => {
 					if (event.event === "Started") total = event.data.contentLength ?? 0;
 					else if (event.event === "Progress") {
 						received += event.data.chunkLength;
 						this.progress = total > 0 ? Math.min(1, received / total) : null;
-					} else if (event.event === "Finished") this.progress = 1;
+					}
 				});
+				if (this.update === update) this.ready = true;
+			}
+			this.progress = 1;
+			// The installer may end the app at once: messages held for "undo send" go
+			// out first, and none is held from now on (again if the install fails).
+			await invoke("outbox_close").catch(() => {});
+			try {
+				await update.install();
+			} catch (e) {
+				await invoke("outbox_open").catch(() => {});
+				throw e;
 			}
 			await relaunch();
 		} catch (e) {

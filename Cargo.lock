@@ -2972,6 +2972,7 @@ dependencies = [
 name = "lowmail-desktop"
 version = "0.2.4"
 dependencies = [
+ "futures",
  "keyring",
  "lowmail-core",
  "parking_lot",

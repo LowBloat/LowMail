@@ -15,13 +15,38 @@ use lowmail_core::store::Store;
 
 use crate::app::AppState;
 use crate::config::Config;
-use crate::sessions::{LoginLimiter, Sessions};
 
 /// The router and its state for `config`, without listening.
 pub fn build(config: Config) -> anyhow::Result<(axum::Router, Arc<AppState>)> {
     let store = Arc::new(Store::open(&config.data_dir.join("lowmail.db")).context("opening the database")?);
-    let state = Arc::new(AppState { config, store, sessions: Sessions::default(), limiter: LoginLimiter::default() });
+    let state = Arc::new(AppState::new(config, store));
     Ok((app::router(state.clone()), state))
+}
+
+/// Resolves on Ctrl+C or, on Unix, SIGTERM (what `docker stop` and systemd
+/// send).
+async fn stop_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let term = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            Err(e) => {
+                tracing::warn!("cannot listen for SIGTERM: {e}");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let term = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = term => {}
+    }
 }
 
 fn state_config_hosts(state: &AppState) -> Vec<String> {
@@ -64,13 +89,16 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
         }
     });
     let listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("listening on {listen}"))?;
+    let stopping = state.clone();
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+        .with_graceful_shutdown(async move {
+            stop_signal().await;
             tracing::info!("shutting down");
+            // Messages held for "undo send" go out before the process ends,
+            // then the event streams close so open tabs do not hold the
+            // shutdown back.
+            stopping.shutdown().await;
         })
         .await?;
-    // Messages held for "undo send" go out before the process ends.
-    state.sessions.close_all().await;
     Ok(())
 }

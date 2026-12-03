@@ -1,16 +1,22 @@
 //! The web server over HTTP against the in-memory mail server.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use lowmail_core::model::Security;
+use lowmail_server::app::AppState;
 use lowmail_server::config::{Config, ServerTemplate};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 struct Env {
     base: String,
-    _mail: lowmail_testserver::Server,
+    mail: lowmail_testserver::Server,
+    state: Arc<AppState>,
+    /// Starts the graceful shutdown, as Ctrl+C or SIGTERM does.
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    served: tokio::task::JoinHandle<()>,
 }
 
 async fn start() -> Env {
@@ -36,13 +42,84 @@ async fn start() -> Env {
         pool_size: 2,
         smtp_auth: true,
     };
-    let (router, _) = lowmail_server::build(config).unwrap();
+    let (router, state) = lowmail_server::build(config).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let stopping = state.clone();
+    // Shut down like `lowmail_server::serve`: sessions close inside the
+    // shutdown signal, before the server waits for connections.
+    let served = tokio::spawn(async move {
+        axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
+            .with_graceful_shutdown(async move {
+                let _ = stopped.await;
+                stopping.shutdown().await;
+            })
+            .await
+            .unwrap();
     });
-    Env { base: format!("http://{addr}"), _mail: mail }
+    Env { base: format!("http://{addr}"), mail, state, stop: Some(stop), served }
+}
+
+/// Signs in as alice and holds a message to a remote address for 30 s.
+async fn hold_message(env: &Env, c: &reqwest::Client, subject: &str) {
+    let (status, _) = post(c, &format!("{}/api/login", env.base), json!({"email": "alice", "password": "alice"})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, mut draft) = post(c, &format!("{}/api/rpc/compose.prepare", env.base), json!({"mode": "new"})).await;
+    draft["to"] = json!([{"email": "carol@example.com"}]);
+    draft["subject"] = json!(subject);
+    draft["html"] = json!("<p>Oi</p>");
+    let (status, item) =
+        post(c, &format!("{}/api/rpc/messages.sendLater", env.base), json!({"draft": draft, "saveCopy": true, "delaySeconds": 30})).await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    assert_eq!(item["status"], "waiting");
+    assert!(!sent_out(env, subject), "held, not sent yet");
+}
+
+/// The test mail server relayed a message with this subject.
+fn sent_out(env: &Env, subject: &str) -> bool {
+    env.mail.outbound().iter().any(|m| String::from_utf8_lossy(&m.raw).contains(&format!("Subject: {subject}")))
+}
+
+#[tokio::test]
+async fn held_message_goes_out_on_sign_out() {
+    let env = start().await;
+    let c = client();
+    hold_message(&env, &c, "Saindo").await;
+    let (status, _) = post(&c, &format!("{}/api/logout", env.base), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(sent_out(&env, "Saindo"), "signing out sends what was held");
+}
+
+#[tokio::test]
+async fn held_message_goes_out_when_the_session_expires() {
+    let env = start().await;
+    let c = client();
+    hold_message(&env, &c, "Expirou").await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    env.state.sessions.reap(Duration::from_millis(1)).await;
+    assert_eq!(env.state.sessions.count(), 0);
+    assert!(sent_out(&env, "Expirou"), "an expired session sends what was held");
+}
+
+#[tokio::test]
+async fn held_message_goes_out_on_shutdown_with_a_tab_open() {
+    let mut env = start().await;
+    let c = client();
+    hold_message(&env, &c, "Desligando").await;
+    // An open tab: its event stream must not hold the shutdown back.
+    let events = c.get(format!("{}/api/events", env.base)).send().await.unwrap();
+    assert_eq!(events.status(), StatusCode::OK);
+
+    env.stop.take().unwrap().send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), &mut env.served).await.expect("the server stopped").unwrap();
+    assert!(sent_out(&env, "Desligando"), "shutting down sends what was held");
+    // The tab heard about it before its stream ended.
+    let body = tokio::time::timeout(Duration::from_secs(5), events.text()).await.expect("the stream ended").unwrap();
+    assert!(body.contains("outboxSent"), "{body}");
+
+    // Nobody signs in while the server stops.
+    assert!(env.state.stopping.load(std::sync::atomic::Ordering::SeqCst));
 }
 
 fn client() -> reqwest::Client {

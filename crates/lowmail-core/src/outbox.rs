@@ -25,13 +25,15 @@ use crate::model::{Draft, MailEvent, OutboxItem, OutboxStatus, SendResult};
 
 /// Longest hold while the outbox lives only in memory.
 pub const MAX_HOLD: Duration = Duration::from_secs(5 * 60);
-/// Messages held at once per account.
+/// Messages waiting or on their way at once per account.
 pub const MAX_ITEMS: usize = 50;
-/// Failed messages nobody reopened are forgotten after this (their copy in
-/// Drafts, when there is one, stays).
+/// Failed messages kept per account; past this the oldest is forgotten.
+const MAX_FAILED: usize = 50;
+/// Failed messages nobody reopened or dismissed are forgotten after this
+/// (their copy in Drafts, when there is one, stays).
 const FAILED_TTL: Duration = Duration::from_secs(24 * 3600);
-/// Longest wait for sends in flight when the account closes.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(120);
+/// Longest a flush waits for its sends, all of them together.
+pub const FLUSH_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Why a held message was not sent. `rescued` is the message as saved in
 /// Drafts (with its `draft_ref`), when that worked.
@@ -139,7 +141,9 @@ impl Outbox {
         let item = {
             let mut entries = self.0.entries.lock();
             entries.retain(|_, e| !matches!(e.state, State::Failed { at, .. } if at.elapsed() > FAILED_TTL));
-            if entries.len() >= MAX_ITEMS {
+            // Failed messages wait for the user, not for the server: they do
+            // not take the place of new ones.
+            if entries.values().filter(|e| !matches!(e.state, State::Failed { .. })).count() >= MAX_ITEMS {
                 return Err(Error::new(ErrorKind::TooLarge, "Too many messages are waiting to be sent. Try again in a moment."));
             }
             let entry = Entry { draft, save_copy, send_at: send_at.max(now), state: State::Waiting(wake.clone()) };
@@ -174,6 +178,20 @@ impl Outbox {
         }
     }
 
+    /// Forgets a failed message the user has seen (its copy in Drafts, when
+    /// there is one, stays). A message still waiting is not touched.
+    pub fn dismiss(&self, id: &str) -> Result<()> {
+        let mut entries = self.0.entries.lock();
+        match entries.get(id).map(|e| &e.state) {
+            None => Ok(()),
+            Some(State::Failed { .. }) => {
+                entries.remove(id);
+                Ok(())
+            }
+            Some(_) => Err(Error::invalid("The message has not been sent yet.")),
+        }
+    }
+
     /// The held messages, the next to go first.
     pub fn list(&self) -> Vec<OutboxItem> {
         let mut items: Vec<OutboxItem> = self.0.entries.lock().iter().map(|(id, e)| e.item(id)).collect();
@@ -188,16 +206,27 @@ impl Outbox {
 
     /// Sends the message `id` if it is still waiting.
     async fn fire(&self, id: &str) {
-        let (draft, save_copy) = {
-            let mut entries = self.0.entries.lock();
-            let Some(entry) = entries.get_mut(id) else { return };
-            let State::Waiting(wake) = &entry.state else { return };
-            // The timer task may still be asleep when `flush` sends early.
-            wake.notify_one();
-            entry.state = State::Sending;
-            (entry.draft.clone(), entry.save_copy)
-        };
+        if let Some((draft, save_copy)) = self.claim(id) {
+            self.send_claimed(id, draft, save_copy).await;
+        }
+    }
+
+    /// Marks the message `id` as on its way, if it is still waiting, and
+    /// counts it as in flight before any await, so a flush that follows
+    /// always waits for it.
+    fn claim(&self, id: &str) -> Option<(Draft, bool)> {
+        let mut entries = self.0.entries.lock();
+        let entry = entries.get_mut(id)?;
+        let State::Waiting(wake) = &entry.state else { return None };
+        // The timer task may still be asleep when `flush` sends early.
+        wake.notify_one();
+        entry.state = State::Sending;
         self.0.sending.send_modify(|n| *n += 1);
+        Some((entry.draft.clone(), entry.save_copy))
+    }
+
+    /// Sends a claimed message and reports the outcome.
+    async fn send_claimed(&self, id: &str, draft: Draft, save_copy: bool) {
         let subject = draft.subject.clone();
         let event = match (self.0.deliver)(draft, save_copy).await {
             Ok(result) => {
@@ -211,12 +240,27 @@ impl Outbox {
                     "held message not sent: {}",
                     failure.error.detail.as_deref().unwrap_or(&failure.error.message)
                 );
-                if let Some(entry) = self.0.entries.lock().get_mut(id) {
+                let mut entries = self.0.entries.lock();
+                if let Some(entry) = entries.get_mut(id) {
                     if let Some(rescued) = failure.rescued {
                         entry.draft = *rescued;
                     }
                     entry.state = State::Failed { error: failure.error.clone(), saved_in_drafts, at: tokio::time::Instant::now() };
                 }
+                let mut failed: Vec<(String, tokio::time::Instant)> = entries
+                    .iter()
+                    .filter_map(|(k, e)| match e.state {
+                        State::Failed { at, .. } => Some((k.clone(), at)),
+                        _ => None,
+                    })
+                    .collect();
+                if failed.len() > MAX_FAILED {
+                    failed.sort_by_key(|(_, at)| *at);
+                    for (old, _) in &failed[..failed.len() - MAX_FAILED] {
+                        entries.remove(old);
+                    }
+                }
+                drop(entries);
                 MailEvent::OutboxFailed { id: id.to_string(), subject, error: failure.error, saved_in_drafts }
             }
         };
@@ -227,12 +271,21 @@ impl Outbox {
     /// Sends every waiting message now and refuses new ones: the account is
     /// closing (sign-out, expired session, quitting).
     pub async fn close(&self) {
-        self.0.closed.store(true, Ordering::SeqCst);
+        self.set_open(false);
         self.flush().await;
     }
 
-    /// Sends every waiting message now, one after the other, and waits for
-    /// sends already on their way.
+    /// Accepts new messages again (`false` refuses them, as `close` does,
+    /// without sending anything): the desktop stops holding messages while
+    /// an update installs and starts again if the install fails.
+    pub fn set_open(&self, open: bool) {
+        self.0.closed.store(!open, Ordering::SeqCst);
+    }
+
+    /// Sends every waiting message now, all at once, and waits for them and
+    /// for sends already on their way, at most `FLUSH_TIMEOUT` in all. The
+    /// sends run in their own tasks, so one that outlasts the wait still
+    /// finishes and reports.
     pub async fn flush(&self) {
         let mut waiting: Vec<(String, i64)> = self
             .0
@@ -244,11 +297,14 @@ impl Outbox {
             .collect();
         waiting.sort_by_key(|(_, at)| *at);
         for (id, _) in waiting {
-            self.fire(&id).await;
+            if let Some((draft, save_copy)) = self.claim(&id) {
+                let outbox = self.clone();
+                tokio::spawn(async move { outbox.send_claimed(&id, draft, save_copy).await });
+            }
         }
         let mut idle = self.0.sending.subscribe();
         if tokio::time::timeout(FLUSH_TIMEOUT, idle.wait_for(|n| *n == 0)).await.is_err() {
-            tracing::warn!("held messages still sending when the account closed");
+            tracing::warn!("held messages still sending after {} s", FLUSH_TIMEOUT.as_secs());
         }
     }
 }
@@ -423,5 +479,76 @@ mod tests {
         assert!(item.send_at >= now_ms() - 1000);
         tokio::time::sleep(Duration::from_millis(10)).await;
         assert!(outbox.list().is_empty());
+    }
+
+    fn failing_outbox() -> Outbox {
+        let send = deliver(|_d: Draft, _| async move {
+            Err(Failure { error: Error::new(ErrorKind::Network, "The server cannot be reached."), rescued: None })
+        });
+        let (events, _) = broadcast::channel(256);
+        Outbox::new(send, events)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_messages_can_be_dismissed_and_do_not_block_new_ones() {
+        let outbox = failing_outbox();
+        let mut ids = Vec::new();
+        for i in 0..MAX_ITEMS {
+            ids.push(outbox.hold(draft(&format!("F{i}")), true, in_secs(1)).unwrap().id);
+        }
+        // Full while they wait.
+        assert_eq!(outbox.hold(draft("Cheio"), true, in_secs(1)).unwrap_err().kind, ErrorKind::TooLarge);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(outbox.list().len(), MAX_ITEMS);
+        assert!(outbox.list().iter().all(|i| i.status == OutboxStatus::Failed));
+        // Failed ones do not count: new messages are still accepted.
+        let next = outbox.hold(draft("Novo"), true, in_secs(30)).unwrap();
+        // Dismissing forgets a failure, once seen; a waiting message stays.
+        outbox.dismiss(&ids[0]).unwrap();
+        outbox.dismiss(&ids[0]).unwrap();
+        assert_eq!(outbox.dismiss(&next.id).unwrap_err().kind, ErrorKind::Invalid);
+        assert_eq!(outbox.list().len(), MAX_ITEMS);
+        assert!(outbox.list().iter().all(|i| i.id != ids[0]));
+        // Past MAX_FAILED, the oldest failure goes.
+        outbox.cancel(&next.id).unwrap();
+        for i in 0..3 {
+            outbox.hold(draft(&format!("G{i}")), true, in_secs(1)).unwrap();
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(outbox.list().len(), MAX_FAILED);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn flush_sends_together_within_one_deadline() {
+        // A server that never answers: every send hangs.
+        let started: Log = Arc::default();
+        let seen = started.clone();
+        let send = deliver(move |d: Draft, _| {
+            seen.lock().push(d.subject.clone());
+            async move { std::future::pending::<Delivered>().await }
+        });
+        let (events, _rx) = broadcast::channel(16);
+        let outbox = Outbox::new(send, events);
+        for i in 0..3 {
+            outbox.hold(draft(&format!("M{i}")), true, in_secs(30)).unwrap();
+        }
+        let begun = Instant::now();
+        outbox.close().await;
+        // All three started at once, and the wait ended after one deadline,
+        // not three.
+        assert_eq!(started.lock().len(), 3);
+        assert!(begun.elapsed() <= FLUSH_TIMEOUT + Duration::from_secs(1), "{:?}", begun.elapsed());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_paused_outbox_refuses_new_messages_until_reopened() {
+        let (outbox, log, _events) = ok_outbox();
+        outbox.hold(draft("Antes"), true, in_secs(30)).unwrap();
+        outbox.set_open(false);
+        assert!(outbox.hold(draft("Durante"), true, in_secs(5)).is_err());
+        outbox.flush().await;
+        assert_eq!(*log.lock(), vec!["Antes".to_string()]);
+        outbox.set_open(true);
+        outbox.hold(draft("Depois"), true, in_secs(5)).unwrap();
     }
 }

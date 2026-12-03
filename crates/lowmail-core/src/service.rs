@@ -856,9 +856,20 @@ impl MailClient {
         self.outbox.pending()
     }
 
-    /// Sends every held message now (quitting the app).
+    /// Forgets a failed message the user has seen.
+    pub fn dismiss_send(&self, id: &str) -> Result<()> {
+        self.outbox.dismiss(id)
+    }
+
+    /// Sends every held message now (quitting the app, installing an update).
     pub async fn flush_outbox(&self) {
         self.outbox.flush().await;
+    }
+
+    /// Stops (`false`) or starts again accepting messages to hold; while
+    /// stopped, `send_later` is refused and nothing new waits.
+    pub fn set_outbox_open(&self, open: bool) {
+        self.outbox.set_open(open);
     }
 
     /// The outbox's delivery: `send`, and when that fails, a copy in Drafts
