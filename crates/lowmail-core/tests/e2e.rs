@@ -1137,3 +1137,275 @@ async fn failed_send_is_saved_in_drafts_when_possible() {
     assert_eq!(back.draft_ref.as_ref().map(|r| r.uid), Some(copy.uid));
     assert_eq!(back.to.len(), 101);
 }
+
+// ---- labels, snooze, scheduled sending ----
+
+const ALICE: &str = "alice@lowmail.test";
+
+async fn connect_with(server: &lowmail_testserver::Server, store: &Arc<Store>) -> Arc<MailClient> {
+    MailClient::connect(account(server, ALICE), "alice".into(), store.clone(), ALICE.into(), 2).await.unwrap()
+}
+
+/// The next event `pick` accepts (a minute at most).
+async fn event_where<T>(events: &mut tokio::sync::broadcast::Receiver<MailEvent>, pick: impl Fn(MailEvent) -> Option<T>) -> T {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            match events.recv().await {
+                Ok(e) => {
+                    if let Some(t) = pick(e) {
+                        return t;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(e) => panic!("event channel: {e}"),
+            }
+        }
+    })
+    .await
+    .expect("the expected event")
+}
+
+async fn keyword_count(c: &MailClient, keyword: &str) -> usize {
+    found(c, Query::Keyword { value: keyword.into() }).await.len()
+}
+
+#[tokio::test]
+async fn labels_are_keywords_on_the_server() {
+    let (server, c) = setup().await;
+    let state = dispatch(&c, "labels.list", json!({})).await.unwrap();
+    assert_eq!(state["canCreate"], true);
+    assert_eq!(state["labels"], json!([]));
+    let saved = dispatch(&c, "labels.save", json!({ "label": { "id": "", "name": "Trabalho Ágil", "color": "ocean" } })).await.unwrap();
+    let work: Label = serde_json::from_value(saved).unwrap();
+    assert_eq!(work.keyword, "$label_trabalho_agil");
+    assert_eq!(work.color, "ocean");
+    let err = dispatch(&c, "labels.save", json!({ "label": { "id": "", "name": "trabalho ágil" } })).await.unwrap_err();
+    assert_eq!(err.kind, lowmail_core::ErrorKind::Invalid, "names are unique");
+
+    let page = c.list("INBOX", 0, 3, &Sort::default(), &Filter::default()).await.unwrap();
+    let uids: Vec<u32> = page.items.iter().take(2).map(|m| m.uid).collect();
+    dispatch(&c, "messages.labels", json!({ "folder": "INBOX", "uids": uids, "add": [work.keyword] })).await.unwrap();
+    let marked = c.summaries("INBOX", &uids).await.unwrap();
+    assert!(marked.iter().all(|m| m.flags.keywords.contains(&work.keyword)));
+    assert_eq!(found(&c, Query::Keyword { value: work.keyword.clone() }).await, uids.iter().copied().collect());
+    // Only defined labels are added; keywords must be atoms.
+    let err = dispatch(&c, "messages.labels", json!({ "folder": "INBOX", "uids": uids, "add": ["$label_other"] })).await.unwrap_err();
+    assert_eq!(err.kind, lowmail_core::ErrorKind::Invalid);
+    let err = dispatch(&c, "messages.labels", json!({ "folder": "INBOX", "uids": uids, "remove": ["a b)"] })).await.unwrap_err();
+    assert_eq!(err.kind, lowmail_core::ErrorKind::Invalid);
+    let bad = Filter { query: Some(Query::Keyword { value: "x) OR (ALL".into() }), ..Filter::default() };
+    assert!(c.list("INBOX", 0, 10, &Sort::default(), &bad).await.is_err());
+
+    // Renaming keeps the keyword, so the messages keep the label.
+    let saved = dispatch(&c, "labels.save", json!({ "label": { "id": work.id, "name": "Projetos", "color": "crimson" } })).await.unwrap();
+    let renamed: Label = serde_json::from_value(saved).unwrap();
+    assert_eq!(renamed.keyword, work.keyword);
+    assert_eq!(c.labels().await.unwrap().labels, vec![renamed.clone()]);
+    assert_eq!(keyword_count(&c, &work.keyword).await, 2);
+
+    // Removed from one message; deleting the label purges the rest.
+    dispatch(&c, "messages.labels", json!({ "folder": "INBOX", "uids": [uids[0]], "remove": [work.keyword] })).await.unwrap();
+    assert_eq!(keyword_count(&c, &work.keyword).await, 1);
+    dispatch(&c, "labels.delete", json!({ "id": renamed.id })).await.unwrap();
+    assert_eq!(keyword_count(&c, &work.keyword).await, 0);
+    assert!(c.labels().await.unwrap().labels.is_empty());
+
+    // A server without `\*` in PERMANENTFLAGS: creating is refused.
+    // (PERMANENTFLAGS come with SELECT: a new sign-in sees the change.)
+    server.lock_keywords(true);
+    c.close().await;
+    let c = connect_with(&server, c.store()).await;
+    assert!(!c.labels().await.unwrap().can_create);
+    let err = c.save_label(Label { name: "Nova".into(), ..Label::default() }).await.unwrap_err();
+    assert_eq!(err.kind, lowmail_core::ErrorKind::Unsupported);
+}
+
+#[tokio::test]
+async fn snoozed_message_wakes_at_sign_in_unread_and_on_top() {
+    let (server, c) = setup().await;
+    let store = c.store().clone();
+    let page = c.list("INBOX", 0, 100, &Sort::default(), &Filter::default()).await.unwrap();
+    let oldest = page.items.last().unwrap().clone();
+    assert!(oldest.message_id.is_some());
+    c.set_flags("INBOX", &[oldest.uid], &FlagChange { seen: Some(true), ..Default::default() }).await.unwrap();
+    let err = c.snooze("INBOX", &[oldest.uid], in_ms(1000)).await.unwrap_err();
+    assert_eq!(err.kind, lowmail_core::ErrorKind::Invalid, "too soon");
+
+    let moved =
+        dispatch(&c, "messages.snooze", json!({ "folder": "INBOX", "uids": [oldest.uid], "until": in_ms(3_600_000) })).await.unwrap();
+    let snoozed = moved["folder"].as_str().unwrap().to_string();
+    let folders = c.folders(false).await.unwrap();
+    assert!(folders.iter().any(|f| f.path == snoozed && f.role == Some(FolderRole::Snoozed)), "created and recognised");
+    let inbox = c.list("INBOX", 0, 100, &Sort::default(), &Filter::default()).await.unwrap();
+    assert!(inbox.items.iter().all(|m| m.message_id != oldest.message_id));
+    let there = c.list(&snoozed, 0, 50, &Sort::default(), &Filter::default()).await.unwrap();
+    let item = there.items.iter().find(|m| m.message_id == oldest.message_id).expect("in Snoozed");
+    assert!(item.snooze.as_ref().is_some_and(|s| !s.back), "snoozed until a time");
+
+    // Signed out while the time passes: the next sign-in wakes it.
+    c.close().await;
+    for mut r in store.snoozes(ALICE).unwrap() {
+        r.wake_at = in_ms(-1000);
+        store.add_snooze(ALICE, &r).unwrap();
+    }
+    let c = connect_with(&server, &store).await;
+    let woke = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let page = c.list("INBOX", 0, 100, &Sort::default(), &Filter::default()).await.unwrap();
+            if page.items.first().is_some_and(|m| m.message_id == oldest.message_id) {
+                return page.items[0].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("back on top of the inbox");
+    assert!(!woke.flags.seen, "unread");
+    assert!(woke.snooze.as_ref().is_some_and(|s| s.back), "marked as back from snooze");
+    let there = c.list(&snoozed, 0, 50, &Sort::default(), &Filter::default()).await.unwrap();
+    assert!(there.items.iter().all(|m| m.message_id != oldest.message_id));
+    // Once read it is an ordinary message again, in date order.
+    c.set_flags("INBOX", &[woke.uid], &FlagChange { seen: Some(true), ..Default::default() }).await.unwrap();
+    let page = c.list("INBOX", 0, 100, &Sort::default(), &Filter::default()).await.unwrap();
+    assert_eq!(page.items.last().unwrap().message_id, oldest.message_id);
+}
+
+#[tokio::test]
+async fn snooze_again_unsnooze_and_wake_while_signed_in() {
+    let (_server, c) = setup().await;
+    let store = c.store().clone();
+    let page = c.list("INBOX", 0, 50, &Sort::default(), &Filter::default()).await.unwrap();
+    let (a, b) = (page.items[0].clone(), page.items[1].clone());
+    let moved = c.snooze("INBOX", &[a.uid, b.uid], in_ms(3_600_000)).await.unwrap();
+    let records = store.snoozes(ALICE).unwrap();
+    assert_eq!(records.len(), 2);
+    assert!(records.iter().all(|r| r.origin == "INBOX" && r.folder == moved.folder));
+
+    // Snoozing again inside Snoozed changes the time only.
+    let there = c.list(&moved.folder, 0, 50, &Sort::default(), &Filter::default()).await.unwrap();
+    let a_there = there.items.iter().find(|m| m.message_id == a.message_id).unwrap().clone();
+    let b_there = there.items.iter().find(|m| m.message_id == b.message_id).unwrap().clone();
+    let later = in_ms(7_200_000);
+    c.snooze(&moved.folder, &[b_there.uid], later).await.unwrap();
+    let mark = c.summaries(&moved.folder, &[b_there.uid]).await.unwrap()[0].snooze;
+    assert_eq!(mark.map(|s| s.until), Some(later));
+
+    // Unsnooze: back to the inbox now, its record gone.
+    dispatch(&c, "messages.unsnooze", json!({ "folder": moved.folder, "uids": [b_there.uid] })).await.unwrap();
+    let inbox = c.list("INBOX", 0, 50, &Sort::default(), &Filter::default()).await.unwrap();
+    assert!(inbox.items.iter().any(|m| m.message_id == b.message_id));
+    assert_eq!(store.snoozes(ALICE).unwrap().len(), 1);
+
+    // The other wakes while signed in.
+    let mut events = c.subscribe();
+    for mut r in store.snoozes(ALICE).unwrap() {
+        r.wake_at = in_ms(-1);
+        store.add_snooze(ALICE, &r).unwrap();
+    }
+    c.check_timers();
+    let (folder, count) = event_where(&mut events, |e| match e {
+        MailEvent::SnoozeWoke { folder, count } => Some((folder, count)),
+        _ => None,
+    })
+    .await;
+    assert_eq!((folder.as_str(), count), ("INBOX", 1));
+    let inbox = c.list("INBOX", 0, 50, &Sort::default(), &Filter::default()).await.unwrap();
+    assert_eq!(inbox.items[0].message_id, a_there.message_id);
+}
+
+fn scheduled_draft(c: &MailClient, subject: &str) -> Draft {
+    let up = c.add_upload("plano.txt", "text/plain", b"passo 1".to_vec()).unwrap();
+    Draft {
+        to: vec![Address::new(None, "someone@example.com")],
+        subject: subject.into(),
+        html: Some("<p>Na hora certa</p>".into()),
+        attachments: vec![DraftAttachment {
+            source: AttachmentSource::Upload { id: up.id },
+            filename: up.filename,
+            content_type: up.content_type,
+            size: up.size,
+            inline: false,
+            content_id: None,
+        }],
+        ..Draft::default()
+    }
+}
+
+#[tokio::test]
+async fn scheduled_message_goes_out_at_its_time_with_its_files() {
+    let (server, c) = setup().await;
+    let draft = c.save_draft(scheduled_draft(&c, "Agendada")).await.unwrap();
+    let draft_uid = draft.draft_ref.as_ref().unwrap().uid;
+    let outbound_before = server.outbound().len();
+    let mut events = c.subscribe();
+    let item = dispatch(&c, "scheduled.create", json!({ "draft": draft, "saveCopy": true, "sendAt": in_ms(1500) })).await.unwrap();
+    let id = item["id"].as_str().unwrap().to_string();
+    assert_eq!(item["files"], 1);
+    assert_eq!(item["subject"], "Agendada");
+    assert_eq!(item["status"], "waiting");
+    // The Drafts copy went: the Scheduled list holds the message now.
+    assert!(c.summaries("Drafts", &[draft_uid]).await.unwrap().is_empty());
+    assert_eq!(dispatch(&c, "scheduled.list", json!({})).await.unwrap().as_array().unwrap().len(), 1);
+    assert_eq!(server.outbound().len(), outbound_before);
+
+    let (sent_id, result) = event_where(&mut events, |e| match e {
+        MailEvent::ScheduledSent { id, result, .. } => Some((id, result)),
+        _ => None,
+    })
+    .await;
+    assert_eq!(sent_id, id);
+    assert!(result.saved);
+    assert!(c.scheduled().unwrap().is_empty());
+    let out = server.outbound();
+    assert_eq!(out.len(), outbound_before + 1);
+    assert!(String::from_utf8_lossy(&out.last().unwrap().raw).contains("plano.txt"), "the file went with it");
+    let sent = c.list("Sent", 0, 50, &Sort::default(), &Filter::default()).await.unwrap();
+    assert_eq!(sent.items.iter().filter(|m| m.subject == "Agendada").count(), 1);
+}
+
+#[tokio::test]
+async fn scheduled_messages_survive_a_restart_and_overdue_ones_go_at_sign_in() {
+    let (server, c) = setup().await;
+    let store = c.store().clone();
+    let item = c.schedule_send(scheduled_draft(&c, "Depois do reinício"), true, in_ms(3_600_000)).await.unwrap();
+    let keep = c.schedule_send(scheduled_draft(&c, "Fica para depois"), true, in_ms(3_600_000)).await.unwrap();
+    let outbound_before = server.outbound().len();
+    c.close().await;
+
+    // A restart: the next client of the account finds both.
+    let c = connect_with(&server, &store).await;
+    assert_eq!(c.scheduled().unwrap().len(), 2);
+    let at = in_ms(3_000_000);
+    let changed = dispatch(&c, "scheduled.reschedule", json!({ "id": item.id, "sendAt": at })).await.unwrap();
+    assert_eq!(changed["sendAt"], at);
+    c.close().await;
+    assert_eq!(server.outbound().len(), outbound_before, "closing does not send scheduled messages");
+
+    // Its time passes while nobody is signed in: it goes at the next sign-in.
+    store.reschedule(ALICE, &item.id, in_ms(-60_000)).unwrap();
+    let c = connect_with(&server, &store).await;
+    let mut events = c.subscribe();
+    if c.scheduled().unwrap().len() == 2 {
+        let id = event_where(&mut events, |e| match e {
+            MailEvent::ScheduledSent { id, .. } => Some(id),
+            _ => None,
+        })
+        .await;
+        assert_eq!(id, item.id);
+    }
+    assert_eq!(server.outbound().len(), outbound_before + 1);
+    let left = c.scheduled().unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, keep.id);
+
+    // Cancel: the message comes back for the editor, its file uploaded again.
+    let back: Draft = serde_json::from_value(dispatch(&c, "scheduled.cancel", json!({ "id": keep.id })).await.unwrap()).unwrap();
+    assert_eq!(back.subject, "Fica para depois");
+    assert_eq!(back.to, vec![Address::new(None, "someone@example.com")]);
+    assert_eq!(back.attachments.len(), 1);
+    let AttachmentSource::Upload { id: up } = &back.attachments[0].source else { panic!("an upload") };
+    assert_eq!(c.upload_bytes(up).unwrap().1.as_slice(), b"passo 1");
+    assert!(c.scheduled().unwrap().is_empty());
+    let err = dispatch(&c, "scheduled.cancel", json!({ "id": keep.id })).await.unwrap_err();
+    assert_eq!(err.kind, lowmail_core::ErrorKind::NotFound);
+}

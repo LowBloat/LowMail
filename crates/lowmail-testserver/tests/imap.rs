@@ -525,3 +525,45 @@ async fn large_append_round_trip() {
     assert_eq!(bodies.len(), 2);
     s.logout().await.unwrap();
 }
+
+#[tokio::test]
+async fn keywords_store_fetch_search_and_permanentflags() {
+    let server = server().await;
+    let mut s = imap_login(&server, ALICE, "alice").await;
+    let inbox = s.select("INBOX").await.unwrap();
+    assert!(inbox.permanent_flags.contains(&Flag::MayCreate), "the wildcard is announced by default");
+    let uids: Vec<u32> = {
+        let mut v: Vec<u32> = s.uid_search("ALL").await.unwrap().into_iter().collect();
+        v.sort_unstable();
+        v
+    };
+    let (a, b) = (uids[0], uids[1]);
+    s.uid_store(format!("{a},{b}"), "+FLAGS.SILENT ($label_work)").await.unwrap().try_collect::<Vec<Fetch>>().await.unwrap();
+    s.uid_store(b.to_string(), "+FLAGS.SILENT ($label_home)").await.unwrap().try_collect::<Vec<Fetch>>().await.unwrap();
+
+    let fetched: Vec<Fetch> = s.uid_fetch(b.to_string(), "FLAGS").await.unwrap().try_collect().await.unwrap();
+    let flags: Vec<Flag<'_>> = fetched[0].flags().collect();
+    assert!(flags.contains(&Flag::Custom("$label_work".into())));
+    assert!(flags.contains(&Flag::Custom("$label_home".into())));
+
+    let mut work: Vec<u32> = s.uid_search("KEYWORD $label_work").await.unwrap().into_iter().collect();
+    work.sort_unstable();
+    assert_eq!(work, vec![a, b]);
+    let not_home: Vec<u32> = s.uid_search("KEYWORD $label_work UNKEYWORD $label_home").await.unwrap().into_iter().collect();
+    assert_eq!(not_home, vec![a]);
+
+    // Locked: no `\*`, new keywords refused, known ones still stored and removed.
+    server.lock_keywords(true);
+    let inbox = s.select("INBOX").await.unwrap();
+    assert!(!inbox.permanent_flags.contains(&Flag::MayCreate));
+    assert!(inbox.permanent_flags.contains(&Flag::Custom("$label_work".into())));
+    let (_, done) = raw_command!(s, &format!("UID STORE {a} +FLAGS ($label_new)"));
+    assert_eq!(*done_parts(done.parsed()).0, Status::No);
+    let (_, done) = raw_command!(s, &format!("UID STORE {a} +FLAGS.SILENT ($label_home)"));
+    assert!(done_ok(done.parsed()));
+    let (_, done) = raw_command!(s, &format!("UID STORE {a},{b} -FLAGS.SILENT ($label_work)"));
+    assert!(done_ok(done.parsed()));
+    assert!(s.uid_search("KEYWORD $label_work").await.unwrap().is_empty());
+    server.lock_keywords(false);
+    s.logout().await.unwrap();
+}

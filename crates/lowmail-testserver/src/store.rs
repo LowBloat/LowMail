@@ -181,6 +181,8 @@ impl Account {
 pub(crate) struct Inner {
     accounts: BTreeMap<String, Account>,
     pub outbound: Vec<OutboundMail>,
+    /// New keywords refused: PERMANENTFLAGS without `\*` (`Server::lock_keywords`).
+    pub keywords_locked: bool,
     next_validity: u32,
 }
 
@@ -257,7 +259,7 @@ pub(crate) struct Store {
 impl Store {
     pub(crate) fn new(users: &[(String, String)]) -> Self {
         let base = (chrono::Utc::now().timestamp() as u32) & 0x3fff_ffff;
-        let mut inner = Inner { accounts: BTreeMap::new(), outbound: Vec::new(), next_validity: base };
+        let mut inner = Inner { accounts: BTreeMap::new(), outbound: Vec::new(), keywords_locked: false, next_validity: base };
         for (email, password) in users {
             inner.accounts.insert(
                 email.to_ascii_lowercase(),

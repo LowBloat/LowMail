@@ -333,6 +333,89 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
             ok(())
         }
         "messages.outbox" => ok(client.outbox()),
+        // ---- scheduled sending (kept in the store) ----
+        "scheduled.create" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct A {
+                draft: Draft,
+                #[serde(default = "yes")]
+                save_copy: bool,
+                /// Milliseconds since the epoch.
+                send_at: i64,
+            }
+            let a: A = params(p)?;
+            ok(client.schedule_send(a.draft, a.save_copy, a.send_at).await?)
+        }
+        "scheduled.list" => ok(client.scheduled()?),
+        "scheduled.cancel" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+            }
+            let a: A = params(p)?;
+            ok(client.cancel_scheduled(&a.id)?)
+        }
+        "scheduled.reschedule" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct A {
+                id: String,
+                send_at: i64,
+            }
+            let a: A = params(p)?;
+            ok(client.reschedule(&a.id, a.send_at)?)
+        }
+        // ---- snooze ----
+        "messages.snooze" => {
+            #[derive(Deserialize)]
+            struct A {
+                folder: String,
+                uids: Vec<u32>,
+                /// Milliseconds since the epoch.
+                until: i64,
+            }
+            let a: A = params(p)?;
+            ok(client.snooze(&a.folder, &a.uids, a.until).await?)
+        }
+        "messages.unsnooze" => {
+            let a: MessagesArg = params(p)?;
+            client.unsnooze(&a.folder, &a.uids).await?;
+            ok(())
+        }
+        // ---- labels ----
+        "labels.list" => ok(client.labels().await?),
+        "labels.save" => {
+            #[derive(Deserialize)]
+            struct A {
+                label: Label,
+            }
+            let a: A = params(p)?;
+            ok(client.save_label(a.label).await?)
+        }
+        "labels.delete" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+            }
+            let a: A = params(p)?;
+            client.delete_label(&a.id).await?;
+            ok(())
+        }
+        "messages.labels" => {
+            #[derive(Deserialize)]
+            struct A {
+                folder: String,
+                uids: Vec<u32>,
+                #[serde(default)]
+                add: Vec<String>,
+                #[serde(default)]
+                remove: Vec<String>,
+            }
+            let a: A = params(p)?;
+            client.set_labels(&a.folder, &a.uids, &a.add, &a.remove).await?;
+            ok(())
+        }
         "compose.suggest" => {
             #[derive(Deserialize)]
             struct A {
