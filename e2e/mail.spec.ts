@@ -45,7 +45,7 @@ test("opens a message and shows its body", async ({ page }) => {
 
 test("searches the folder and clears the search", async ({ page }) => {
 	const inbox = messageList(page, "Inbox");
-	const search = page.getByRole("searchbox", { name: "Search mail" });
+	const search = page.getByRole("combobox", { name: "Search mail" });
 	await findMessage(page, "Inbox", "Kickoff do projeto Atlas", "Atlas");
 	await expect(inbox.getByRole("option", { name: "Testando o LowMail" })).toHaveCount(0);
 
@@ -112,7 +112,7 @@ test("moves a message to another folder", async ({ page }) => {
 	await findMessage(page, "Projetos", subject);
 	// Searched again in the inbox: it is gone from the server's inbox too.
 	await openFolder(page, "Inbox");
-	await page.getByRole("searchbox", { name: "Search mail" }).fill(subject);
-	await page.getByRole("searchbox", { name: "Search mail" }).press("Enter");
+	await page.getByRole("combobox", { name: "Search mail" }).fill(subject);
+	await page.getByRole("combobox", { name: "Search mail" }).press("Enter");
 	await expect(page.getByText("Nothing found")).toBeVisible();
 });

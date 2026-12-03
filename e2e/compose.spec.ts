@@ -31,7 +31,8 @@ test("a reply is kept in Sent and reaches the sender", async ({ page, browser })
 	await subjectField.fill(replySubject);
 	await typeBody(page, text);
 	await page.getByRole("button", { name: "Send", exact: true }).click();
-	await expect(page.getByText("Message sent.")).toBeVisible();
+	// Undo send holds the message for 10 s by default before it goes out.
+	await expect(page.getByText("Message sent.")).toBeVisible({ timeout: 30_000 });
 
 	await openFolder(page, "Sent");
 	await expect(row(page, "Sent", replySubject)).toBeVisible();
@@ -65,7 +66,8 @@ test("a new message with an attachment is sent and received", async ({ page, bro
 	await expect(page.getByRole("button", { name: `Remove ${filename}` })).toBeVisible();
 
 	await page.getByRole("button", { name: "Send", exact: true }).click();
-	await expect(page.getByText("Message sent.")).toBeVisible();
+	// Undo send holds the message for 10 s by default before it goes out.
+	await expect(page.getByText("Message sent.")).toBeVisible({ timeout: 30_000 });
 	await expect(page.getByRole("region", { name: "New message" })).toHaveCount(0);
 
 	await openFolder(page, "Sent");

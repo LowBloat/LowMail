@@ -75,7 +75,7 @@ export async function openFolder(page: Page, name: string) {
  * keeps its row rendered (and makes a missing row mean "not on the server").
  */
 export async function findMessage(page: Page, folder: string, subject: string, query = subject) {
-	const search = page.getByRole("searchbox", { name: "Search mail" });
+	const search = page.getByRole("combobox", { name: "Search mail" });
 	await search.fill(query);
 	await search.press("Enter");
 	await expect(row(page, folder, subject)).toBeVisible();
@@ -101,7 +101,9 @@ export async function moreAction(page: Page, name: string) {
 /** Types into the compose editor (an editable frame). */
 export async function typeBody(page: Page, text: string) {
 	const body = page.locator('iframe[title="Message body"]').contentFrame().locator("body");
-	await body.click();
+	// The editable area's first line: a reply's quoted mail sits below it as a
+	// part of its own, so a click in the middle of the frame may land there.
+	await body.locator(".ProseMirror").click({ position: { x: 8, y: 8 } });
 	await page.keyboard.press("Control+Home");
 	await page.keyboard.type(text);
 	await expect(body).toContainText(text);
