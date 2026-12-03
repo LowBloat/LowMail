@@ -9,7 +9,8 @@ import { errorText, t } from "../i18n/index.svelte";
 import { displayName, folderLabel } from "../format";
 import { notify } from "../notify";
 import { parseQuery, resolveFolder, type FolderLike, type QueryError } from "../search-query";
-import type { Filter, Folder, FolderCount, MailEvent, Message, MessagePage, MessageSummary, SearchScope, Sort } from "../types";
+import { aggregate, messageToOpen, messagesOf as rowsToMessages, rowKeys, withoutMessages, type ConversationRow } from "../conversations";
+import type { Filter, Folder, FolderCount, GroupedResults, MailEvent, Message, MessagePage, MessageSummary, SearchScope, Sort } from "../types";
 import { app } from "./app.svelte";
 import { confirm } from "./dialogs.svelte";
 
@@ -75,6 +76,17 @@ class MailState {
 	anchor: RowKey | null = null;
 	focused = $state<RowKey | null>(null);
 
+	// Grouped by conversation (see conversations.ts): `keys` holds one row per
+	// conversation, its first message's key, plus the messages of expanded ones.
+	/** Each conversation's messages, its row first, in list order. */
+	private groups: RowKey[][] = [];
+	/** A conversation's row → its messages; empty when the list is not grouped. */
+	conversations = $state.raw(new Map<RowKey, RowKey[]>());
+	/** Message → the row of its conversation. */
+	private rowOf = new Map<RowKey, RowKey>();
+	/** Conversations whose messages are listed under their row. */
+	expanded = new SvelteSet<RowKey>();
+
 	open = $state<RowKey | null>(null);
 	message = $state<Message | null>(null);
 	messageLoading = $state(false);
@@ -100,10 +112,22 @@ class MailState {
 		return this.folders.find((f) => f.role === "inbox")?.unread ?? 0;
 	}
 
-	/** Row keys in list order that are selected, or the focused row. */
+	/** Messages (row keys) the actions apply to: the selected rows in list
+	 * order, or the focused row; a collapsed conversation's row stands for all
+	 * of its messages. */
 	get targets(): RowKey[] {
-		if (this.selected.size) return this.keys.filter((k) => this.selected.has(k));
-		return this.focused ? [this.focused] : this.open ? [this.open] : [];
+		const rows = this.selected.size ? this.keys.filter((k) => this.selected.has(k)) : this.focused ? [this.focused] : this.open ? [this.open] : [];
+		return this.messagesOf(rows);
+	}
+
+	/**
+	 * The messages that rows stand for: a collapsed conversation's row is every
+	 * message of the conversation in the list, any other row its own message.
+	 * Every list action goes through this (`targets` does), so actions on
+	 * conversations apply to all their messages.
+	 */
+	messagesOf(rows: RowKey[]): RowKey[] {
+		return rowsToMessages(rows, this.conversations, this.expanded);
 	}
 
 	// ---- start ----------------------------------------------------------
@@ -135,7 +159,7 @@ class MailState {
 		this.listToken++;
 		this.closeMessage();
 		this.folders = [];
-		this.keys = [];
+		this.setGroups(null, []);
 		this.rows.clear();
 		this.selected.clear();
 		this.open = null;
@@ -214,12 +238,16 @@ class MailState {
 		this.listLoading = true;
 		this.listError = null;
 		try {
+			const group = this.groupable;
 			if (this.searchEverywhere) {
-				const items = await call<MessageSummary[]>("messages.searchAll", { filter: $state.snapshot(this.filter) });
+				const filter = $state.snapshot(this.filter);
+				const found = group ? await call<GroupedResults>("messages.searchAll", { filter, group }) : { items: await call<MessageSummary[]>("messages.searchAll", { filter }), threads: null };
 				if (token !== this.listToken) return;
+				const items = found.items;
 				this.rows.clear();
 				for (const m of items) this.rows.set(keyOf(m.folder, m.uid), reactive(m));
-				this.keys = items.map((m) => keyOf(m.folder, m.uid));
+				const keys = items.map((m) => keyOf(m.folder, m.uid));
+				this.setGroups(found.threads?.map((t) => t.map((i) => keys[i])) ?? null, keys);
 				this.total = items.length;
 			} else {
 				const folder = this.folder;
@@ -229,21 +257,25 @@ class MailState {
 					limit: app.settings.pageSize || ROW_BATCH,
 					sort: $state.snapshot(this.sort),
 					filter: $state.snapshot(this.filter),
+					...(group ? { group } : {}),
 				});
 				if (token !== this.listToken) return;
 				const keep = keepPosition ? new Map(this.rows) : null;
 				this.rows.clear();
 				for (const m of page.items) this.rows.set(keyOf(folder, m.uid), reactive(m));
-				this.keys = page.uids.map((u) => keyOf(folder, u));
+				const keys = page.uids.map((u) => keyOf(folder, u));
+				this.setGroups(page.threads?.map((t) => t.map((u) => keyOf(folder, u))) ?? null, keys);
 				// Rows already known keep showing while the visible range reloads.
-				if (keep) for (const k of this.keys) if (!this.rows.has(k) && keep.has(k)) this.rows.set(k, keep.get(k)!);
+				if (keep) for (const k of keys) if (!this.rows.has(k) && keep.has(k)) this.rows.set(k, keep.get(k)!);
 				this.total = page.total;
 				const f = this.folders.find((x) => x.path === folder);
 				if (f && !filterActive(this.filter)) f.total = page.total;
 			}
 			const present = new Set(this.keys);
 			for (const k of [...this.selected]) if (!present.has(k)) this.selected.delete(k);
-			if (this.focused && !present.has(this.focused)) this.focused = null;
+			// The cursor stays on its message, or on the row of its conversation.
+			const focus = this.focused && this.rowFor(this.focused);
+			this.focused = focus && present.has(focus) ? focus : null;
 			app.online = true;
 		} catch (e) {
 			if (token === this.listToken) this.listError = errorText(e);
@@ -252,13 +284,16 @@ class MailState {
 		}
 	}
 
-	/** Loads the summaries of rows `from..to` that are not loaded yet. */
+	/** Loads the summaries of rows `from..to` that are not loaded yet (all the
+	 * messages of a collapsed conversation, which its row sums up). */
 	async ensureRows(from: number, to: number) {
-		const missing = this.keys.slice(Math.max(0, from), to).filter((k) => !this.rows.has(k) && !this.pending.has(k));
+		const lacking = (k: RowKey) => !this.rows.has(k) && !this.pending.has(k);
+		const visible = this.keys.slice(Math.max(0, from), to);
+		const missing = this.messagesOf(visible).filter(lacking);
 		if (!missing.length) return;
 		// Fetch a whole batch around the gap, so scrolling stays smooth.
-		const start = this.keys.indexOf(missing[0]);
-		const batch = this.keys.slice(start, start + ROW_BATCH).filter((k) => !this.rows.has(k) && !this.pending.has(k));
+		const start = Math.max(0, from) + visible.findIndex((row) => this.messagesOf([row]).some(lacking));
+		const batch = this.messagesOf(this.keys.slice(start, start + ROW_BATCH)).filter(lacking).slice(0, ROW_BATCH * 5);
 		batch.forEach((k) => this.pending.add(k));
 		const token = this.listToken;
 		try {
@@ -340,7 +375,8 @@ class MailState {
 			}
 		}
 		if (e.ctrlKey || e.metaKey) {
-			if (this.selected.size === 0 && this.open && this.open !== key) this.selected.add(this.open);
+			const openRow = this.open && this.rowFor(this.open);
+			if (this.selected.size === 0 && openRow && openRow !== key) this.selected.add(openRow);
 			if (this.selected.has(key)) this.selected.delete(key);
 			else this.selected.add(key);
 			this.anchor = key;
@@ -350,7 +386,7 @@ class MailState {
 		this.selected.clear();
 		this.anchor = key;
 		this.focused = key;
-		void this.openMessage(key);
+		void this.openRow(key);
 	}
 
 	toggle(key: RowKey) {
@@ -370,7 +406,7 @@ class MailState {
 	/** Moves the cursor (keyboard j/k or arrows). */
 	move(step: number, extend = false) {
 		if (!this.keys.length) return;
-		const current = this.focused ?? this.open;
+		const current = this.focused ?? (this.open && this.rowFor(this.open));
 		let i = current ? this.keys.indexOf(current) : -1;
 		i = Math.min(this.keys.length - 1, Math.max(0, i + step));
 		const key = this.keys[i];
@@ -382,7 +418,123 @@ class MailState {
 		}
 		this.focused = key;
 		this.anchor = key;
-		if (!extend && app.settings.layout !== "list") void this.openMessage(key);
+		if (!extend && app.settings.layout !== "list") void this.openRow(key);
+	}
+
+	// ---- conversations --------------------------------------------------
+
+	/** Grouped by conversation in this folder or search (Drafts never is). */
+	get groupable() {
+		return app.settings.groupConversations && (this.searchEverywhere || this.folderByRole("drafts")?.path !== this.folder);
+	}
+
+	/** Groups the list by conversation, or shows every message on its own row. */
+	setGrouping(on: boolean) {
+		if (app.settings.groupConversations === on) return;
+		void app.saveSettings({ groupConversations: on });
+		this.selected.clear();
+		this.anchor = null;
+		this.expanded.clear();
+		void this.loadList(true);
+	}
+
+	/** Shows the list as these conversations (`null`: one row per message). */
+	private setGroups(groups: RowKey[][] | null, flat: RowKey[] = []) {
+		if (!groups) {
+			this.groups = [];
+			this.rowOf = new Map();
+			this.conversations = new Map();
+			this.expanded.clear();
+			this.keys = flat;
+			return;
+		}
+		const conversations = new Map<RowKey, RowKey[]>();
+		const rowOf = new Map<RowKey, RowKey>();
+		for (const g of groups) {
+			conversations.set(g[0], g);
+			for (const k of g) rowOf.set(k, g[0]);
+		}
+		// An expanded conversation stays so when another message now leads it.
+		for (const k of [...this.expanded]) {
+			const row = rowOf.get(k);
+			if (row === k && (conversations.get(k)?.length ?? 0) > 1) continue;
+			this.expanded.delete(k);
+			if (row && (conversations.get(row)?.length ?? 0) > 1) this.expanded.add(row);
+		}
+		this.groups = groups;
+		this.rowOf = rowOf;
+		this.conversations = conversations;
+		this.keys = rowKeys(groups, this.expanded);
+	}
+
+	/** The row that shows a message: its own, or its collapsed conversation's. */
+	rowFor(key: RowKey): RowKey {
+		if (!this.conversations.size) return key;
+		const row = this.rowOf.get(key);
+		return row && !this.expanded.has(row) ? row : key;
+	}
+
+	/** Messages in the conversation whose row is `key` (1 for a lone message). */
+	countOf(key: RowKey): number {
+		return this.conversations.get(key)?.length ?? 1;
+	}
+
+	/** A message listed under its expanded conversation's row. */
+	isInside(key: RowKey): boolean {
+		const row = this.conversations.size ? this.rowOf.get(key) : undefined;
+		return !!row && row !== key;
+	}
+
+	/** What a row shows: its message, or the sum of a collapsed conversation
+	 * (`recipients`: name the people written to, as Sent and Drafts do). */
+	summaryOf(key: RowKey, recipients = false): MessageSummary | ConversationRow | undefined {
+		const list = this.conversations.get(key);
+		if (!list || list.length < 2 || this.expanded.has(key)) return this.rows.get(key);
+		return aggregate(this.loaded(list), list.length, recipients);
+	}
+
+	/** The loaded messages of the conversation of `key`, when it has several. */
+	conversationOf(key: RowKey): MessageSummary[] {
+		const row = this.conversations.size ? this.rowOf.get(key) : undefined;
+		const list = row ? this.conversations.get(row) : undefined;
+		return list && list.length > 1 ? this.loaded(list) : [];
+	}
+
+	private loaded(keys: RowKey[]): MessageSummary[] {
+		return keys.map((k) => this.rows.get(k)).filter((m): m is MessageSummary => !!m);
+	}
+
+	/**
+	 * Lists the messages of the conversation at `key` (the cursor) under its
+	 * row, or folds them back (the cursor goes back to the row). Returns
+	 * whether there was a conversation to do it to.
+	 */
+	expand(open: boolean, key = this.focused): boolean {
+		if (!key || !this.conversations.size) return false;
+		const row = this.rowOf.get(key) ?? key;
+		const list = this.conversations.get(row);
+		if (!list || list.length < 2) return false;
+		if (open) this.expanded.add(row);
+		else {
+			this.expanded.delete(row);
+			for (const k of list) if (k !== row) this.selected.delete(k);
+			if (this.focused && this.focused !== row && list.includes(this.focused)) {
+				this.focused = row;
+				this.anchor = row;
+			}
+		}
+		this.keys = rowKeys(this.groups, this.expanded);
+		return true;
+	}
+
+	/** Opens a row; a collapsed conversation opens on its oldest unread message, else its latest. */
+	openRow(key: RowKey) {
+		const list = this.conversations.get(key);
+		if (list && list.length > 1 && !this.expanded.has(key)) {
+			const pick = messageToOpen(this.loaded(list));
+			return this.openMessage(pick ? keyOf(pick.folder, pick.uid) : key);
+		}
+		return this.openMessage(key);
 	}
 
 	// ---- reading --------------------------------------------------------
@@ -419,7 +571,7 @@ class MailState {
 			return;
 		}
 		this.open = key;
-		this.focused = key;
+		this.focused = this.rowFor(key);
 		this.messageError = null;
 		this.messageLoading = true;
 		if (this.message && keyOf(this.message.folder, this.message.uid) !== key) this.message = null;
@@ -541,11 +693,14 @@ class MailState {
 		// The next row: the first one kept at or after the cursor, else the
 		// last one kept before it.
 		const before = this.keys;
-		const cursor = this.focused ?? this.open;
+		const cursor = this.focused ?? (this.open && this.rowFor(this.open));
 		const at = cursor ? before.indexOf(cursor) : -1;
+		// Grouped: a conversation that loses its first message goes on under its next one.
+		const regrouped = this.conversations.size ? withoutMessages(this.groups, gone) : null;
+		const survivor = (k: RowKey) => (gone.has(k) ? (regrouped?.renamed.get(k) ?? null) : k);
 		let next: RowKey | null = null;
 		if (at >= 0) {
-			next = before.slice(at).find((k) => !gone.has(k)) ?? [...before.slice(0, at)].reverse().find((k) => !gone.has(k)) ?? null;
+			next = before.slice(at).map(survivor).find((k) => k !== null) ?? [...before.slice(0, at)].reverse().map(survivor).find((k) => k !== null) ?? null;
 		}
 		for (const k of keys) {
 			const row = this.rows.get(k);
@@ -553,7 +708,12 @@ class MailState {
 			const f = row && this.folders.find((x) => x.path === row.folder);
 			if (f) f.total = Math.max(0, f.total - 1);
 		}
-		this.keys = this.keys.filter((k) => !gone.has(k));
+		if (regrouped) {
+			for (const [from, to] of regrouped.renamed) if (this.expanded.delete(from)) this.expanded.add(to);
+			this.setGroups(regrouped.groups);
+		} else {
+			this.keys = this.keys.filter((k) => !gone.has(k));
+		}
 		this.total = Math.max(0, this.total - keys.length);
 		for (const k of keys) {
 			this.selected.delete(k);
@@ -562,7 +722,7 @@ class MailState {
 		next ??= this.keys[0] ?? null;
 		this.focused = next;
 		if (openGone) {
-			if (next && app.settings.layout !== "list") void this.openMessage(next);
+			if (next && app.settings.layout !== "list") void this.openRow(next);
 			else this.closeMessage();
 		}
 	}

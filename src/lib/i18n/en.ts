@@ -774,4 +774,13 @@ export const en: Dict = {
 	"shortcuts.editorAlign": "Align left, center or right",
 	"shortcuts.editorUndo": "Undo, redo",
 	"shortcuts.editorSave": "Save draft",
+	// conversations
+	"conversations.group": "Group by conversation",
+	"conversations.groupHint": "One row per conversation in the message list; actions on a row apply to all its messages in the folder.",
+	"conversations.ungroup": "Show each message on its own row",
+	"conversations.expand": "Show the conversation's messages",
+	"conversations.collapse": "Hide the conversation's messages",
+	"conversations.count.one": "{n} message",
+	"conversations.count.other": "{n} messages",
+	"shortcuts.conversation": "Show or hide a conversation's messages",
 };

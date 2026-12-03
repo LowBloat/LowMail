@@ -39,6 +39,8 @@ export const SHORTCUTS: ShortcutHelp[] = [
 	{ keys: ["?"], label: "shortcuts.help" },
 	// command-palette
 	{ keys: ["Ctrl+K"], label: "shortcuts.palette" },
+	// conversations
+	{ keys: ["→", "←"], label: "shortcuts.conversation" },
 ];
 
 export { isPaletteKey, keepsCtrlK } from "./palette-keys";
@@ -91,7 +93,8 @@ export function handleShortcut(e: KeyboardEvent) {
 	else if (k === "f" && source()) void compose.open("forward", source());
 	else if (k === "j" || k === "ArrowDown") mail.move(1, e.shiftKey);
 	else if (k === "k" || k === "ArrowUp") mail.move(-1, e.shiftKey);
-	else if ((k === "Enter" || k === "o") && mail.focused) void mail.openMessage(mail.focused);
+	else if ((k === "Enter" || k === "o") && mail.focused) void mail.openRow(mail.focused);
+	else if ((k === "ArrowRight" || k === "ArrowLeft") && !e.shiftKey) handled = mail.expand(k === "ArrowRight");
 	else if (k === "Escape") {
 		if (mail.selected.size) mail.selectNone();
 		else mail.closeMessage();

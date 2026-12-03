@@ -131,6 +131,14 @@ export interface MessagePage {
 	offset: number;
 	items: MessageSummary[];
 	uids: number[];
+	/** Listed with `group`: the UIDs of each conversation, in list order. */
+	threads?: number[][];
+}
+
+/** `messages.searchAll` with `group`: conversations as indexes into `items`. */
+export interface GroupedResults {
+	items: MessageSummary[];
+	threads: number[][];
 }
 
 export interface AttachmentInfo {
@@ -416,4 +424,6 @@ export interface Settings {
 	notifications: boolean;
 	pageSize: number;
 	sort: Sort;
+	/** The message list shows one row per conversation. */
+	groupConversations: boolean;
 }

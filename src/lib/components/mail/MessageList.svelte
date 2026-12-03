@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Button, Checkbox, DropdownMenu, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, EmptyState, IconButton, Spinner, Tooltip, toast } from "@codeatlasdev/ui";
-	import { Archive, ArrowDownUp, Flag, Forward, Inbox, Mail, MailOpen, Menu, OctagonAlert, Paperclip, Reply, SearchX, Trash2, X, FolderInput, CircleAlert } from "@lucide/svelte";
+	import { Archive, ArrowDownUp, Flag, Forward, Inbox, Mail, MailOpen, Menu, OctagonAlert, Paperclip, Reply, SearchX, Trash2, X, FolderInput, CircleAlert, ChevronDown, ChevronRight, MessagesSquare } from "@lucide/svelte";
 	import { app } from "../../state/app.svelte";
 	import { compose } from "../../state/compose.svelte";
 	import { filterActive, keyOf, mail, parseKey, type RowKey } from "../../state/mail.svelte";
@@ -9,6 +9,7 @@
 	import { t } from "../../i18n/index.svelte";
 	import { displayName, folderLabel, listDate, size as fmtSize } from "../../format";
 	import { toPanel, withPanel } from "../../search-query";
+	import { peopleLabel, type ConversationRow } from "../../conversations";
 	import type { MessageSummary, SortField } from "../../types";
 	import SearchBox from "./SearchBox.svelte";
 
@@ -30,6 +31,9 @@
 	const searching = $derived(filterActive(mail.filter) || mail.searchEverywhere);
 	const saved = $derived(searches.active);
 	const title = $derived(saved ? saved.name : mail.searchEverywhere ? t("search.everywhere") : folder ? folderLabel(folder) : mail.folder);
+	// The row of the open message: its own, or its collapsed conversation's.
+	const openRow = $derived(mail.open ? mail.rowFor(mail.open) : null);
+	const grouped = $derived(mail.conversations.size > 0);
 
 	$effect(() => {
 		void mail.ensureRows(first, last);
@@ -72,13 +76,21 @@
 		return displayName(m.from[0]) || t("list.unknownSender");
 	}
 
+	/** A collapsed conversation names everyone in it ("Ana, me, Bruno"). */
+	function people(m: MessageSummary | ConversationRow) {
+		if (!("people" in m)) return sender(m);
+		const names = peopleLabel(m.people, (e) => app.isMine(e), t("message.me"));
+		if (sentLike) return names ? `${t("list.to")} ${names}` : t("list.noRecipients");
+		return names || t("list.unknownSender");
+	}
+
 	function onRowClick(e: MouseEvent, key: RowKey) {
 		mail.click(key, e);
 	}
 
 	function onDragStart(e: DragEvent, key: RowKey) {
 		if (!e.dataTransfer) return;
-		const keys = mail.selected.has(key) ? mail.keys.filter((k) => mail.selected.has(k)) : [key];
+		const keys = mail.messagesOf(mail.selected.has(key) ? mail.keys.filter((k) => mail.selected.has(k)) : [key]);
 		e.dataTransfer.setData("application/x-lowmail-keys", JSON.stringify(keys));
 		e.dataTransfer.effectAllowed = "copyMove";
 		const ghost = document.createElement("div");
@@ -133,6 +145,15 @@
 			<span class="lm-bar__title" title={title}>{title}</span>
 			{#if mail.total > 0}<span class="lm-hint lm-list__total">{mail.total.toLocaleString()}</span>{/if}
 			<span class="lm-spacer"></span>
+			<button
+				type="button"
+				class="lm-list__tool"
+				class:lm-list__tool--on={app.settings.groupConversations}
+				aria-pressed={app.settings.groupConversations}
+				aria-label={t("conversations.group")}
+				title={t("conversations.group")}
+				onclick={() => mail.setGrouping(!app.settings.groupConversations)}><MessagesSquare size={15} /></button
+			>
 			<DropdownMenu align="end">
 				{#snippet triggerChild(props)}
 					<button {...props} type="button" class="lm-list__tool" aria-label={t("sort.label")} title={t("sort.label")}><ArrowDownUp size={15} /></button>
@@ -184,8 +205,10 @@
 		{:else}
 			<div class="lm-list__space" style:height="{mail.keys.length * rowHeight}px">
 				{#each slice as key, i (key)}
-					{@const m = mail.rows.get(key)}
+					{@const m = mail.summaryOf(key, sentLike)}
 					{@const index = first + i}
+					{@const count = mail.countOf(key)}
+					{@const unfolded = mail.expanded.has(key)}
 					<!-- Rows are driven by the list's keyboard shortcuts (J/K, arrows, Enter). -->
 					<!-- svelte-ignore a11y_click_events_have_key_events -->
 					<div
@@ -193,16 +216,17 @@
 						class:lm-row--compact={compact}
 						class:lm-row--unread={m && !m.flags.seen}
 						class:lm-row--selected={mail.selected.has(key)}
-						class:lm-row--open={mail.open === key}
+						class:lm-row--open={openRow === key}
 						class:lm-row--focus={mail.focused === key}
+						class:lm-row--inside={grouped && mail.isInside(key)}
 						style:top="{index * rowHeight}px"
 						style:height="{rowHeight}px"
 						role="option"
-						aria-selected={mail.selected.has(key) || mail.open === key}
+						aria-selected={mail.selected.has(key) || openRow === key}
 						tabindex="-1"
 						draggable="true"
 						onclick={(e) => onRowClick(e, key)}
-						ondblclick={() => m && mail.folderByRole("drafts")?.path !== m.folder && mail.openMessage(key)}
+						ondblclick={() => m && mail.folderByRole("drafts")?.path !== m.folder && mail.openRow(key)}
 						oncontextmenu={(e) => onContext(e, key)}
 						ondragstart={(e) => onDragStart(e, key)}
 					>
@@ -213,7 +237,9 @@
 							{#if compact}
 								<div class="lm-row__body">
 									<div class="lm-row__line">
-										<span class="lm-row__from lm-ellipsis">{sender(m)}</span>
+										{#if grouped}{@render fold(key, count, unfolded)}{/if}
+										<span class="lm-row__from lm-ellipsis">{people(m)}</span>
+										{#if count > 1}<span class="lm-row__count" title={t("conversations.count", { n: count })}>{count}</span>{/if}
 										{#if m.hasAttachments}<Paperclip size={13} class="lm-row__icon" />{/if}
 										<span class="lm-row__date">{listDate(m.date)}</span>
 									</div>
@@ -222,16 +248,20 @@
 										{#if m.priority === "high"}<span class="lm-row__prio" title={t("message.highPriority")}>!</span>{/if}
 										<span class="lm-row__subject lm-ellipsis">{m.subject || t("message.noSubject")}</span>
 										{#if mail.searchEverywhere}<span class="lm-row__folder">{folderName(m.folder)}</span>{/if}
-										<button type="button" class="lm-row__flag" class:lm-row__flag--on={m.flags.flagged} aria-label={m.flags.flagged ? t("action.unflag") : t("action.flag")} onclick={(e) => (e.stopPropagation(), mail.setFlags([key], { flagged: !m.flags.flagged }))}>
+										<button type="button" class="lm-row__flag" class:lm-row__flag--on={m.flags.flagged} aria-label={m.flags.flagged ? t("action.unflag") : t("action.flag")} onclick={(e) => (e.stopPropagation(), mail.setFlags(mail.messagesOf([key]), { flagged: !m.flags.flagged }))}>
 											<Flag size={13} />
 										</button>
 									</div>
 								</div>
 							{:else}
-								<button type="button" class="lm-row__flag" class:lm-row__flag--on={m.flags.flagged} aria-label={m.flags.flagged ? t("action.unflag") : t("action.flag")} onclick={(e) => (e.stopPropagation(), mail.setFlags([key], { flagged: !m.flags.flagged }))}>
+								<button type="button" class="lm-row__flag" class:lm-row__flag--on={m.flags.flagged} aria-label={m.flags.flagged ? t("action.unflag") : t("action.flag")} onclick={(e) => (e.stopPropagation(), mail.setFlags(mail.messagesOf([key]), { flagged: !m.flags.flagged }))}>
 									<Flag size={13} />
 								</button>
-								<span class="lm-row__from lm-row__from--wide lm-ellipsis">{sender(m)}</span>
+								{#if grouped}{@render fold(key, count, unfolded)}{/if}
+								<span class="lm-row__from lm-row__from--wide">
+									<span class="lm-ellipsis">{people(m)}</span>
+									{#if count > 1}<span class="lm-row__count" title={t("conversations.count", { n: count })}>{count}</span>{/if}
+								</span>
 								<span class="lm-row__status">
 									{#if m.flags.answered}<Reply size={13} class="lm-row__icon" />{:else if m.flags.forwarded}<Forward size={13} class="lm-row__icon" />{/if}
 									{#if m.priority === "high"}<span class="lm-row__prio" title={t("message.highPriority")}>!</span>{/if}
@@ -252,14 +282,31 @@
 	</div>
 </div>
 
+{#snippet fold(key: RowKey, count: number, unfolded: boolean)}
+	{#if count > 1}
+		<button
+			type="button"
+			class="lm-row__fold"
+			aria-expanded={unfolded}
+			aria-label={unfolded ? t("conversations.collapse") : t("conversations.expand")}
+			onclick={(e) => (e.stopPropagation(), mail.expand(!unfolded, key))}
+		>
+			{#if unfolded}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
+		</button>
+	{:else}
+		<span class="lm-row__fold" aria-hidden="true"></span>
+	{/if}
+{/snippet}
+
 {#if menu}
 	{@const key = menu.key}
-	{@const m = mail.rows.get(key)}
+	{@const m = mail.summaryOf(key)}
 	{@const ref = parseKey(key)}
 	{@const many = mail.selected.size > 1}
+	{@const whole = mail.countOf(key) > 1 && !mail.expanded.has(key)}
 	<DropdownMenu open anchor={{ x: menu.x, y: menu.y }} onOpenChange={(o) => !o && (menu = null)}>
 		{#if !many}
-			<DropdownMenuItem onclick={() => mail.openMessage(key)}>{t("action.open")}</DropdownMenuItem>
+			<DropdownMenuItem onclick={() => mail.openRow(key)}>{t("action.open")}</DropdownMenuItem>
 			<DropdownMenuSeparator />
 			<DropdownMenuItem onclick={() => compose.open("reply", ref)}>{#snippet icon()}<Reply size={14} />{/snippet}{t("action.reply")}</DropdownMenuItem>
 			<DropdownMenuItem onclick={() => compose.open("replyAll", ref)}>{t("action.replyAll")}</DropdownMenuItem>
@@ -276,7 +323,7 @@
 		{:else}
 			<DropdownMenuItem onclick={() => mail.junk(true)}>{#snippet icon()}<OctagonAlert size={14} />{/snippet}{t("action.junk")}</DropdownMenuItem>
 		{/if}
-		{#if !many}
+		{#if !many && !whole}
 			<DropdownMenuItem onclick={() => saveMessage(ref.folder, ref.uid)}>{t("action.downloadEml")}</DropdownMenuItem>
 		{/if}
 		<DropdownMenuSeparator />
@@ -307,6 +354,10 @@
 	}
 	.lm-list__tool:hover {
 		background: var(--lm-row-hover);
+		color: var(--ca-text-primary);
+	}
+	.lm-list__tool--on {
+		background: var(--lm-row-selected);
 		color: var(--ca-text-primary);
 	}
 	.lm-list__search {
@@ -411,6 +462,37 @@
 	.lm-row__from--wide {
 		flex: 0 0 26%;
 		max-width: var(--lm-from-w);
+		display: flex;
+		align-items: center;
+		gap: var(--ca-space-1-5);
+		min-width: 0;
+	}
+	/* conversations: the fold toggle, the message count and the messages under an expanded row */
+	.lm-row__fold {
+		width: var(--lm-icon);
+		height: var(--lm-icon);
+		flex-shrink: 0;
+		display: grid;
+		place-items: center;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: var(--ca-text-secondary);
+		cursor: pointer;
+	}
+	button.lm-row__fold:hover {
+		color: var(--ca-text-primary);
+		background: var(--lm-row-hover);
+	}
+	.lm-row__count {
+		flex-shrink: 0;
+		font-size: var(--ca-font-size-caption);
+		font-variant-numeric: tabular-nums;
+		color: var(--ca-text-secondary);
+		font-weight: 500;
+	}
+	.lm-row--inside .lm-row__from {
+		padding-left: var(--ca-space-4);
 	}
 	.lm-row__subject {
 		flex: 1;

@@ -795,4 +795,13 @@ export const pt: Dict = {
 	"shortcuts.editorAlign": "Alinhar à esquerda, ao centro ou à direita",
 	"shortcuts.editorUndo": "Desfazer, refazer",
 	"shortcuts.editorSave": "Salvar rascunho",
+	// conversations
+	"conversations.group": "Agrupar por conversa",
+	"conversations.groupHint": "Uma linha por conversa na lista de mensagens; as ações numa linha valem para todas as mensagens dela na pasta.",
+	"conversations.ungroup": "Mostrar cada mensagem numa linha",
+	"conversations.expand": "Mostrar as mensagens da conversa",
+	"conversations.collapse": "Ocultar as mensagens da conversa",
+	"conversations.count.one": "{n} mensagem",
+	"conversations.count.other": "{n} mensagens",
+	"shortcuts.conversation": "Mostrar ou ocultar as mensagens de uma conversa",
 };

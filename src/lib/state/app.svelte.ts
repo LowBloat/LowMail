@@ -28,6 +28,7 @@ export const DEFAULT_SETTINGS: Settings = {
 	notifications: true,
 	pageSize: 100,
 	sort: { field: "date", descending: true },
+	groupConversations: false,
 };
 
 const LAST_ACCOUNT_KEY = "lowmail.account";

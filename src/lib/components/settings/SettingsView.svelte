@@ -2,6 +2,7 @@
 	import { Button, FormSection, SegmentedControl, Select, SettingItem, Switch, toast } from "@codeatlasdev/ui";
 	import { desktop, isDesktop, isMobile } from "../../api";
 	import { app } from "../../state/app.svelte";
+	import { mail } from "../../state/mail.svelte";
 	import { SETTINGS_ICONS, settingsSectionLabel, settingsSections } from "../../navigation";
 	import { updates } from "../../state/updates.svelte";
 	import { UNDO_SEND_CHOICES } from "../../state/outbox.svelte";
@@ -118,6 +119,9 @@
 					</SettingItem>
 					<SettingItem label={t("settings.pageSize")}>
 						<Select size="sm" value={String(s.pageSize)} options={opts([["50", "50"], ["100", "100"], ["200", "200"], ["500", "500"]])} onchange={(v) => set("pageSize", Number(v))} />
+					</SettingItem>
+					<SettingItem label={t("conversations.group")} description={t("conversations.groupHint")}>
+						<Switch checked={s.groupConversations} aria-label={t("conversations.group")} onchange={(v) => mail.setGrouping(v)} />
 					</SettingItem>
 				</FormSection>
 				{#if s.trustedSenders.length}
