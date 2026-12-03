@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, Progress, toast } from "@codeatlasdev/ui";
-	import { Archive, ChevronDown, ChevronRight, Ellipsis, File, Folder, FolderPlus, Inbox, OctagonAlert, RefreshCw, Search, Send, Trash2 } from "@lucide/svelte";
+	import { Archive, ChevronDown, ChevronRight, Ellipsis, File, Folder, FolderPlus, Inbox, OctagonAlert, RefreshCw, Search, Send, Trash2, UserRoundSearch } from "@lucide/svelte";
+	import { screener } from "../../state/screener.svelte";
 	import { call } from "../../api";
 	import { app } from "../../state/app.svelte";
 	import { mail, parseKey } from "../../state/mail.svelte";
@@ -174,6 +175,12 @@
 		else void mail.moveTo(f.path, keys);
 	}
 
+	function openScreener() {
+		if (!screener.folder) return;
+		void mail.openFolder(screener.folder);
+		onnavigate?.();
+	}
+
 	const quotaPercent = $derived(quota && quota.limit > 0 ? Math.min(100, Math.round((quota.used / quota.limit) * 100)) : 0);
 </script>
 
@@ -189,9 +196,16 @@
 		</button>
 	</div>
 	<div class="lm-folders__scroll">
+		{#if screener.waiting > 0 && !screener.showing}
+			<button type="button" class="lm-folders__screener" data-testid="screener-banner" onclick={openScreener}>
+				<UserRoundSearch size={15} aria-hidden="true" />
+				<span>{t("screener.banner", { n: screener.waiting })}</span>
+			</button>
+		{/if}
 		<ul class="lm-folders__list" role="tree" aria-label={t("folders.title")}>
 			{#each visible as { folder: f, children } (f.path)}
-				{@const Icon = f.role ? icons[f.role] : Folder}
+				{@const screened = screener.isScreener(f.path)}
+				{@const Icon = f.role ? icons[f.role] : screened ? UserRoundSearch : Folder}
 				<li role="treeitem" aria-selected={mail.folder === f.path && !mail.searchEverywhere} aria-expanded={children ? !collapsed.includes(f.path) : undefined}>
 					<div
 						class="lm-folder"
@@ -216,8 +230,10 @@
 							<span class="lm-folder__twisty"></span>
 						{/if}
 						<Icon size={16} />
-						<span class="lm-folder__name lm-ellipsis">{folderLabel(f)}</span>
-						{#if f.unread > 0 && f.role !== "sent" && f.role !== "trash"}
+						<span class="lm-folder__name lm-ellipsis">{screened ? t("screener.folder") : folderLabel(f)}</span>
+						{#if screened}
+							{#if f.total > 0}<span class="lm-folder__count lm-folder__count--strong">{f.total}</span>{/if}
+						{:else if f.unread > 0 && f.role !== "sent" && f.role !== "trash"}
 							<span class="lm-folder__count" class:lm-folder__count--strong={f.role === "inbox" || !f.role}>{f.unread}</span>
 						{:else if f.role === "drafts" && f.total > 0}
 							<span class="lm-folder__count">{f.total}</span>
@@ -338,6 +354,25 @@
 		flex: 1;
 		min-height: 0;
 		overflow: auto;
+	}
+	.lm-folders__screener {
+		width: calc(100% - 2 * var(--ca-space-2-5));
+		display: flex;
+		align-items: center;
+		gap: var(--ca-space-2);
+		margin: var(--ca-space-2) var(--ca-space-2-5);
+		padding: var(--ca-space-2) var(--ca-space-2-5);
+		border: 1px solid var(--ca-outline-default);
+		border-left: var(--lm-accent) solid var(--lm-signal);
+		background: var(--ca-surface-base);
+		color: var(--ca-text-primary);
+		font: inherit;
+		font-size: var(--ca-font-size-button);
+		text-align: left;
+		cursor: pointer;
+	}
+	.lm-folders__screener:hover {
+		background: var(--lm-row-hover);
 	}
 	.lm-folders__list {
 		list-style: none;

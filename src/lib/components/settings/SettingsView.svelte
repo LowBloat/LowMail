@@ -13,6 +13,7 @@
 	import FiltersSettings from "./FiltersSettings.svelte";
 	import VacationSettings from "./VacationSettings.svelte";
 	import AccountsSettings from "./AccountsSettings.svelte";
+	import ScreenerSettings from "./ScreenerSettings.svelte";
 
 	const sections = $derived(settingsSections().map((id) => ({ id, label: settingsSectionLabel(id), icon: SETTINGS_ICONS[id] })));
 	// The section a command chose may not exist for this account (no filters).
@@ -129,6 +130,7 @@
 						{/each}
 					</FormSection>
 				{/if}
+				<ScreenerSettings />
 			{:else if section === "composing"}
 				<h2>{t("settings.composing")}</h2>
 				<FormSection title={t("settings.composing.messages")} layout="list">

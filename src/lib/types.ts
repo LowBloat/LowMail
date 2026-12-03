@@ -155,6 +155,8 @@ export interface Message extends MessageSummary {
 	unsubscribeInfo: UnsubscribeInfo | null;
 	headers: [string, string][];
 	trust: Trust;
+	/** Calendar invitations found in the message (calendar.rs). */
+	invites?: Invite[];
 }
 
 export type AuthResult = "pass" | "fail" | "softfail" | "neutral" | "none" | "temperror" | "permerror" | "policy";
@@ -416,4 +418,95 @@ export interface Settings {
 	notifications: boolean;
 	pageSize: number;
 	sort: Sort;
+}
+
+// ---- invites-screener (calendar.rs, screener.rs) ----
+
+/** A start or end of an event. `local` is the wall-clock time in `tz`
+ * (`YYYY-MM-DDTHH:MM:SS`), or the date for all-day events (`YYYY-MM-DD`). */
+export interface EventTime {
+	/** Milliseconds since the epoch; null for dates, floating times and zones the calendar does not describe. */
+	utc: number | null;
+	local: string;
+	/** The TZID (`UTC` for times in UTC); null for dates and floating times. */
+	tz: string | null;
+	allDay: boolean;
+}
+
+export type InviteMethod = "request" | "cancel" | "reply" | "publish" | "other";
+export type PartStat = "needsAction" | "accepted" | "declined" | "tentative" | "delegated" | "other";
+export type AttendeeRole = "chair" | "required" | "optional" | "nonParticipant";
+
+export interface Attendee {
+	name?: string;
+	email: string;
+	status: PartStat;
+	role: AttendeeRole;
+	me: boolean;
+}
+
+export interface Recurrence {
+	freq: string;
+	interval: number;
+	count: number | null;
+	/** `YYYY-MM-DD` */
+	until: string | null;
+	/** `MO`, `1MO`, `-1FR`... */
+	byDay: string[];
+	byMonthDay: number[];
+	byMonth: number[];
+	rule: string;
+}
+
+export interface MyResponse {
+	status: PartStat;
+	at: number | null;
+	/** False when the answer was to an earlier version of the event. */
+	current: boolean;
+}
+
+export interface Invite {
+	part: string;
+	method: InviteMethod;
+	uid: string;
+	sequence: number;
+	recurrenceId: EventTime | null;
+	summary: string;
+	location: string | null;
+	description: string | null;
+	start: EventTime | null;
+	end: EventTime | null;
+	status: string | null;
+	organizer: Address | null;
+	attendees: Attendee[];
+	moreAttendees: number;
+	recurrence: Recurrence | null;
+	response: MyResponse | null;
+	canRespond: boolean;
+}
+
+export interface ScreenedSender {
+	email: string;
+	name?: string;
+	at: number;
+}
+
+export interface ScreenerSettings {
+	enabled: boolean;
+	folder: string | null;
+	allowed: ScreenedSender[];
+	blocked: ScreenedSender[];
+}
+
+export interface SenderGroup {
+	sender: Address;
+	count: number;
+	unread: number;
+	latest: number;
+	messages: MessageSummary[];
+}
+
+export interface ScreenerDecision {
+	email: string;
+	moved: { folder: string; uids: number[] } | null;
 }
