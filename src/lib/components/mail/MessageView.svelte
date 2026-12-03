@@ -38,7 +38,6 @@
 
 	let details = $state(false);
 	let showHeaders = $state(false);
-	let source = $state<string | null>(null);
 	let receiptDismissed = $state(false);
 
 	const m = $derived(mail.message);
@@ -113,16 +112,6 @@
 		if (ct.includes("sheet") || ct.includes("excel") || ct === "text/csv") return FileSpreadsheet;
 		if (ct === "message/rfc822") return Mail;
 		return File;
-	}
-
-	async function viewSource() {
-		if (!ref) return;
-		try {
-			const res = await call<{ source: string }>("messages.source", ref);
-			source = res.source;
-		} catch (e) {
-			toast.error(errorText(e));
-		}
 	}
 
 	function people(list: Address[]) {
@@ -232,7 +221,7 @@
 				<DropdownMenuItem onclick={() => printMessage(m)}>{t("action.print")}</DropdownMenuItem>
 				<DropdownMenuItem onclick={() => ref && saveMessage(ref.folder, ref.uid)}>{t("action.downloadEml")}</DropdownMenuItem>
 				<DropdownMenuItem onclick={() => (showHeaders = !showHeaders)}>{showHeaders ? t("action.hideHeaders") : t("action.showHeaders")}</DropdownMenuItem>
-				<DropdownMenuItem onclick={viewSource}>{t("action.viewSource")}</DropdownMenuItem>
+				<DropdownMenuItem onclick={() => mail.viewSource()}>{t("action.viewSource")}</DropdownMenuItem>
 				<DropdownMenuSeparator />
 				<DropdownMenuItem variant="destructive" onclick={() => mail.remove(undefined, true)}>{t("action.deleteForever")}</DropdownMenuItem>
 			</DropdownMenu>
@@ -393,8 +382,8 @@
 	<Lightbox open items={lightboxItems} index={lightbox} onclose={() => (lightbox = -1)} />
 {/if}
 
-<Dialog open={source !== null} title={t("action.viewSource")} size="xl" onOpenChange={(o) => !o && (source = null)}>
-	<pre class="lm-source">{source}</pre>
+<Dialog open={mail.source !== null} title={t("action.viewSource")} size="xl" onOpenChange={(o) => !o && (mail.source = null)}>
+	<pre class="lm-source">{mail.source}</pre>
 </Dialog>
 
 <style>

@@ -25,6 +25,7 @@
 		Underline,
 	} from "@lucide/svelte";
 	import { frameTheme } from "../../frame-theme";
+	import { shortcutLabel } from "../../app-menu";
 	import { prompt } from "../../state/dialogs.svelte";
 	import { t } from "../../i18n/index.svelte";
 
@@ -115,7 +116,15 @@ a{color:${paper.link}}
 			updateStates();
 		});
 		doc.addEventListener("selectionchange", updateStates);
-		doc.addEventListener("keydown", (e) => onkeydown?.(e));
+		doc.addEventListener("keydown", (e) => {
+			// Ctrl+K (Command+K) inserts a link here; elsewhere it opens the command palette.
+			if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+				e.preventDefault();
+				void link();
+				return;
+			}
+			onkeydown?.(e);
+		});
 		doc.addEventListener("paste", onPaste);
 		doc.addEventListener("drop", onDrop);
 		doc.addEventListener("click", (e) => {
@@ -279,7 +288,7 @@ a{color:${paper.link}}
 			</Tooltip>
 		{/each}
 		<span class="lm-editor__sep"></span>
-		<Tooltip content={t("editor.link")}>
+		<Tooltip content={`${t("editor.link")} (${shortcutLabel("Ctrl+K")})`}>
 			<button type="button" class="lm-tool" aria-label={t("editor.link")} onmousedown={(e) => e.preventDefault()} onclick={link}><Link size={15} /></button>
 		</Tooltip>
 		<Tooltip content={t("editor.image")}>

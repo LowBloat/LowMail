@@ -8,6 +8,7 @@ import { errorText, i18n, t } from "../i18n/index.svelte";
 import type { AccountConfig, AccountInfo, Identity, Settings } from "../types";
 
 export type View = "mail" | "contacts" | "settings";
+export type SettingsSection = "general" | "reading" | "composing" | "identities" | "folders" | "filters" | "vacation" | "accounts" | "about";
 
 export const DEFAULT_SETTINGS: Settings = {
 	language: "auto",
@@ -42,6 +43,8 @@ class AppState {
 	/** Desktop: the account editor is open (`null` id: new account). */
 	editingAccount = $state<AccountConfig | null | undefined>(undefined);
 	view = $state<View>("mail");
+	/** The page shown in Settings. */
+	settingsSection = $state<SettingsSection>("general");
 	online = $state(true);
 	settings = $state<Settings>({ ...DEFAULT_SETTINGS });
 	identities = $state<Identity[]>([]);
