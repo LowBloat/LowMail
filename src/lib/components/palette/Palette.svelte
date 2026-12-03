@@ -115,13 +115,10 @@
 		const opened = session;
 		const q = query.trim();
 		let run: () => unknown;
-		if (path === SEARCH_FOR) run = () => searchMail(q);
-		else {
-			const command = shown.get(path);
-			if (!command) return;
-			palette.used(command.id);
-			run = command.run;
-		}
+		const command = path === SEARCH_FOR ? undefined : shown.get(path);
+		if (command) run = command.run;
+		else if (path === SEARCH_FOR) run = () => searchMail(q);
+		else return;
 		running = true;
 		try {
 			// A click closes the palette before this runs; Enter closes it on key up.
@@ -130,6 +127,9 @@
 			// Closed: no more key downs reach it, and the next opening runs commands again.
 			running = false;
 		}
+		// Remembered once closed: the recent list feeds the list on screen, which
+		// would reorder under the highlight while Enter is still down.
+		if (command) palette.used(command.id);
 		try {
 			await run();
 		} catch (e) {

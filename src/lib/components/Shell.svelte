@@ -36,7 +36,7 @@
 
 	function onKeydown(e: KeyboardEvent) {
 		if (isPaletteKey(e)) {
-			// The editor and multi-line fields keep Ctrl+K; another dialog keeps the keyboard.
+			// Text fields and the editor keep Ctrl+K; another dialog keeps the keyboard.
 			if (e.defaultPrevented || keepsCtrlK(e.target) || (!palette.open && modalOpen())) return;
 			e.preventDefault();
 			palette.toggle();
@@ -149,7 +149,9 @@
 				</DropdownMenuItem>
 			{/if}
 			<DropdownMenuSeparator />
-			<DropdownMenuItem onclick={() => palette.show()}>{t("palette.open")}</DropdownMenuItem>
+			<!-- After the menu closed and gave the focus back to its trigger (still in
+			     this tap), so the keyboard primed by `show` keeps the focus on phones. -->
+			<DropdownMenuItem onclick={() => queueMicrotask(() => palette.show())}>{t("palette.open")}</DropdownMenuItem>
 			<DropdownMenuItem onclick={() => (showShortcuts = true)}>{t("shortcuts.title")}</DropdownMenuItem>
 			{#if !isDesktop}
 				<DropdownMenuItem onclick={() => app.signOut()}>

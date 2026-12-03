@@ -3,7 +3,6 @@
  * while typing and while a dialog is open.
  */
 import { isDesktop } from "./api";
-import { isModKey } from "./app-menu";
 import { app } from "./state/app.svelte";
 import { compose } from "./state/compose.svelte";
 import { mail, parseKey } from "./state/mail.svelte";
@@ -40,16 +39,7 @@ export const SHORTCUTS: ShortcutHelp[] = [
 	{ keys: ["Ctrl+K"], label: "shortcuts.insertLink" },
 ];
 
-/** Ctrl+K (Command+K on macOS) opens the command palette. */
-export function isPaletteKey(e: KeyboardEvent) {
-	return isModKey(e, "k");
-}
-
-/** Multi-line text and the message editor keep Ctrl+K for themselves (insert a link). */
-export function keepsCtrlK(target: EventTarget | null) {
-	const el = target as HTMLElement | null;
-	return !!el?.closest?.("textarea, [contenteditable=''], [contenteditable='true'], iframe");
-}
+export { isPaletteKey, keepsCtrlK } from "./palette-keys";
 
 function typing(target: EventTarget | null) {
 	const el = target as HTMLElement | null;
