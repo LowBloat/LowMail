@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { alice, bob, labelled, messageBody, openFolder, openMessage, railButton, row, signIn, typeBody, unique } from "./helpers";
+import { alice, bob, findMessage, labelled, messageBody, openFolder, openMessage, railButton, row, signIn, typeBody, unique } from "./helpers";
 
 /** Signs bob in on a browser context of his own and hands over his page. */
 async function asBob(browser: Browser, check: (page: Page) => Promise<void>) {
@@ -19,6 +19,7 @@ test("a reply is kept in Sent and reaches the sender", async ({ page, browser })
 	const text = unique("Recebido, Bob! Resposta de teste");
 
 	await signIn(page, alice);
+	await findMessage(page, "Inbox", original);
 	await openMessage(page, "Inbox", original);
 	await page.getByRole("button", { name: "Reply", exact: true }).click();
 

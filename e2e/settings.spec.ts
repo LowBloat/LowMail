@@ -76,6 +76,10 @@ test("creates a filter rule on the server", async ({ page }) => {
 	await page.getByRole("button", { name: "New rule" }).click();
 	await page.getByRole("textbox", { name: "Rule name" }).fill(name);
 	await page.getByRole("textbox", { name: "Value" }).fill("faturas@e2e.example");
+	// The action folder, picked rather than taken from the default (the first folder of the user's own).
+	await page.getByRole("button", { name: /^Folder\b/ }).click();
+	await page.getByRole("listbox", { name: "Folder" }).getByRole("option", { name: "Projetos", exact: true }).click();
+	await expect(page.getByRole("button", { name: /^Folder\b/ })).toHaveAccessibleName("Folder Projetos");
 	await page.getByRole("button", { name: "Save", exact: true }).click();
 	await expect(page.getByText("Filters saved on the server.")).toBeVisible();
 	await expect(page.getByText(name)).toBeVisible();
@@ -84,6 +88,5 @@ test("creates a filter rule on the server", async ({ page }) => {
 	await page.reload();
 	await settingsSection(page, "Filters");
 	await expect(page.getByText(name)).toBeVisible();
-	// The default action moves to the first folder of the user's own.
 	await expect(page.getByText('Sender contains "faturas@e2e.example" → Move to Projetos')).toBeVisible();
 });

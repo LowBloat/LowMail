@@ -1,9 +1,8 @@
 import { rm } from "node:fs/promises";
+import { runDir } from "./run-dir";
 
-/** Removes the run's data folder. The server may still hold the database
- * open (Windows refuses to delete it then): the system's temp cleanup gets it. */
+/** Removes the run's folder. Playwright stops the server only after this, so
+ * on Windows (open files can't be deleted) the next run removes it instead. */
 export default async function teardown() {
-	const dir = process.env.LOWMAIL_E2E_DATA_DIR;
-	if (!dir) return;
-	await rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch(() => {});
+	await rm(runDir, { recursive: true, force: true }).catch(() => {});
 }

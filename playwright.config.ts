@@ -1,37 +1,27 @@
 /**
  * Browser tests of the webmail against `lowmail demo` (the web server with
  * its built-in test mail server), started fresh for every run with an empty
- * data folder.
+ * data folder (under <temp>/lowmail-e2e, see e2e/run-dir.ts).
  *
- *   bun run build && cargo build -p lowmail-server --features demo
+ *   bun run build
  *   bun run e2e
+ *
+ * e2e/server.ts builds this checkout's server with `--features demo` (cargo
+ * only rebuilds what changed) and runs a copy of it from the run folder.
  *
  * Environment:
  *   E2E_PORT          web port (18480); E2E_IMAP_PORT, E2E_SMTP_PORT,
  *                     E2E_SIEVE_PORT the demo mail server (11143, 11025, 14190)
- *   E2E_SERVER_BIN    the `lowmail` binary (target/debug/lowmail, or under
- *                     CARGO_TARGET_DIR, built with `--features demo`; without
- *                     it the suite uses `cargo run`)
+ *   E2E_SERVER_BIN    run this `lowmail` binary (built with `--features demo`)
+ *                     instead of building one
  *   E2E_CHANNEL       a browser installed on this machine instead of the
  *                     bundled Chromium, e.g. `msedge` or `chrome`
  */
-import { existsSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
+import { dataDir } from "./e2e/run-dir";
 
 const port = process.env.E2E_PORT ?? "18480";
 const baseURL = `http://127.0.0.1:${port}`;
-
-// The config is loaded again in every worker: reuse the folder made by the
-// first load (workers inherit the environment) instead of making new ones.
-const dataDir = (process.env.LOWMAIL_E2E_DATA_DIR ??= mkdtempSync(join(tmpdir(), "lowmail-e2e-")));
-
-function serverCommand(): string {
-	const exe = process.platform === "win32" ? "lowmail.exe" : "lowmail";
-	const bin = process.env.E2E_SERVER_BIN ?? resolve(process.env.CARGO_TARGET_DIR ?? "target", "debug", exe);
-	return existsSync(bin) ? `"${bin}" demo` : "cargo run -p lowmail-server --features demo -- demo";
-}
 
 export default defineConfig({
 	testDir: "e2e",
@@ -60,10 +50,10 @@ export default defineConfig({
 		},
 	],
 	webServer: {
-		command: serverCommand(),
+		command: "bun e2e/server.ts",
 		url: `${baseURL}/healthz`,
 		reuseExistingServer: false,
-		// `cargo run` may have to build the server first.
+		// The server may have to be built first.
 		timeout: 600_000,
 		stdout: "ignore",
 		stderr: "pipe",

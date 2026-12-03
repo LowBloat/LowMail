@@ -68,6 +68,19 @@ export async function openFolder(page: Page, name: string) {
 	await expect(messageList(page, name)).toBeVisible();
 }
 
+/**
+ * Searches the open folder for `query` and waits for the message to be
+ * listed. The list only renders the rows in view, so a seeded message may
+ * be out of the DOM once other messages come in before it: searching first
+ * keeps its row rendered (and makes a missing row mean "not on the server").
+ */
+export async function findMessage(page: Page, folder: string, subject: string, query = subject) {
+	const search = page.getByRole("searchbox", { name: "Search mail" });
+	await search.fill(query);
+	await search.press("Enter");
+	await expect(row(page, folder, subject)).toBeVisible();
+}
+
 /** Opens a message of the list and waits for the reader to show it. */
 export async function openMessage(page: Page, folder: string, subject: string) {
 	await row(page, folder, subject).click();

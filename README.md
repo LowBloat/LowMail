@@ -172,9 +172,9 @@ bun test src               # translations complete in both languages
 Browser tests (Playwright, in `e2e/`) sign in, read, reply, send with attachments, search, move, flag, change settings, add contacts and filter rules in the webmail, against a fresh `lowmail demo` on port 18480 (mail server on 11143, 11025 and 14190):
 
 ```sh
-bun run build && cargo build -p lowmail-server --features demo
+bun run build
 bunx playwright install chromium   # once; or E2E_CHANNEL=chrome / msedge to use an installed browser
-bun run e2e
+bun run e2e                        # builds the server with --features demo first
 ```
 
 ## License
