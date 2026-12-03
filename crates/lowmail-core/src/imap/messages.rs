@@ -1,12 +1,13 @@
 //! Listing, reading, flagging and moving messages.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use async_imap::imap_proto::{BodyStructure, MailboxDatum, Response};
 use async_imap::types::Flag;
 use futures::TryStreamExt;
 
-use super::{Conn, build_criteria, quote, uid_set};
+use super::search::{self, Attachments, build_criteria_with};
+use super::{Conn, quote, uid_set};
 use crate::error::{Error, Result};
 use crate::mime;
 use crate::model::{Filter, Flags, MessageSummary, Sort, SortField};
@@ -19,8 +20,72 @@ const CHUNK: usize = 500;
 impl Conn {
     /// UIDs of the selected folder matching `filter`, in `sort` order.
     pub async fn sorted_uids(&mut self, sort: &Sort, filter: &Filter) -> Result<Vec<u32>> {
-        let literal_plus = self.caps.has("LITERAL+");
-        let (criteria, utf8) = build_criteria(filter, literal_plus);
+        self.query_uids(filter, Some(sort)).await
+    }
+
+    /// UIDs matching `filter`, unordered.
+    pub async fn search_uids(&mut self, filter: &Filter) -> Result<Vec<u32>> {
+        self.query_uids(filter, None).await
+    }
+
+    /// UIDs matching `filter`, sorted when `sort` is given.
+    ///
+    /// `has:attachment` (see `search.rs`): when it is simply required, the
+    /// server narrows by content type and the results are checked by
+    /// BODYSTRUCTURE. Inside OR or NOT, the exact set of messages with files
+    /// is found first and searched as a `UID` set; a folder where that set
+    /// would not fit in a command line falls back to the content type alone.
+    async fn query_uids(&mut self, filter: &Filter, sort: Option<&Sort>) -> Result<Vec<u32>> {
+        if let Some(q) = &filter.query {
+            search::validate(q)?;
+        }
+        let usage = search::attachment_use(filter.query.as_ref());
+        let mut exact: Option<Vec<u32>> = None;
+        if usage.nested {
+            let candidates = self.raw_search(&format!("UNDELETED {}", search::ATTACHMENT_CANDIDATES), false).await?;
+            let with_files = self.attachment_filter(&candidates).await?;
+            let mut uids: Vec<u32> = candidates.into_iter().filter(|u| with_files.contains(u)).collect();
+            uids.sort_unstable();
+            if uid_set(&uids).len() <= search::MAX_UID_SET {
+                exact = Some(uids);
+            }
+        }
+        let attachments = match &exact {
+            Some(uids) => Attachments::Uids(uids),
+            None => Attachments::Approx,
+        };
+        let (criteria, utf8) = build_criteria_with(filter, self.caps.has("LITERAL+"), attachments);
+        let mut uids = match sort {
+            Some(sort) => self.sort_criteria(sort, &criteria, utf8).await?,
+            None => self.raw_search(&criteria, utf8).await?,
+        };
+        if usage.top_level && exact.is_none() {
+            let with_files = self.attachment_filter(&uids).await?;
+            uids.retain(|u| with_files.contains(u));
+        }
+        Ok(uids)
+    }
+
+    /// Which of `uids` have files attached, by their BODYSTRUCTURE.
+    async fn attachment_filter(&mut self, uids: &[u32]) -> Result<HashSet<u32>> {
+        let mut out = HashSet::new();
+        for chunk in uids.chunks(CHUNK) {
+            let fetches: Vec<_> = self.session.uid_fetch(uid_set(chunk), "(UID BODYSTRUCTURE)").await?.try_collect().await?;
+            for fetch in &fetches {
+                if let (Some(uid), Some(structure)) = (fetch.uid, fetch.bodystructure())
+                    && has_attachments(structure)
+                {
+                    out.insert(uid);
+                }
+            }
+        }
+        self.drain_unsolicited();
+        Ok(out)
+    }
+
+    /// `UID SORT` with these criteria, or a search ordered by arrival when
+    /// the server cannot sort.
+    async fn sort_criteria(&mut self, sort: &Sort, criteria: &str, utf8: bool) -> Result<Vec<u32>> {
         if self.caps.has("SORT") {
             let key = match sort.field {
                 SortField::Date => "DATE",
@@ -50,7 +115,7 @@ impl Conn {
             }
             // SORT refused: search and order by arrival below.
         }
-        let mut uids = self.search_uids(filter).await?;
+        let mut uids = self.raw_search(criteria, utf8).await?;
         // Without SORT, UIDs follow arrival order, which is close to date order.
         uids.sort_unstable();
         if sort.descending {
@@ -59,10 +124,9 @@ impl Conn {
         Ok(uids)
     }
 
-    /// UIDs matching `filter`, unordered. Retries without `CHARSET UTF-8`
+    /// `UID SEARCH` with these criteria. Retries without `CHARSET UTF-8`
     /// for servers that refuse it (UTF-8 inside quotes still works on most).
-    pub async fn search_uids(&mut self, filter: &Filter) -> Result<Vec<u32>> {
-        let (criteria, utf8) = build_criteria(filter, self.caps.has("LITERAL+"));
+    async fn raw_search(&mut self, criteria: &str, utf8: bool) -> Result<Vec<u32>> {
         let attempts: &[&str] = if utf8 { &["CHARSET UTF-8 ", ""] } else { &[""] };
         let mut last = None;
         for charset in attempts {

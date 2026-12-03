@@ -33,6 +33,7 @@
 	import type { Address, AttachmentInfo, MessageSummary } from "../../types";
 	import MessageFrame from "./MessageFrame.svelte";
 	import { printMessage } from "../../print";
+	import { quoteValue } from "../../search-query";
 
 	let { back = false }: { back?: boolean } = $props();
 
@@ -143,7 +144,7 @@
 	}
 
 	function searchFrom(a: Address) {
-		mail.search({ ...$state.snapshot(mail.filter), text: a.email, scope: "from" }, true);
+		mail.runQuery(`from:${quoteValue(a.email)} in:all`);
 	}
 
 	async function unsubscribeNow() {

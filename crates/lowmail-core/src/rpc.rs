@@ -436,6 +436,24 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
             store.set_value(&owner, "settings", &a.settings)?;
             ok(())
         }
+        "searches.list" => ok(store.saved_searches(&owner)?),
+        "searches.save" => {
+            #[derive(Deserialize)]
+            struct A {
+                search: SavedSearch,
+            }
+            let a: A = params(p)?;
+            ok(store.save_search(&owner, a.search)?)
+        }
+        "searches.delete" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+            }
+            let a: A = params(p)?;
+            store.delete_search(&owner, &a.id)?;
+            ok(())
+        }
         "quota.get" => ok(client.quota().await?),
         "filters.get" => ok(client.filters().await?),
         "filters.save" => {

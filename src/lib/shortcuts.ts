@@ -30,6 +30,7 @@ export const SHORTCUTS: ShortcutHelp[] = [
 	{ keys: ["U"], label: "shortcuts.toggleRead" },
 	{ keys: ["S", "*"], label: "shortcuts.flag" },
 	{ keys: ["/"], label: "shortcuts.search" },
+	{ keys: ["Ctrl+Space", "↓"], label: "shortcuts.searchSuggest" },
 	{ keys: ["Ctrl+A"], label: "shortcuts.selectAll" },
 	{ keys: ["F5"], label: "shortcuts.refresh" },
 	{ keys: ["Ctrl+Enter"], label: "shortcuts.send" },

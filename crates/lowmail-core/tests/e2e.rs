@@ -422,3 +422,155 @@ async fn saves_survive_dropped_connections() {
     let sent = c.list("Sent", 0, 50, &Sort::default(), &Filter::default()).await.unwrap();
     assert_eq!(sent.items.iter().filter(|m| m.subject == "Depois da queda").count(), 1);
 }
+
+// ---- search operators ----
+
+fn query(q: Query) -> Filter {
+    Filter { query: Some(q), ..Default::default() }
+}
+
+async fn found(c: &MailClient, q: Query) -> std::collections::BTreeSet<u32> {
+    c.list("INBOX", 0, 500, &Sort::default(), &query(q)).await.unwrap().uids.into_iter().collect()
+}
+
+fn not(q: Query) -> Query {
+    Query::Not { term: Box::new(q) }
+}
+
+#[tokio::test]
+async fn search_operators() {
+    use std::collections::BTreeSet;
+    let (_server, c) = setup().await;
+    let all = c.list("INBOX", 0, 500, &Sort::default(), &Filter::default()).await.unwrap();
+    assert_eq!(all.items.len() as u32, all.total, "the whole inbox in one page");
+    let every: BTreeSet<u32> = all.uids.iter().copied().collect();
+    let pick = |f: &dyn Fn(&MessageSummary) -> bool| all.items.iter().filter(|m| f(m)).map(|m| m.uid).collect::<BTreeSet<u32>>();
+
+    // has:attachment matches the rows with a paperclip, alone, negated and inside OR.
+    let with_files = pick(&|m| m.has_attachments);
+    assert!(!with_files.is_empty() && with_files.len() < every.len());
+    assert_eq!(found(&c, Query::HasAttachment).await, with_files);
+    assert_eq!(found(&c, not(Query::HasAttachment)).await, &every - &with_files);
+    let flagged = pick(&|m| m.flags.flagged);
+    assert_eq!(found(&c, Query::Or { terms: vec![Query::HasAttachment, Query::Flagged] }).await, &with_files | &flagged);
+    let unread = pick(&|m| !m.flags.seen);
+    assert_eq!(
+        found(&c, Query::And { terms: vec![Query::HasAttachment, not(Query::Read)] }).await,
+        &with_files & &unread,
+        "required has:attachment with other terms"
+    );
+
+    // Flags.
+    assert_eq!(found(&c, Query::Unread).await, unread);
+    assert_eq!(found(&c, Query::Read).await, &every - &unread);
+    assert_eq!(found(&c, Query::Flagged).await, flagged);
+    assert_eq!(found(&c, Query::Unflagged).await, &every - &flagged);
+    let answered = pick(&|m| m.flags.answered);
+    assert_eq!(found(&c, Query::Answered).await, answered);
+    assert_eq!(found(&c, Query::Unanswered).await, &every - &answered);
+
+    // Senders: from:, its negation, and OR between two.
+    let first = all.items[0].from[0].email.to_lowercase();
+    let other = all.items.iter().map(|m| m.from[0].email.to_lowercase()).find(|e| *e != first).expect("two senders");
+    // FROM is a substring match on the whole header, name included.
+    let sender_has = |m: &MessageSummary, needle: &str| {
+        m.from.iter().any(|a| format!("{} {}", a.name.clone().unwrap_or_default(), a.email).to_lowercase().contains(needle))
+    };
+    let from_first = pick(&|m| sender_has(m, &first));
+    let from_other = pick(&|m| sender_has(m, &other));
+    assert_eq!(found(&c, Query::From { value: first.clone() }).await, from_first);
+    assert_eq!(found(&c, not(Query::From { value: first.clone() })).await, &every - &from_first);
+    let either = Query::Or { terms: vec![Query::From { value: first.clone() }, Query::From { value: other.clone() }] };
+    assert_eq!(found(&c, either.clone()).await, &from_first | &from_other);
+    // Nested: (from:a OR from:b) -is:unread.
+    assert_eq!(found(&c, Query::And { terms: vec![either, not(Query::Unread)] }).await, &(&from_first | &from_other) - &unread);
+    // Recipients.
+    let to_me = found(&c, Query::To { value: "alice@lowmail.test".into() }).await;
+    assert!(!to_me.is_empty());
+    assert!(to_me.is_subset(&found(&c, Query::Text { value: "alice@lowmail.test".into() }).await), "words search the headers");
+
+    // Sizes are strict.
+    let mut sizes: Vec<u32> = all.items.iter().map(|m| m.size).collect();
+    sizes.sort_unstable();
+    let middle = sizes[sizes.len() / 2];
+    assert_eq!(found(&c, Query::Larger { bytes: middle.into() }).await, pick(&|m| m.size > middle));
+    assert_eq!(found(&c, Query::Smaller { bytes: middle.into() }).await, pick(&|m| m.size < middle));
+
+    // Dates: before (exclusive) and after (inclusive) split the folder; on is inside after.
+    let day = chrono::DateTime::from_timestamp_millis(all.items[all.items.len() / 2].date).unwrap().format("%Y-%m-%d").to_string();
+    let before = found(&c, Query::Before { date: day.clone() }).await;
+    let after = found(&c, Query::After { date: day.clone() }).await;
+    assert!(before.is_disjoint(&after));
+    assert_eq!(&before | &after, every);
+    assert!(found(&c, Query::On { date: day.clone() }).await.is_subset(&after));
+    assert_eq!(found(&c, Query::Before { date: "2999-01-01".into() }).await, every);
+    assert!(found(&c, Query::After { date: "2999-01-01".into() }).await.is_empty());
+
+    // UTF-8 words in a scope, and phrases with spaces.
+    let f = Filter { scope: SearchScope::Everything, query: Some(Query::Text { value: "relatório".into() }), ..Default::default() };
+    let utf8 = c.list("INBOX", 0, 500, &Sort::default(), &f).await.unwrap();
+    assert!(utf8.total >= 1, "UTF-8 search finds messages");
+    let subject =
+        all.items.iter().map(|m| m.subject.clone()).find(|s| s.contains(' ') && !s.is_ascii()).expect("a non-ASCII subject with spaces");
+    let phrase: String = subject.split(' ').take(2).collect::<Vec<_>>().join(" ");
+    let hits = found(&c, Query::Subject { value: phrase.clone() }).await;
+    assert!(hits.iter().all(|u| all.items.iter().find(|m| m.uid == *u).unwrap().subject.to_lowercase().contains(&phrase.to_lowercase())));
+    assert!(!hits.is_empty(), "subject phrase {phrase:?}");
+
+    // Sorting still applies to operator searches.
+    let sorted = c.list("INBOX", 0, 500, &Sort { field: SortField::Size, descending: false }, &query(Query::Read)).await.unwrap();
+    assert!(sorted.items.windows(2).all(|w| w[0].size <= w[1].size));
+
+    // Every folder.
+    let everywhere = c.search_all(&query(Query::HasAttachment)).await.unwrap();
+    assert!(!everywhere.is_empty() && everywhere.iter().all(|m| m.has_attachments));
+
+    // Mistakes are refused, not run.
+    let bad = query(Query::Before { date: "31/02/2026".into() });
+    assert_eq!(c.list("INBOX", 0, 10, &Sort::default(), &bad).await.unwrap_err().kind, lowmail_core::ErrorKind::Invalid);
+    assert_eq!(c.search_all(&bad).await.unwrap_err().kind, lowmail_core::ErrorKind::Invalid);
+}
+
+#[tokio::test]
+async fn search_operators_and_saved_searches_over_rpc() {
+    let (_server, c) = setup().await;
+    // The tree as the interface sends it.
+    let list = dispatch(
+        &c,
+        "messages.list",
+        json!({ "folder": "INBOX", "limit": 500, "filter": { "query": { "kind": "and", "terms": [
+            { "kind": "hasAttachment" },
+            { "kind": "not", "term": { "kind": "larger", "bytes": 100000000u64 } }
+        ] } } }),
+    )
+    .await
+    .unwrap();
+    let items = list["items"].as_array().unwrap();
+    assert!(!items.is_empty());
+    assert!(items.iter().all(|m| m["hasAttachments"] == true));
+    let all = dispatch(&c, "messages.searchAll", json!({ "filter": { "query": { "kind": "unread" } } })).await.unwrap();
+    assert!(all.as_array().unwrap().iter().all(|m| m["flags"]["seen"] == false));
+
+    // Saved searches live in the store, next to the settings.
+    assert_eq!(dispatch(&c, "searches.list", json!({})).await.unwrap(), json!([]));
+    let saved =
+        dispatch(&c, "searches.save", json!({ "search": { "name": "Anexos", "query": "has:attachment in:all", "scope": "everything" } }))
+            .await
+            .unwrap();
+    let id = saved["id"].as_str().unwrap().to_string();
+    assert!(!id.is_empty());
+    let dup = dispatch(&c, "searches.save", json!({ "search": { "name": "anexos", "query": "x" } })).await.unwrap_err();
+    assert_eq!(dup.kind, lowmail_core::ErrorKind::Invalid);
+    dispatch(
+        &c,
+        "searches.save",
+        json!({ "search": { "id": id, "name": "Com anexos", "query": "has:attachment in:all", "scope": "everything" } }),
+    )
+    .await
+    .unwrap();
+    let listed = dispatch(&c, "searches.list", json!({})).await.unwrap();
+    assert_eq!(listed[0]["name"], "Com anexos");
+    assert_eq!(listed[0]["scope"], "everything");
+    dispatch(&c, "searches.delete", json!({ "id": id })).await.unwrap();
+    assert_eq!(dispatch(&c, "searches.list", json!({})).await.unwrap(), json!([]));
+}

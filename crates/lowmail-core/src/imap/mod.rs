@@ -21,7 +21,7 @@ use crate::model::{AccountConfig, Security};
 use crate::net::{self, MailStream};
 
 pub use folders::{FolderList, child_path};
-pub use search::build_criteria;
+pub use search::{build_criteria, validate as validate_query};
 
 pub type Session = async_imap::Session<MailStream>;
 

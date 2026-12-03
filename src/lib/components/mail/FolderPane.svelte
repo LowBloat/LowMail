@@ -1,19 +1,44 @@
 <script lang="ts">
 	import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, Progress, toast } from "@codeatlasdev/ui";
-	import { Archive, ChevronDown, ChevronRight, File, Folder, FolderPlus, Inbox, OctagonAlert, RefreshCw, Send, Trash2 } from "@lucide/svelte";
+	import { Archive, ChevronDown, ChevronRight, Ellipsis, File, Folder, FolderPlus, Inbox, OctagonAlert, RefreshCw, Search, Send, Trash2 } from "@lucide/svelte";
 	import { call } from "../../api";
 	import { app } from "../../state/app.svelte";
 	import { mail, parseKey } from "../../state/mail.svelte";
+	import { searches } from "../../state/searches.svelte";
 	import { confirm, prompt } from "../../state/dialogs.svelte";
 	import { errorText, t } from "../../i18n/index.svelte";
 	import { folderLabel, size } from "../../format";
-	import type { Folder as FolderT, FolderRole, Quota } from "../../types";
+	import type { Folder as FolderT, FolderRole, Quota, SavedSearch } from "../../types";
 
 	let { onnavigate }: { onnavigate?: () => void } = $props();
 
 	const COLLAPSED_KEY = "lowmail.folders.collapsed";
 	let collapsed = $state<string[]>(readCollapsed());
 	let menu = $state<{ folder: FolderT; x: number; y: number } | null>(null);
+	let savedMenu = $state<{ search: SavedSearch; x: number; y: number } | null>(null);
+
+	function runSaved(s: SavedSearch) {
+		if (!searches.run(s).length) onnavigate?.();
+	}
+
+	function onSavedKey(e: KeyboardEvent, s: SavedSearch) {
+		// Keys on the actions button are its own.
+		if (e.target !== e.currentTarget) return;
+		if (e.key === "Enter" || e.key === " ") {
+			e.preventDefault();
+			runSaved(s);
+		} else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+			e.preventDefault();
+			const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+			savedMenu = { search: s, x: r.left + r.width / 2, y: r.bottom };
+		} else if (e.key === "F2") {
+			e.preventDefault();
+			void searches.rename(s);
+		} else if (e.key === "Delete") {
+			e.preventDefault();
+			void searches.remove(s);
+		}
+	}
 	let dropTarget = $state<string | null>(null);
 	let quota = $state<Quota | null>(null);
 
@@ -167,43 +192,78 @@
 			<FolderPlus size={15} />
 		</button>
 	</div>
-	<ul class="lm-folders__list" role="tree" aria-label={t("folders.title")}>
-		{#each visible as { folder: f, children } (f.path)}
-			{@const Icon = f.role ? icons[f.role] : Folder}
-			<li role="treeitem" aria-selected={mail.folder === f.path && !mail.searchEverywhere} aria-expanded={children ? !collapsed.includes(f.path) : undefined}>
-				<div
-					class="lm-folder"
-					class:lm-folder--active={mail.folder === f.path && !mail.searchEverywhere}
-					class:lm-folder--drop={dropTarget === f.path}
-					class:lm-folder--disabled={!f.selectable}
-					style:padding-left="{8 + f.depth * 14}px"
-					role="button"
-					tabindex="0"
-					onclick={() => open(f)}
-					onkeydown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), open(f))}
-					oncontextmenu={(e) => onContext(e, f)}
-					ondragover={(e) => onDragOver(e, f)}
-					ondragleave={() => dropTarget === f.path && (dropTarget = null)}
-					ondrop={(e) => onDrop(e, f)}
-				>
-					{#if children}
-						<button type="button" class="lm-folder__twisty" aria-label={collapsed.includes(f.path) ? t("folders.expand") : t("folders.collapse")} onclick={(e) => (e.stopPropagation(), toggleCollapse(f.path))}>
-							{#if collapsed.includes(f.path)}<ChevronRight size={13} />{:else}<ChevronDown size={13} />{/if}
-						</button>
-					{:else}
-						<span class="lm-folder__twisty"></span>
-					{/if}
-					<Icon size={16} />
-					<span class="lm-folder__name lm-ellipsis">{folderLabel(f)}</span>
-					{#if f.unread > 0 && f.role !== "sent" && f.role !== "trash"}
-						<span class="lm-folder__count" class:lm-folder__count--strong={f.role === "inbox" || !f.role}>{f.unread}</span>
-					{:else if f.role === "drafts" && f.total > 0}
-						<span class="lm-folder__count">{f.total}</span>
-					{/if}
-				</div>
-			</li>
-		{/each}
-	</ul>
+	<div class="lm-folders__scroll">
+		<ul class="lm-folders__list" role="tree" aria-label={t("folders.title")}>
+			{#each visible as { folder: f, children } (f.path)}
+				{@const Icon = f.role ? icons[f.role] : Folder}
+				<li role="treeitem" aria-selected={mail.folder === f.path && !mail.searchEverywhere} aria-expanded={children ? !collapsed.includes(f.path) : undefined}>
+					<div
+						class="lm-folder"
+						class:lm-folder--active={mail.folder === f.path && !mail.searchEverywhere}
+						class:lm-folder--drop={dropTarget === f.path}
+						class:lm-folder--disabled={!f.selectable}
+						style:padding-left="{8 + f.depth * 14}px"
+						role="button"
+						tabindex="0"
+						onclick={() => open(f)}
+						onkeydown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), open(f))}
+						oncontextmenu={(e) => onContext(e, f)}
+						ondragover={(e) => onDragOver(e, f)}
+						ondragleave={() => dropTarget === f.path && (dropTarget = null)}
+						ondrop={(e) => onDrop(e, f)}
+					>
+						{#if children}
+							<button type="button" class="lm-folder__twisty" aria-label={collapsed.includes(f.path) ? t("folders.expand") : t("folders.collapse")} onclick={(e) => (e.stopPropagation(), toggleCollapse(f.path))}>
+								{#if collapsed.includes(f.path)}<ChevronRight size={13} />{:else}<ChevronDown size={13} />{/if}
+							</button>
+						{:else}
+							<span class="lm-folder__twisty"></span>
+						{/if}
+						<Icon size={16} />
+						<span class="lm-folder__name lm-ellipsis">{folderLabel(f)}</span>
+						{#if f.unread > 0 && f.role !== "sent" && f.role !== "trash"}
+							<span class="lm-folder__count" class:lm-folder__count--strong={f.role === "inbox" || !f.role}>{f.unread}</span>
+						{:else if f.role === "drafts" && f.total > 0}
+							<span class="lm-folder__count">{f.total}</span>
+						{/if}
+					</div>
+				</li>
+			{/each}
+		</ul>
+		{#if searches.list.length}
+			<h2 class="lm-folders__heading" id="lm-saved-searches">{t("savedSearch.group")}</h2>
+			<ul class="lm-folders__list" aria-labelledby="lm-saved-searches">
+				{#each searches.list as s (s.id)}
+					{@const current = searches.active?.id === s.id}
+					<li>
+						<div
+							class="lm-folder lm-saved"
+							class:lm-folder--active={current}
+							role="button"
+							tabindex="0"
+							aria-current={current ? "true" : undefined}
+							title={s.query}
+							onclick={(e) => !(e.target as HTMLElement).closest(".lm-saved__more") && runSaved(s)}
+							onkeydown={(e) => onSavedKey(e, s)}
+							oncontextmenu={(e) => (e.preventDefault(), (savedMenu = { search: s, x: e.clientX, y: e.clientY }))}
+						>
+							<span class="lm-folder__twisty"></span>
+							<Search size={16} />
+							<span class="lm-folder__name lm-ellipsis">{s.name}</span>
+							<DropdownMenu align="end">
+								{#snippet triggerChild(props)}
+									<button {...props} type="button" class="lm-folder__twisty lm-saved__more" aria-label={t("savedSearch.actions", { name: s.name })}>
+										<Ellipsis size={14} />
+									</button>
+								{/snippet}
+								{@render savedItems(s)}
+							</DropdownMenu>
+						</div>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</div>
 	{#if quota && quota.limit > 0}
 		<div class="lm-folders__quota" title={t("quota.title")}>
 			<Progress value={quotaPercent} size="sm" label={t("quota.label", { used: size(quota.used), limit: size(quota.limit) })} />
@@ -236,6 +296,19 @@
 	</DropdownMenu>
 {/if}
 
+{#snippet savedItems(s: SavedSearch)}
+	<DropdownMenuItem onclick={() => runSaved(s)}>{t("savedSearch.run")}</DropdownMenuItem>
+	<DropdownMenuItem onclick={() => searches.rename(s)}>{t("action.rename")}</DropdownMenuItem>
+	<DropdownMenuSeparator />
+	<DropdownMenuItem variant="destructive" onclick={() => searches.remove(s)}>{t("action.delete")}</DropdownMenuItem>
+{/snippet}
+
+{#if savedMenu}
+	<DropdownMenu open anchor={{ x: savedMenu.x, y: savedMenu.y }} onOpenChange={(o) => !o && (savedMenu = null)}>
+		{@render savedItems(savedMenu.search)}
+	</DropdownMenu>
+{/if}
+
 <style>
 	.lm-folders {
 		flex: 1;
@@ -260,13 +333,36 @@
 		background: var(--lm-row-hover);
 		color: var(--ca-text-primary);
 	}
-	.lm-folders__list {
+	.lm-folders__scroll {
 		flex: 1;
 		min-height: 0;
 		overflow: auto;
+	}
+	.lm-folders__list {
 		list-style: none;
 		margin: 0;
 		padding: var(--ca-space-2) 0;
+	}
+	.lm-folders__heading {
+		margin: var(--ca-space-2) 0 0;
+		padding: var(--ca-space-2) var(--ca-space-4) 0;
+		border-top: 1px solid var(--ca-outline-subtle);
+		font-size: var(--ca-font-size-caption);
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		color: var(--ca-text-secondary);
+	}
+	.lm-saved {
+		padding-left: var(--ca-space-2);
+	}
+	.lm-saved__more {
+		opacity: 0;
+	}
+	.lm-saved:hover .lm-saved__more,
+	.lm-saved:focus-within .lm-saved__more,
+	.lm-saved__more[aria-expanded="true"] {
+		opacity: 1;
 	}
 	.lm-folder {
 		display: flex;

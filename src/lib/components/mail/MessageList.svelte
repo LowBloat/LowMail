@@ -1,24 +1,22 @@
 <script lang="ts">
-	import { Button, Checkbox, DropdownMenu, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, EmptyState, IconButton, Popover, Select, Spinner, Switch, Tooltip } from "@codeatlasdev/ui";
-	import { Archive, ArrowDownUp, Flag, Forward, Inbox, Mail, MailOpen, Menu, OctagonAlert, Paperclip, Reply, Search, SearchX, SlidersHorizontal, Trash2, X, FolderInput, CircleAlert } from "@lucide/svelte";
+	import { Button, Checkbox, DropdownMenu, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, EmptyState, IconButton, Spinner, Tooltip, toast } from "@codeatlasdev/ui";
+	import { Archive, ArrowDownUp, Flag, Forward, Inbox, Mail, MailOpen, Menu, OctagonAlert, Paperclip, Reply, SearchX, Trash2, X, FolderInput, CircleAlert } from "@lucide/svelte";
 	import { app } from "../../state/app.svelte";
 	import { compose } from "../../state/compose.svelte";
-	import { emptyFilter, filterActive, keyOf, mail, parseKey, type RowKey } from "../../state/mail.svelte";
+	import { filterActive, keyOf, mail, parseKey, type RowKey } from "../../state/mail.svelte";
+	import { searches } from "../../state/searches.svelte";
 	import { saveMessage } from "../../api";
 	import { t } from "../../i18n/index.svelte";
 	import { displayName, folderLabel, listDate, size as fmtSize } from "../../format";
-	import type { Filter, MessageSummary, SearchScope, SortField } from "../../types";
+	import { toPanel, withPanel } from "../../search-query";
+	import type { MessageSummary, SortField } from "../../types";
+	import SearchBox from "./SearchBox.svelte";
 
 	let { narrow = false, compact = false, onfolders }: { narrow?: boolean; compact?: boolean; onfolders?: () => void } = $props();
 
 	let scroller: HTMLDivElement | undefined = $state();
 	let scrollTop = $state(0);
 	let viewport = $state(400);
-	let searchText = $state("");
-	let searchInput: HTMLInputElement | undefined = $state();
-	let filterOpen = $state(false);
-	let draft = $state<Filter>(emptyFilter());
-	let everywhere = $state(false);
 	let menu = $state<{ key: RowKey; x: number; y: number } | null>(null);
 
 	const rowHeight = $derived(compact ? (app.settings.density === "comfortable" ? 68 : 58) : app.settings.density === "comfortable" ? 42 : 34);
@@ -30,7 +28,8 @@
 	const folder = $derived(mail.current);
 	const sentLike = $derived(folder?.role === "sent" || folder?.role === "drafts");
 	const searching = $derived(filterActive(mail.filter) || mail.searchEverywhere);
-	const title = $derived(mail.searchEverywhere ? t("search.everywhere") : folder ? folderLabel(folder) : mail.folder);
+	const saved = $derived(searches.active);
+	const title = $derived(saved ? saved.name : mail.searchEverywhere ? t("search.everywhere") : folder ? folderLabel(folder) : mail.folder);
 
 	$effect(() => {
 		void mail.ensureRows(first, last);
@@ -55,46 +54,14 @@
 		scrollTop = 0;
 	});
 
-	$effect(() => {
-		searchText = mail.filter.text;
-	});
-
-	$effect(() => {
-		const focus = () => searchInput?.focus();
-		window.addEventListener("lm:search", focus);
-		return () => window.removeEventListener("lm:search", focus);
-	});
-
-	const quickFilter = $derived(mail.filter.unread ? "unread" : mail.filter.flagged ? "flagged" : mail.filter.unanswered ? "unanswered" : "all");
+	// The quick filters are operators of the running search (is:unread...).
+	const quickPanel = $derived(toPanel(mail.query));
+	const quickFilter = $derived(quickPanel.unread ? "unread" : quickPanel.flagged ? "flagged" : quickPanel.unanswered ? "unanswered" : "all");
 
 	function setQuickFilter(value: string) {
-		const f = { ...$state.snapshot(mail.filter), unread: value === "unread", flagged: value === "flagged", unanswered: value === "unanswered" };
-		mail.search(f, mail.searchEverywhere);
-	}
-
-	function runSearch() {
-		mail.search({ ...$state.snapshot(mail.filter), text: searchText }, mail.searchEverywhere);
-	}
-
-	function onSearchKey(e: KeyboardEvent) {
-		if (e.key === "Enter") runSearch();
-		if (e.key === "Escape") {
-			searchText = "";
-			if (searching) mail.clearSearch();
-			searchInput?.blur();
-		}
-	}
-
-	function openFilters() {
-		draft = { ...$state.snapshot(mail.filter), text: searchText };
-		everywhere = mail.searchEverywhere;
-		filterOpen = true;
-	}
-
-	function applyFilters() {
-		filterOpen = false;
-		searchText = draft.text;
-		mail.search($state.snapshot(draft), everywhere);
+		const text = withPanel(mail.query, { unread: value === "unread", flagged: value === "flagged", unanswered: value === "unanswered" });
+		const errors = mail.runQuery(text);
+		if (errors.length) toast.error(errors.map((e) => e.term).join(", "));
 	}
 
 	function sender(m: MessageSummary) {
@@ -138,15 +105,6 @@
 		{ value: "to", label: t("sort.to") },
 		{ value: "subject", label: t("sort.subject") },
 		{ value: "size", label: t("sort.size") },
-	]);
-
-	const scopes: { value: SearchScope; label: string }[] = $derived([
-		{ value: "headers", label: t("search.scope.headers") },
-		{ value: "from", label: t("search.scope.from") },
-		{ value: "to", label: t("search.scope.to") },
-		{ value: "subject", label: t("search.scope.subject") },
-		{ value: "body", label: t("search.scope.body") },
-		{ value: "everything", label: t("search.scope.everything") },
 	]);
 
 	function folderName(path: string) {
@@ -202,44 +160,7 @@
 	</div>
 
 	<div class="lm-list__search">
-		<div class="lm-search">
-			<Search size={15} />
-			<input
-				bind:this={searchInput}
-				bind:value={searchText}
-				type="search"
-				placeholder={t("search.placeholder")}
-				aria-label={t("search.placeholder")}
-				onkeydown={onSearchKey}
-			/>
-			{#if searching}
-				<button type="button" class="lm-list__tool" aria-label={t("search.clear")} title={t("search.clear")} onclick={() => ((searchText = ""), mail.clearSearch())}><X size={14} /></button>
-			{/if}
-			<Popover bind:open={filterOpen} side="bottom" align="end">
-				{#snippet triggerChild(props)}
-					<button {...props} type="button" class="lm-list__tool" class:lm-list__tool--on={searching} aria-label={t("search.filters")} title={t("search.filters")} onclick={openFilters}><SlidersHorizontal size={15} /></button>
-				{/snippet}
-				<form class="lm-filters" onsubmit={(e) => (e.preventDefault(), applyFilters())}>
-					<label class="lm-filters__field">
-						<span>{t("search.text")}</span>
-						<input class="lm-input" type="search" bind:value={draft.text} />
-					</label>
-					<Select label={t("search.scope.label")} size="sm" value={draft.scope} options={scopes} onchange={(v) => (draft.scope = v as SearchScope)} />
-					<div class="lm-filters__row">
-						<label class="lm-filters__field"><span>{t("search.since")}</span><input class="lm-input" type="date" bind:value={draft.since} /></label>
-						<label class="lm-filters__field"><span>{t("search.before")}</span><input class="lm-input" type="date" bind:value={draft.before} /></label>
-					</div>
-					<Checkbox label={t("search.unread")} bind:checked={draft.unread} />
-					<Checkbox label={t("search.flagged")} bind:checked={draft.flagged} />
-					<Checkbox label={t("search.answered")} bind:checked={draft.answered} />
-					<Switch label={t("search.allFolders")} bind:checked={everywhere} />
-					<div class="lm-filters__actions">
-						<Button variant="ghost" size="sm" onclick={() => ((draft = emptyFilter()), (everywhere = false))}>{t("search.reset")}</Button>
-						<Button variant="filled" size="sm" type="submit">{t("search.apply")}</Button>
-					</div>
-				</form>
-			</Popover>
-		</div>
+		<SearchBox />
 	</div>
 
 	<div
@@ -388,59 +309,9 @@
 		background: var(--lm-row-hover);
 		color: var(--ca-text-primary);
 	}
-	.lm-list__tool--on {
-		color: var(--ca-brand-text);
-		box-shadow: inset 0 -2px 0 var(--lm-signal);
-	}
 	.lm-list__search {
 		padding: var(--ca-space-2-5);
 		border-bottom: 1px solid var(--ca-outline-subtle);
-	}
-	.lm-search {
-		display: flex;
-		align-items: center;
-		gap: var(--ca-space-2);
-		height: var(--lm-control);
-		padding: 0 var(--ca-space-0-5) 0 var(--ca-space-3);
-		border: 1px solid var(--ca-outline-default);
-		background: var(--ca-surface-sunken);
-		color: var(--ca-text-secondary);
-	}
-	.lm-search:focus-within {
-		border-color: var(--ca-outline-strong);
-		background: var(--ca-surface-base);
-	}
-	.lm-search input {
-		flex: 1;
-		min-width: 0;
-		border: 0;
-		outline: none;
-		background: transparent;
-		color: var(--ca-text-primary);
-		font: inherit;
-	}
-	.lm-search input::-webkit-search-cancel-button {
-		display: none;
-	}
-	.lm-filters {
-		display: flex;
-		flex-direction: column;
-		gap: var(--ca-space-3-5);
-		width: var(--lm-filters-w);
-		padding: var(--ca-space-1-5);
-	}
-	.lm-filters__row {
-		display: flex;
-		gap: var(--ca-space-2-5);
-	}
-	.lm-filters__field {
-		display: flex;
-		flex-direction: column;
-		gap: var(--ca-space-1-5);
-		flex: 1;
-		min-width: 0;
-		font-size: var(--ca-font-size-body2);
-		color: var(--ca-text-secondary);
 	}
 	:global(.lm-input) {
 		height: var(--lm-control);
@@ -451,11 +322,6 @@
 		font: inherit;
 		font-size: var(--ca-font-size-button);
 		min-width: 0;
-	}
-	.lm-filters__actions {
-		display: flex;
-		justify-content: flex-end;
-		gap: var(--ca-space-2-5);
 	}
 	.lm-list__scroll {
 		flex: 1;

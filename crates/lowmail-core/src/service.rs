@@ -388,6 +388,10 @@ impl MailClient {
 
     /// Searches every folder; newest first.
     pub async fn search_all(&self, filter: &Filter) -> Result<Vec<MessageSummary>> {
+        // A bad query fails once here, not silently in every folder below.
+        if let Some(q) = &filter.query {
+            crate::imap::validate_query(q)?;
+        }
         let folders: Vec<Folder> = self.folders(false).await?.into_iter().filter(|f| f.selectable).collect();
         let mut all: Vec<MessageSummary> = Vec::new();
         for f in folders {
