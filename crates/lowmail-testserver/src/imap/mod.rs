@@ -5,6 +5,7 @@ pub(crate) mod parser;
 mod search;
 mod session;
 mod sort;
+mod thread;
 mod wire;
 
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use crate::store::Store;
 
 /// Advertised in the greeting and in CAPABILITY responses.
 pub(crate) const CAPABILITIES: &str = "IMAP4rev1 LITERAL+ SASL-IR AUTH=PLAIN IDLE UIDPLUS MOVE \
-     SPECIAL-USE SORT QUOTA ID NAMESPACE UNSELECT CHILDREN";
+     SPECIAL-USE SORT THREAD=REFERENCES QUOTA ID NAMESPACE UNSELECT CHILDREN";
 
 /// Serves one IMAP connection until logout or disconnect.
 pub(crate) async fn handle(stream: TcpStream, store: Arc<Store>) {

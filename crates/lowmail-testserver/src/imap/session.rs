@@ -14,6 +14,7 @@ use super::fetch::{self, FetchAtt, ItemCtx};
 use super::parser::{ParseError, Parser, SeqSet};
 use super::search::{self, Bounds, Candidate, SearchError};
 use super::sort;
+use super::thread;
 use super::wire;
 use crate::io::{LineReader, literal_marker, trim_eol};
 use crate::message::MessageData;
@@ -304,7 +305,7 @@ impl Connection {
         let result = self.dispatch(&command, uid, &mut p).await;
         // Expunges must not be announced during non-UID FETCH/STORE/SEARCH
         // (RFC 3501 §7.4.1), since that would shift sequence numbers.
-        let allow_expunge = uid || !matches!(command.as_str(), "FETCH" | "STORE" | "SEARCH" | "SORT" | "COPY");
+        let allow_expunge = uid || !matches!(command.as_str(), "FETCH" | "STORE" | "SEARCH" | "SORT" | "THREAD" | "COPY");
         match result {
             Ok(Reply::Ok(text)) => {
                 self.sync(allow_expunge);
@@ -329,7 +330,7 @@ impl Connection {
     }
 
     async fn dispatch(&mut self, command: &str, uid: bool, p: &mut Parser<'_>) -> CmdResult {
-        if uid && !matches!(command, "FETCH" | "STORE" | "COPY" | "MOVE" | "SEARCH" | "SORT" | "EXPUNGE") {
+        if uid && !matches!(command, "FETCH" | "STORE" | "COPY" | "MOVE" | "SEARCH" | "SORT" | "THREAD" | "EXPUNGE") {
             return bad("Unknown UID command");
         }
         match command {
@@ -379,7 +380,7 @@ impl Connection {
             "GETQUOTA" => self.quota(p, user),
             "SETQUOTA" => no("Quota cannot be changed"),
             "IDLE" => self.idle(p).await,
-            "CHECK" | "CLOSE" | "UNSELECT" | "EXPUNGE" | "SEARCH" | "SORT" | "FETCH" | "STORE" | "COPY" | "MOVE" => {
+            "CHECK" | "CLOSE" | "UNSELECT" | "EXPUNGE" | "SEARCH" | "SORT" | "THREAD" | "FETCH" | "STORE" | "COPY" | "MOVE" => {
                 if self.selected.is_none() {
                     return bad("No mailbox selected");
                 }
@@ -390,6 +391,7 @@ impl Connection {
                     "EXPUNGE" => self.expunge(p, user, uid),
                     "SEARCH" => self.search(p, user, uid),
                     "SORT" => self.sort(p, user, uid),
+                    "THREAD" => self.thread(p, user, uid),
                     "FETCH" => self.fetch(p, user, uid),
                     "STORE" => self.store_flags(p, user, uid),
                     "COPY" => self.copy(p, user, uid, false),
@@ -994,6 +996,20 @@ impl Connection {
         }
         self.untagged(&line);
         ok("SORT completed")
+    }
+
+    fn thread(&mut self, p: &mut Parser<'_>, user: &str, uid: bool) -> CmdResult {
+        p.sp()?;
+        thread::parse_algorithm(p)?;
+        p.sp()?;
+        search::check_charset(&p.astring_utf8()?).map_err(search_failure)?;
+        p.sp()?;
+        let key = search::parse_keys(p).map_err(search_failure)?;
+        let (candidates, bounds) = self.candidates(user);
+        let hits: Vec<Candidate> = candidates.into_iter().filter(|c| search::matches(&key, c, &bounds)).collect();
+        let list = thread::references(&hits, uid);
+        self.untagged(&if list.is_empty() { "THREAD".to_string() } else { format!("THREAD {list}") });
+        ok("THREAD completed")
     }
 
     fn fetch(&mut self, p: &mut Parser<'_>, user: &str, uid: bool) -> CmdResult {
