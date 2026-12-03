@@ -593,7 +593,15 @@ class MailState {
 
 	// ---- events ---------------------------------------------------------
 
+	private eventHandlers: Array<(e: MailEvent) => void> = [];
+
+	/** Lets other state (the outbox) react to the engine's events too. */
+	onMailEvent(handler: (e: MailEvent) => void) {
+		this.eventHandlers.push(handler);
+	}
+
 	private onEvent(e: MailEvent) {
+		for (const handler of this.eventHandlers) handler(e);
 		switch (e.type) {
 			case "newMail": {
 				this.applyCounts([{ path: e.folder, total: (this.folders.find((f) => f.path === e.folder)?.total ?? 0) + e.latest.length, unread: e.unread }]);

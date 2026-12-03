@@ -43,6 +43,19 @@
 
 `compose::prepare` builds replies and forwards (recipients, `Re:`/`Fwd:` without stacking `RES:`/`ENC:`, `In-Reply-To`/`References`, localized quote header), `compose::build` the MIME message with mail-builder: `multipart/alternative` text + HTML, `multipart/related` for pasted images (moved from `data:` URLs to `cid:` parts), `multipart/mixed` for files. The SMTP copy has no `Bcc` header; the copies in Sent and Drafts keep it. Drafts carry an `X-LowMail-Draft` header (identity, original message, format) so they reopen as they were.
 
+## Outbox (undo send)
+
+`outbox::Outbox` holds messages before they go out; each `MailClient` has one. `messages.sendLater { draft, saveCopy, delaySeconds | sendAt }` checks the message (recipients, sender, attached files) and holds it, returning an `OutboxItem` with an id; `messages.cancelSend { id }` hands the `Draft` back exactly as it came in (the identity's automatic Bcc and Reply-To are added only when sending), so the editor reopens with everything; `messages.outbox` lists what is held. Every held message has a tokio timer; when it fires, the message goes through `MailClient::send` like an immediate send (SMTP, copy in Sent, draft deleted, original flagged answered or forwarded) and the result is a `MailEvent`: `outboxSent`, or `outboxFailed`, after which the message stays in the outbox, marked failed, and a copy is saved in Drafts when the server allows. Events travel the usual way (SSE on the web, the `mail-event` Tauri event on the desktop).
+
+The outbox lives in the engine, so it outlives the page: on the web a held message survives closing the tab because the session holds it; `MailClient::close` (sign-out, expired or evicted session, server shutdown) sends everything still waiting at once. The desktop sends held messages before it exits (`RunEvent::ExitRequested` is held back until they are out; a restart, which cannot be held back, sends them before returning) and before installing an update (`outbox_flush`).
+
+Extension points for scheduled sending ("send at a date and time"):
+
+- `sendAt` is already an absolute time; `outbox::MAX_HOLD` (5 minutes) is the only limit, there because the outbox is in memory.
+- Persistence: write each `Entry` (draft, `save_copy`, `send_at`) to `store.rs` in `hold`, delete it in `cancel` and after delivery, and reload the entries when an account signs in, scheduling them with the same `hold` path. Uploaded files are in memory for 24 hours, so a persisted entry must keep its attachment bytes (resolve them at hold time) instead of upload ids.
+- Who sends while nobody is signed in: the desktop keeps its clients; the web server needs the password, which it only has during a session, so scheduled web sends would be flushed or kept for the next sign-in, a policy to choose in that wave.
+- `MailClient::close` calls `Outbox::close`, which sends waiting messages now; scheduled entries would instead stay persisted and be skipped by the flush (a per-entry kind: undo hold or scheduled).
+
 ## Filters
 
 The rules are kept as JSON inside the Sieve script LowMail writes (`# lowmail:<base64>`), so they can be edited again; the script itself is plain Sieve (`fileinto`, `imap4flags`, `copy`, `vacation` with `date`/`relational`, `body`, `reject`). Scripts written by other tools are shown, not overwritten.

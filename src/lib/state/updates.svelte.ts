@@ -185,6 +185,8 @@ class Updates {
 		try {
 			// Clicked while the background download runs: let it finish first.
 			if (this.prefetching) await this.prefetching;
+			// The installer may end the app at once: messages held for "undo send" go out first.
+			await invoke("outbox_flush").catch(() => {});
 			if (this.ready) {
 				this.progress = 1;
 				await update.install();

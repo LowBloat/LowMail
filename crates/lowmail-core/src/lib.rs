@@ -8,6 +8,7 @@ pub mod imap;
 pub mod mime;
 pub mod model;
 pub mod net;
+pub mod outbox;
 pub mod rpc;
 pub mod sanitize;
 pub mod service;

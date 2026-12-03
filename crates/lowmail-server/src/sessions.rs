@@ -85,6 +85,13 @@ impl Sessions {
         }
     }
 
+    /// Ends every session (the server is stopping). Closing a mail client
+    /// sends the messages it still holds, so none is lost.
+    pub async fn close_all(&self) {
+        let all: Vec<Arc<Session>> = self.map.write().drain().map(|(_, s)| s).collect();
+        futures::future::join_all(all.iter().map(|s| s.client.close())).await;
+    }
+
     pub fn count(&self) -> usize {
         self.map.read().len()
     }

@@ -11,6 +11,7 @@ mod window;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use lowmail_core::model::{AccountConfig, Upload};
 use lowmail_core::service::{AccountInfo, MailClient};
@@ -27,6 +28,8 @@ pub struct AppState {
     store: Arc<Store>,
     clients: tokio::sync::Mutex<HashMap<String, Arc<MailClient>>>,
     watching: Mutex<HashSet<String>>,
+    /// Held messages were sent on the way out.
+    flushed: AtomicBool,
 }
 
 impl AppState {
@@ -57,6 +60,14 @@ impl AppState {
             tokio::spawn(async move { old.close().await });
         }
         Ok(client)
+    }
+
+    /// Sends the messages every account still holds for "undo send".
+    async fn flush_outboxes(&self) {
+        let clients: Vec<Arc<MailClient>> = self.clients.lock().await.values().cloned().collect();
+        for client in clients {
+            client.flush_outbox().await;
+        }
     }
 
     async fn drop_client(&self, id: &str) {
@@ -190,6 +201,41 @@ async fn upload(state: State<'_, AppState>, request: tauri::ipc::Request<'_>) ->
     client.add_upload(&header("x-filename"), &header("x-content-type"), bytes.clone())
 }
 
+/// Sends the held messages now: the page calls it before installing an
+/// update, since the installer may end the process without warning.
+#[tauri::command]
+async fn outbox_flush(state: State<'_, AppState>) -> Result<()> {
+    state.flush_outboxes().await;
+    Ok(())
+}
+
+/// Quitting waits for the messages held for "undo send": they go out at once
+/// and the app exits afterwards. A restart cannot be held back, so it sends
+/// them before returning.
+fn on_exit_requested(app: &AppHandle, code: Option<i32>, api: &tauri::ExitRequestApi) {
+    let Some(state) = app.try_state::<AppState>() else { return };
+    if state.flushed.load(Ordering::SeqCst) {
+        return;
+    }
+    if code == Some(tauri::RESTART_EXIT_CODE) {
+        tauri::async_runtime::block_on(flush_before_exit(app.clone()));
+        return;
+    }
+    api.prevent_exit();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        flush_before_exit(app.clone()).await;
+        app.exit(code.unwrap_or(0));
+    });
+}
+
+async fn flush_before_exit(app: AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else { return };
+    if !state.flushed.swap(true, Ordering::SeqCst) {
+        state.flush_outboxes().await;
+    }
+}
+
 /// `mailto:` links the app was started with (the OS passes them on launch).
 #[tauri::command]
 fn startup_urls(app: AppHandle) -> Vec<String> {
@@ -244,6 +290,7 @@ pub fn run() {
                 store: Arc::new(store),
                 clients: tokio::sync::Mutex::new(HashMap::new()),
                 watching: Mutex::new(HashSet::new()),
+                flushed: AtomicBool::new(false),
             });
             #[cfg(desktop)]
             tray::setup(app.handle())?;
@@ -277,6 +324,7 @@ pub fn run() {
             files::text_save,
             window::window_painted,
             startup_urls,
+            outbox_flush,
             updates::update_policy,
             #[cfg(desktop)]
             tray::desktop_settings,
@@ -289,12 +337,14 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while running LowMail")
-        .run(|_app, _event| {
+        .run(|app, event| match event {
+            tauri::RunEvent::ExitRequested { code, api, .. } => on_exit_requested(app, code, &api),
+            // Paths that skip the request above still send held messages.
+            tauri::RunEvent::Exit => tauri::async_runtime::block_on(flush_before_exit(app.clone())),
             // On macOS the Dock icon reopens a window hidden in the tray.
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = _event {
-                window::show(_app);
-            }
+            tauri::RunEvent::Reopen { .. } => window::show(app),
+            _ => {}
         });
 }
 

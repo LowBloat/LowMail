@@ -20,6 +20,7 @@
 	import ContactsView from "./contacts/ContactsView.svelte";
 	import SettingsView from "./settings/SettingsView.svelte";
 	import ShortcutsDialog from "./ShortcutsDialog.svelte";
+	import OutboxSnackbar from "./compose/OutboxSnackbar.svelte";
 
 	let showShortcuts = $state(false);
 
@@ -170,6 +171,7 @@
 </div>
 
 <ShortcutsDialog bind:open={showShortcuts} />
+<OutboxSnackbar />
 
 <style>
 	.lm-shell {

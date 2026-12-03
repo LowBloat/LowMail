@@ -85,6 +85,9 @@
 	--lm-folder-move-w: 150px;
 	--lm-host-min-w: 200px;
 	--lm-port-w: 110px;
+
+	/* Undo send */
+	--lm-snackbar-w: 380px;
 }
 
 :root.dark {

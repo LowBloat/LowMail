@@ -10,6 +10,7 @@ import type { Address, ComposeMode, Draft, DraftAttachment, Identity, MessageRef
 import { app } from "./app.svelte";
 import { choose, confirm } from "./dialogs.svelte";
 import { keyOf, mail } from "./mail.svelte";
+import { announceSent, outbox } from "./outbox.svelte";
 
 const SIGNATURE_CLASS = "lm-signature";
 const TEXT_SIGNATURE = "\n-- \n";
@@ -329,19 +330,51 @@ class ComposeState {
 		try {
 			// An autosave in flight decides which saved draft send removes.
 			await this.settle();
-			const res = await call<SendResult>("compose.send", { draft: $state.snapshot(d), saveCopy: app.settings.saveSent });
-			for (const w of res.warnings ?? []) toast.warning(t(`compose.warning.${w}`), { duration: 10_000 });
-			toast.success(t("compose.sent"));
-			this.reset(false);
-			void mail.refreshCounts();
-			if (mail.current?.role === "sent" || mail.current?.role === "drafts") mail.refresh();
-			void app.loadIdentities();
+			const delay = app.settings.undoSendSeconds;
+			if (delay > 0) {
+				// The engine holds it; undo hands it back with its files.
+				await outbox.hold($state.snapshot(d), app.settings.saveSent, delay);
+				this.reset(false);
+			} else {
+				const res = await call<SendResult>("compose.send", { draft: $state.snapshot(d), saveCopy: app.settings.saveSent });
+				this.reset(false);
+				announceSent(res);
+			}
 		} catch (e) {
 			toast.error(errorText(e), { duration: 10_000 });
 			this.startAutosave();
 		} finally {
 			this.sending = false;
 		}
+	}
+
+	/** Reopens a message taken back from the outbox exactly as it was sent
+	 * (identity, recipients, body, files, reply headers, options). A message
+	 * being written meanwhile is closed first, asking as usual; if the user
+	 * keeps it, the one taken back goes to Drafts instead of being lost. */
+	async restore(d: Draft) {
+		const draft = { ...emptyDraft(), ...d };
+		if (this.draft && !(await this.closeAsking())) {
+			try {
+				await call<Draft>("compose.saveDraft", { draft });
+				toast.info(t("outbox.keptInDrafts"));
+				const drafts = mail.folderByRole("drafts");
+				if (drafts) void mail.refreshCounts([drafts.path]);
+			} catch (e) {
+				toast.error(errorText(e), { duration: 10_000 });
+			}
+			return;
+		}
+		this.draft = draft;
+		this.visible = true;
+		app.view = "mail";
+		this.showCc = draft.cc.length > 0;
+		this.showBcc = draft.bcc.length > 0;
+		// Not saved as it stands: closing asks to keep it.
+		this.savedSnapshot = "";
+		this.savedAt = null;
+		this.bodyVersion++;
+		this.startAutosave();
 	}
 
 	/** Closes the editor; asks to keep the draft when it has unsaved changes. */
@@ -456,3 +489,5 @@ class ComposeState {
 }
 
 export const compose = new ComposeState();
+
+outbox.onRestore((draft) => compose.restore(draft));

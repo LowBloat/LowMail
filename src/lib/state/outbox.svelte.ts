@@ -1,0 +1,235 @@
+/**
+ * "Undo send": messages the engine holds for a few seconds before sending
+ * (crates/lowmail-core/src/outbox.rs). The snackbar counts down the newest
+ * one; undo takes it back from the engine and reopens the editor as it was.
+ * The engine keeps the timer, so closing the page neither loses a held
+ * message nor sends it early.
+ */
+import { toast } from "@codeatlasdev/ui";
+import { ApiError, call } from "../api";
+import { errorText, t } from "../i18n/index.svelte";
+import type { Draft, MailEvent, OutboxItem, SendResult } from "../types";
+import { app } from "./app.svelte";
+import { mail } from "./mail.svelte";
+
+/** Choices of the "Undo send" setting, in seconds (0: off). */
+export const UNDO_SEND_CHOICES = [0, 5, 10, 20, 30];
+
+/** Without an event, the outbox is asked this long after the send time. */
+const CHECK_AFTER_MS = 15_000;
+
+export interface Held {
+	id: string;
+	subject: string;
+	/** When it goes out, by this page's clock. */
+	deadline: number;
+	/** Length of the whole hold, for the progress bar. */
+	totalMs: number;
+	status: "waiting" | "sending" | "undoing";
+	/** The snackbar was closed; the message still goes out. */
+	hidden: boolean;
+}
+
+type ErrorLike = { kind: string; message: string; detail?: string };
+
+/** Feedback after a message went out, held or not. */
+export function announceSent(result: SendResult) {
+	for (const w of result.warnings ?? []) toast.warning(t(`compose.warning.${w}`), { duration: 10_000 });
+	toast.success(t("compose.sent"));
+	void mail.refreshCounts();
+	if (mail.current?.role === "sent" || mail.current?.role === "drafts") mail.refresh();
+	void app.loadIdentities();
+}
+
+class OutboxState {
+	held = $state<Held[]>([]);
+	/** The clock the countdown reads, ticking while something waits. */
+	now = $state(Date.now());
+	private ticker: ReturnType<typeof setInterval> | undefined;
+	private checks = new Map<string, ReturnType<typeof setTimeout>>();
+	private restore: ((draft: Draft) => Promise<void>) | null = null;
+
+	/** The message the snackbar shows: the newest one not closed. */
+	get current(): Held | undefined {
+		for (let i = this.held.length - 1; i >= 0; i--) if (!this.held[i].hidden) return this.held[i];
+		return undefined;
+	}
+
+	/** Messages shown besides the current one. */
+	get others() {
+		return this.held.filter((h) => !h.hidden).length - 1;
+	}
+
+	secondsLeft(h: Held) {
+		return Math.max(0, Math.ceil((h.deadline - this.now) / 1000));
+	}
+
+	/** Share of the hold already gone, 0 to 1. */
+	progress(h: Held) {
+		if (h.totalMs <= 0) return 1;
+		return Math.min(1, Math.max(0, 1 - (h.deadline - this.now) / h.totalMs));
+	}
+
+	/** Set by the editor: reopens a message taken back. */
+	onRestore(handler: (draft: Draft) => Promise<void>) {
+		this.restore = handler;
+	}
+
+	/** Hands a message to the engine to send in `seconds`. Throws when the
+	 * engine refuses it, so the editor stays open. */
+	async hold(draft: Draft, saveCopy: boolean, seconds: number) {
+		const item = await call<OutboxItem>("messages.sendLater", { draft, saveCopy, delaySeconds: seconds });
+		this.track(item.id, item.subject, item.waitMs, seconds * 1000);
+	}
+
+	private track(id: string, subject: string, waitMs: number, totalMs: number) {
+		const entry: Held = { id, subject, deadline: Date.now() + waitMs, totalMs: Math.max(totalMs, waitMs), status: waitMs > 0 ? "waiting" : "sending", hidden: false };
+		this.held = [...this.held.filter((h) => h.id !== id), entry];
+		this.now = Date.now();
+		this.tick();
+		this.scheduleCheck(id, waitMs + CHECK_AFTER_MS);
+	}
+
+	private tick() {
+		if (this.ticker) return;
+		this.ticker = setInterval(() => {
+			this.now = Date.now();
+			for (const h of this.held) if (h.status === "waiting" && h.deadline <= this.now) h.status = "sending";
+			if (!this.held.some((h) => h.status === "waiting")) {
+				clearInterval(this.ticker);
+				this.ticker = undefined;
+			}
+		}, 250);
+	}
+
+	private forget(id: string) {
+		clearTimeout(this.checks.get(id));
+		this.checks.delete(id);
+		this.held = this.held.filter((h) => h.id !== id);
+	}
+
+	/** Takes the message back and reopens it in the editor. */
+	async undo(id = this.current?.id) {
+		const h = this.held.find((x) => x.id === id);
+		if (!h || h.status !== "waiting") return;
+		h.status = "undoing";
+		let draft: Draft;
+		try {
+			draft = await call<Draft>("messages.cancelSend", { id: h.id });
+		} catch (e) {
+			if (e instanceof ApiError && (e.kind === "notFound" || e.kind === "invalid")) {
+				// Already on its way: the "sent" event follows.
+				h.status = "sending";
+				toast.info(t("outbox.tooLate"));
+			} else {
+				h.status = h.deadline > Date.now() ? "waiting" : "sending";
+				toast.error(errorText(e));
+			}
+			return;
+		}
+		this.forget(h.id);
+		toast.info(t("outbox.undone"));
+		await this.restore?.(draft);
+	}
+
+	/** Closes the snackbar; the message still goes out. */
+	hide(id = this.current?.id) {
+		const h = this.held.find((x) => x.id === id);
+		if (h) h.hidden = true;
+	}
+
+	/** Reopens a message whose sending failed. */
+	async reopen(id: string) {
+		try {
+			const draft = await call<Draft>("messages.cancelSend", { id });
+			await this.restore?.(draft);
+		} catch (e) {
+			toast.error(errorText(e));
+		}
+	}
+
+	private failed(id: string, subject: string, error: ErrorLike, savedInDrafts: boolean) {
+		this.forget(id);
+		const why = errorText(error);
+		toast.error(t("outbox.failed", { subject: subject.trim() || t("message.noSubject") }), {
+			description: savedInDrafts ? `${why} ${t("outbox.savedInDrafts")}` : why,
+			action: { label: t("outbox.reopen"), onClick: () => void this.reopen(id) },
+			duration: 0,
+		});
+		if (savedInDrafts) void mail.refreshCounts();
+	}
+
+	/** Engine events about held messages. */
+	handle(e: MailEvent) {
+		if (e.type === "outboxSent") {
+			// Another tab may have sent it; only the page that tracks it says so.
+			if (!this.held.some((h) => h.id === e.id)) return;
+			this.forget(e.id);
+			announceSent(e.result);
+		} else if (e.type === "outboxFailed") {
+			this.failed(e.id, e.subject, e.error, e.savedInDrafts);
+		}
+	}
+
+	/** Asks the engine about a message whose event did not arrive (events
+	 * off, connection lost). */
+	private scheduleCheck(id: string, ms: number) {
+		clearTimeout(this.checks.get(id));
+		this.checks.set(
+			id,
+			setTimeout(() => void this.check(id), ms),
+		);
+	}
+
+	private async check(id: string) {
+		this.checks.delete(id);
+		if (!this.held.some((h) => h.id === id)) return;
+		let items: OutboxItem[];
+		try {
+			items = await call<OutboxItem[]>("messages.outbox");
+		} catch {
+			this.scheduleCheck(id, CHECK_AFTER_MS);
+			return;
+		}
+		const item = items.find((i) => i.id === id);
+		if (!this.held.some((h) => h.id === id)) return;
+		if (!item) {
+			this.forget(id);
+			announceSent({ messageId: "", saved: true });
+		} else if (item.status === "failed") {
+			this.failed(id, item.subject, item.error ?? { kind: "internal", message: "" }, item.savedInDrafts);
+		} else {
+			this.scheduleCheck(id, item.waitMs + CHECK_AFTER_MS);
+		}
+	}
+
+	/** After the account opens: picks up messages held before the page
+	 * reloaded, and failures nobody saw. */
+	async load() {
+		this.reset();
+		let items: OutboxItem[];
+		try {
+			items = await call<OutboxItem[]>("messages.outbox");
+		} catch {
+			return;
+		}
+		const fallback = app.settings.undoSendSeconds * 1000;
+		for (const item of items) {
+			if (item.status === "failed") this.failed(item.id, item.subject, item.error ?? { kind: "internal", message: "" }, item.savedInDrafts);
+			else this.track(item.id, item.subject, item.waitMs, fallback);
+		}
+	}
+
+	reset() {
+		clearInterval(this.ticker);
+		this.ticker = undefined;
+		for (const timer of this.checks.values()) clearTimeout(timer);
+		this.checks.clear();
+		this.held = [];
+	}
+}
+
+export const outbox = new OutboxState();
+
+mail.onMailEvent((e) => outbox.handle(e));
+app.onAccountOpen(() => outbox.load());

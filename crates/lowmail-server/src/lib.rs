@@ -70,5 +70,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
             tracing::info!("shutting down");
         })
         .await?;
+    // Messages held for "undo send" go out before the process ends.
+    state.sessions.close_all().await;
     Ok(())
 }
