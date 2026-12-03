@@ -6,9 +6,9 @@ import { toast } from "@codeatlasdev/ui";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { call, listen } from "../api";
 import { errorText, t } from "../i18n/index.svelte";
-import { displayName, folderLabel } from "../format";
+import { displayName, folderLabel, whenText } from "../format";
 import { notify } from "../notify";
-import { parseQuery, resolveFolder, type FolderLike, type QueryError } from "../search-query";
+import { parseQuery, resolveFolder, type FolderLike, type LabelLike, type QueryError } from "../search-query";
 import type { Filter, Folder, FolderCount, MailEvent, Message, MessagePage, MessageSummary, SearchScope, Sort } from "../types";
 import { app } from "./app.svelte";
 import { confirm } from "./dialogs.svelte";
@@ -87,6 +87,10 @@ class MailState {
 	private markTimer: ReturnType<typeof setTimeout> | undefined;
 	private stopEvents: (() => void) | null = null;
 	private refreshTimer: ReturnType<typeof setTimeout> | undefined;
+	/** A list that is not a folder ("scheduled": messages waiting to be sent). */
+	virtual = $state<"scheduled" | null>(null);
+	/** The account's labels, for `label:` (set by labels.svelte.ts). */
+	labelDefs: () => LabelLike[] = () => [];
 
 	get current(): Folder | undefined {
 		return this.folders.find((f) => f.path === this.folder);
@@ -144,6 +148,7 @@ class MailState {
 		this.filter = emptyFilter();
 		this.query = "";
 		this.searchEverywhere = false;
+		this.virtual = null;
 	}
 
 	// ---- folders --------------------------------------------------------
@@ -197,6 +202,7 @@ class MailState {
 	async openFolder(path: string, keepFilter = false) {
 		this.folder = path;
 		this.searchEverywhere = false;
+		this.virtual = null;
 		if (!keepFilter) {
 			this.filter = emptyFilter();
 			this.query = "";
@@ -280,7 +286,7 @@ class MailState {
 	 * does not run; the mistakes are returned for the interface to show.
 	 */
 	runQuery(text: string, scope: SearchScope = this.filter.scope): QueryError[] {
-		const parsed = parseQuery(text);
+		const parsed = parseQuery(text, new Date(), this.labelDefs());
 		const errors = [...parsed.errors];
 		let folder = this.folder || "INBOX";
 		if (parsed.folder !== null) {
@@ -296,6 +302,7 @@ class MailState {
 		}
 		this.query = trimmed;
 		this.folder = folder;
+		this.virtual = null;
 		this.searchEverywhere = parsed.everywhere;
 		this.filter = { ...emptyFilter(), scope, query: parsed.query };
 		this.selected.clear();
@@ -644,6 +651,63 @@ class MailState {
 		if (!this.folderByRole("junk")) void this.loadFolders();
 	}
 
+	// ---- labels and snooze (labels-snooze-schedule) ----------------------
+
+	/** Adds and removes labels (keywords) on `keys`, showing the change at once. */
+	async setLabels(keys: RowKey[], add: string[], remove: string[]) {
+		if (!keys.length || (!add.length && !remove.length)) return;
+		const change = (kw: string[] | undefined) => [...(kw ?? []).filter((k) => !remove.includes(k) && !add.includes(k)), ...add];
+		const before = new Map(keys.map((k) => [k, this.rows.get(k)?.flags.keywords]));
+		const openKey = this.message ? keyOf(this.message.folder, this.message.uid) : null;
+		const openBefore = this.message?.flags.keywords;
+		for (const k of keys) {
+			const row = this.rows.get(k);
+			if (row) row.flags.keywords = change(row.flags.keywords);
+		}
+		if (this.message && openKey && keys.includes(openKey)) this.message.flags.keywords = change(this.message.flags.keywords);
+		try {
+			for (const [folder, uids] of byFolder(keys)) await call("messages.labels", { folder, uids, add, remove });
+		} catch (e) {
+			toast.error(errorText(e));
+			for (const [k, kw] of before) {
+				const row = this.rows.get(k);
+				if (row) row.flags.keywords = kw;
+			}
+			if (this.message && openKey && keys.includes(openKey)) this.message.flags.keywords = openBefore;
+		}
+	}
+
+	/** Snoozes `keys` until `until` (ms): they go to the Snoozed folder and
+	 * come back unread at that time. */
+	async snooze(until: number, keys = this.targets) {
+		const n = keys.length;
+		if (!n) return;
+		const when = whenText(until);
+		const snoozed = this.folderByRole("snoozed")?.path;
+		const inSnoozed = !!snoozed && keys.every((k) => parseKey(k).folder === snoozed);
+		if (inSnoozed) {
+			// A new time; the messages stay where they are.
+			try {
+				for (const [folder, uids] of byFolder(keys)) await call("messages.snooze", { folder, uids, until });
+				for (const k of keys) {
+					const row = this.rows.get(k);
+					if (row) row.snooze = { until, back: false };
+				}
+				toast.success(t("snooze.done", { n, when }));
+			} catch (e) {
+				toast.error(errorText(e));
+			}
+			return;
+		}
+		await this.run(keys, (folder, uids) => call("messages.snooze", { folder, uids, until }), t("snooze.done", { n, when }));
+		if (!snoozed) void this.loadFolders();
+	}
+
+	/** Moves snoozed messages back to where they came from, now. */
+	async unsnooze(keys = this.targets) {
+		await this.run(keys, (folder, uids) => call("messages.unsnooze", { folder, uids }), t("snooze.undone", { n: keys.length }));
+	}
+
 	// ---- events ---------------------------------------------------------
 
 	private eventHandlers: Array<(e: MailEvent) => void> = [];
@@ -675,6 +739,11 @@ class MailState {
 				break;
 			case "counts":
 				this.applyCounts(e.folders);
+				break;
+			case "snoozeWoke":
+				if (this.folder === e.folder && !this.searchEverywhere) this.scheduleRefresh();
+				void this.refreshCounts();
+				toast.info(t("snooze.woke", { n: e.count }));
 				break;
 			case "connection":
 				app.online = e.online;

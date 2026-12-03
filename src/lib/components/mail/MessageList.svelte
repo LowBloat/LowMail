@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { Button, Checkbox, DropdownMenu, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, EmptyState, IconButton, Spinner, Tooltip, toast } from "@codeatlasdev/ui";
-	import { Archive, ArrowDownUp, Flag, Forward, Inbox, Mail, MailOpen, Menu, OctagonAlert, Paperclip, Reply, SearchX, Trash2, X, FolderInput, CircleAlert } from "@lucide/svelte";
+	import { Archive, ArrowDownUp, Flag, Forward, Inbox, Mail, MailOpen, Menu, OctagonAlert, Paperclip, Reply, SearchX, Trash2, X, FolderInput, CircleAlert, AlarmClock, Tag } from "@lucide/svelte";
+	import LabelChips from "./LabelChips.svelte";
+	import SnoozeHint from "./SnoozeHint.svelte";
 	import { app } from "../../state/app.svelte";
 	import { compose } from "../../state/compose.svelte";
 	import { filterActive, keyOf, mail, parseKey, type RowKey } from "../../state/mail.svelte";
@@ -221,6 +223,8 @@
 										{#if m.flags.answered}<Reply size={13} class="lm-row__icon" />{:else if m.flags.forwarded}<Forward size={13} class="lm-row__icon" />{/if}
 										{#if m.priority === "high"}<span class="lm-row__prio" title={t("message.highPriority")}>!</span>{/if}
 										<span class="lm-row__subject lm-ellipsis">{m.subject || t("message.noSubject")}</span>
+										<SnoozeHint message={m} />
+										<LabelChips keywords={m.flags.keywords} max={2} />
 										{#if mail.searchEverywhere}<span class="lm-row__folder">{folderName(m.folder)}</span>{/if}
 										<button type="button" class="lm-row__flag" class:lm-row__flag--on={m.flags.flagged} aria-label={m.flags.flagged ? t("action.unflag") : t("action.flag")} onclick={(e) => (e.stopPropagation(), mail.setFlags([key], { flagged: !m.flags.flagged }))}>
 											<Flag size={13} />
@@ -237,6 +241,8 @@
 									{#if m.priority === "high"}<span class="lm-row__prio" title={t("message.highPriority")}>!</span>{/if}
 								</span>
 								<span class="lm-row__subject lm-ellipsis">{m.subject || t("message.noSubject")}</span>
+								<SnoozeHint message={m} />
+								<LabelChips keywords={m.flags.keywords} max={3} />
 								{#if mail.searchEverywhere}<span class="lm-row__folder">{folderName(m.folder)}</span>{/if}
 								{#if m.hasAttachments}<Paperclip size={13} class="lm-row__icon" />{/if}
 								<span class="lm-row__size lm-hint">{fmtSize(m.size)}</span>
@@ -270,6 +276,13 @@
 		<DropdownMenuItem onclick={() => mail.toggleFlag()}>{#snippet icon()}<Flag size={14} />{/snippet}{m?.flags.flagged && !many ? t("action.unflag") : t("action.flag")}</DropdownMenuItem>
 		<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:move"))}>{#snippet icon()}<FolderInput size={14} />{/snippet}{t("action.moveTo")}</DropdownMenuItem>
 		<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:move", { detail: { copy: true } }))}>{t("action.copyTo")}</DropdownMenuItem>
+		<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:labels"))}>{#snippet icon()}<Tag size={14} />{/snippet}{t("labels.apply")}</DropdownMenuItem>
+		{#if folder?.role === "snoozed"}
+			<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:snooze"))}>{#snippet icon()}<AlarmClock size={14} />{/snippet}{t("snooze.change")}</DropdownMenuItem>
+			<DropdownMenuItem onclick={() => mail.unsnooze()}>{t("snooze.unsnooze")}</DropdownMenuItem>
+		{:else}
+			<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:snooze"))}>{#snippet icon()}<AlarmClock size={14} />{/snippet}{t("snooze.menu")}</DropdownMenuItem>
+		{/if}
 		<DropdownMenuItem onclick={() => mail.archive()}>{#snippet icon()}<Archive size={14} />{/snippet}{t("action.archive")}</DropdownMenuItem>
 		{#if folder?.role === "junk"}
 			<DropdownMenuItem onclick={() => mail.junk(false)}>{t("action.notJunk")}</DropdownMenuItem>

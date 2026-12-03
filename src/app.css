@@ -299,3 +299,72 @@ kbd,
 	max-width: calc(100vw - 2 * var(--ca-space-5));
 	overflow-wrap: anywhere;
 }
+
+/* labels-snooze-schedule: the label palette (model.rs LABEL_COLORS) and its
+ * chips. The colours are the kit's swatch presets; chips mix them with the
+ * surface and the text colour, so they read in light and dark. */
+:root {
+	--lm-label-slate: var(--ca-preset-swatch-slate);
+	--lm-label-crimson: var(--ca-preset-swatch-crimson);
+	--lm-label-amber: var(--ca-preset-swatch-amber);
+	--lm-label-emerald: var(--ca-preset-swatch-emerald);
+	--lm-label-cyan: var(--ca-preset-swatch-cyan);
+	--lm-label-ocean: var(--ca-preset-swatch-ocean);
+	--lm-label-violet: var(--ca-preset-swatch-violet);
+	--lm-label-rose: var(--ca-preset-swatch-rose);
+	--lm-label-h: 18px;
+	--lm-label-max-w: 140px;
+	--lm-label-dot: 10px;
+}
+
+.lm-label,
+.lm-label-dot {
+	--lm-label-color: var(--lm-label-slate);
+}
+
+.lm-label {
+	display: inline-flex;
+	align-items: center;
+	flex-shrink: 0;
+	height: var(--lm-label-h);
+	max-width: var(--lm-label-max-w);
+	padding: 0 var(--ca-space-1-5);
+	overflow: hidden;
+	border: 1px solid color-mix(in oklab, var(--lm-label-color) 45%, transparent);
+	background: color-mix(in oklab, var(--lm-label-color) 16%, var(--ca-surface-base));
+	color: color-mix(in oklab, var(--lm-label-color) 65%, var(--ca-text-primary));
+	font-size: var(--ca-font-size-caption);
+	font-weight: 600;
+	line-height: 1;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.lm-label-dot {
+	width: var(--lm-label-dot);
+	height: var(--lm-label-dot);
+	flex-shrink: 0;
+	background: var(--lm-label-color);
+}
+
+:is(.lm-label, .lm-label-dot)[data-color="crimson"] {
+	--lm-label-color: var(--lm-label-crimson);
+}
+:is(.lm-label, .lm-label-dot)[data-color="amber"] {
+	--lm-label-color: var(--lm-label-amber);
+}
+:is(.lm-label, .lm-label-dot)[data-color="emerald"] {
+	--lm-label-color: var(--lm-label-emerald);
+}
+:is(.lm-label, .lm-label-dot)[data-color="cyan"] {
+	--lm-label-color: var(--lm-label-cyan);
+}
+:is(.lm-label, .lm-label-dot)[data-color="ocean"] {
+	--lm-label-color: var(--lm-label-ocean);
+}
+:is(.lm-label, .lm-label-dot)[data-color="violet"] {
+	--lm-label-color: var(--lm-label-violet);
+}
+:is(.lm-label, .lm-label-dot)[data-color="rose"] {
+	--lm-label-color: var(--lm-label-rose);
+}

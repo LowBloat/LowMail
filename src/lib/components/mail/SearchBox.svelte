@@ -12,6 +12,7 @@
 	import { folderPathLabel } from "../../format";
 	import { mail } from "../../state/mail.svelte";
 	import { searches } from "../../state/searches.svelte";
+	import { labels } from "../../state/labels.svelte";
 	import { applySuggestion, folderValue, fromPanel, parseQuery, quoteValue, suggest, toPanel, type PanelState, type QueryError, type Suggestion, type SuggestResult } from "../../search-query";
 	import type { Address, SearchScope } from "../../types";
 
@@ -81,6 +82,8 @@
 				return t("searchOps.error.danglingOr", v);
 			case "noFolder":
 				return t("searchOps.error.noFolder", v);
+			case "noLabel":
+				return t("searchOps.error.noLabel", v);
 		}
 	}
 
@@ -96,7 +99,7 @@
 		if (!input) return;
 		text = input.value;
 		const caret = input.selectionStart ?? text.length;
-		found = suggest(text, caret, { folders: folderValues, explicit });
+		found = suggest(text, caret, { folders: folderValues, labels: labels.list.map((l) => l.name), explicit });
 		active = -1;
 		contacts = [];
 		clearTimeout(contactTimer);
@@ -169,7 +172,7 @@
 	}
 
 	async function save() {
-		const parsed = parseQuery(text);
+		const parsed = parseQuery(text, new Date(), labels.list);
 		if (parsed.errors.length) {
 			errors = parsed.errors;
 			return;
