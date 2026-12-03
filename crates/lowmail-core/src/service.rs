@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -18,6 +19,7 @@ use crate::sanitize;
 use crate::sieve;
 use crate::smtp;
 use crate::store::Store;
+use crate::unsubscribe;
 
 /// Runs `$body` (an async block body using `$conn: &mut Conn`) on a pooled
 /// connection with a time limit. A connection that fails at the network
@@ -146,6 +148,8 @@ pub struct MailClient {
     folders: Mutex<Option<FolderList>>,
     events: broadcast::Sender<MailEvent>,
     stop_watch: Mutex<Option<watch::Sender<bool>>>,
+    /// Engine tests only: one-click unsubscribe may reach local servers.
+    unsubscribe_local: AtomicBool,
 }
 
 impl MailClient {
@@ -169,6 +173,7 @@ impl MailClient {
             folders: Mutex::new(None),
             events,
             stop_watch: Mutex::new(None),
+            unsubscribe_local: AtomicBool::new(false),
         }))
     }
 
@@ -439,6 +444,9 @@ impl MailClient {
     pub async fn message(&self, folder: &str, uid: u32, allow_remote: bool, mark_seen: bool) -> Result<Message> {
         let (raw, flags) = self.raw_and_flags(folder, uid).await?;
         let mut message = mime::parse_message(&raw, folder, uid, flags, &ReadOptions { allow_remote })?;
+        if let Some(info) = message.unsubscribe_info.as_mut() {
+            info.unsubscribed_at = self.store.unsubscribed_at(&self.owner, &info.list)?;
+        }
         if mark_seen && !message.summary.flags.seen {
             self.set_flags(folder, &[uid], &FlagChange { seen: Some(true), ..Default::default() }).await?;
             message.summary.flags.seen = true;
@@ -880,6 +888,86 @@ impl MailClient {
         })
     }
 
+    /// Unsubscribes from the mailing list of a message, with the method
+    /// the message offers (see `unsubscribe::plans`): the engine's choice,
+    /// or `method` when the interface falls back on another way the message
+    /// offers. The one-click POST or the e-mail are sent here and
+    /// remembered for the list; a page to open is handed back to the
+    /// interface. `save_copy` is the "Keep a copy in Sent" setting.
+    pub async fn unsubscribe(
+        &self,
+        folder: &str,
+        uid: u32,
+        method: Option<UnsubscribeMethod>,
+        save_copy: bool,
+    ) -> Result<UnsubscribeResult> {
+        let message = self.message(folder, uid, false, false).await?;
+        let none = || Error::invalid("This message does not say how to unsubscribe.");
+        let info = message.unsubscribe_info.clone().ok_or_else(none)?;
+        let plans = unsubscribe::plans(message.unsubscribe.as_deref().unwrap_or_default(), message.unsubscribe_post);
+        let plan = match method {
+            None => plans.into_iter().next().ok_or_else(none)?,
+            Some(m) => plans
+                .into_iter()
+                .find(|p| p.method() == m)
+                .ok_or_else(|| Error::invalid("This message does not offer that way to unsubscribe."))?,
+        };
+        let (method, target) = (plan.method(), plan.target());
+        match plan {
+            unsubscribe::Plan::Browser { url } => {
+                return Ok(UnsubscribeResult { method, target, url: Some(url), unsubscribed_at: info.unsubscribed_at });
+            }
+            unsubscribe::Plan::OneClick { url } => unsubscribe::post_one_click(&url, self.unsubscribe_guard()).await?,
+            unsubscribe::Plan::Mail { to, subject, body } => self.send_unsubscribe_mail(&message, &to, &subject, &body, save_copy).await?,
+        }
+        let at = self.store.mark_unsubscribed(&self.owner, &info.list, method.as_str())?;
+        Ok(UnsubscribeResult { method, target, url: None, unsubscribed_at: Some(at) })
+    }
+
+    fn unsubscribe_guard(&self) -> unsubscribe::Guard {
+        if self.unsubscribe_local.load(Ordering::Relaxed) { unsubscribe::Guard::LOCAL_TEST } else { unsubscribe::Guard::STRICT }
+    }
+
+    /// Lets one-click unsubscribe POST to plain-HTTP and local addresses,
+    /// so the engine tests can run it against a local server. Never called
+    /// by the shells, and not reachable through `rpc::dispatch`.
+    #[doc(hidden)]
+    pub fn allow_local_unsubscribe_for_tests(&self) {
+        self.unsubscribe_local.store(true, Ordering::Relaxed);
+    }
+
+    /// The unsubscribe e-mail: plain text, from the identity the list
+    /// writes to, with a copy in Sent when `save_copy` (the user's setting)
+    /// asks for one. The address is not collected for suggestions.
+    async fn send_unsubscribe_mail(&self, message: &Message, to: &str, subject: &str, body: &str, save_copy: bool) -> Result<()> {
+        compose::validate_address(to)?;
+        let identities = self.identities()?;
+        let from = compose::pick_identity(message, &identities)
+            .map(|i| Address::new(Some(i.name.clone()), i.email.clone()))
+            .unwrap_or_else(|| Address::new(Some(self.account().name.clone()), self.account().email.clone()));
+        compose::validate_address(&from.email)?;
+        let draft = Draft {
+            from: Some(from.clone()),
+            to: vec![Address::new(None, to)],
+            subject: subject.to_string(),
+            text: body.to_string(),
+            ..Default::default()
+        };
+        let built = compose::build(&draft, &from, &[], false, None)?;
+        smtp::send(self.account(), self.password(), &from.email, &[to.to_string()], &built.raw).await?;
+        if !save_copy {
+            return Ok(());
+        }
+        match self.ensure_role(FolderRole::Sent).await {
+            Ok(sent) => match self.append_unique(&sent, &["\\Seen"], &built.raw, &built.message_id).await {
+                Ok(_) => self.emit(MailEvent::FolderChanged { folder: sent }),
+                Err(e) => tracing::warn!("unsubscribe copy in Sent not saved: {}", e.detail.unwrap_or(e.message)),
+            },
+            Err(e) => tracing::warn!("no Sent folder: {}", e.detail.unwrap_or(e.message)),
+        }
+        Ok(())
+    }
+
     // ---- filters -------------------------------------------------------
 
     // Each call opens its own ManageSieve connection, and reading or writing
@@ -989,6 +1077,7 @@ mod send_check {
             let _ = c.save_draft(Draft::default()).await;
             let _ = c.send(Draft::default(), true).await;
             let _ = c.send_receipt("INBOX", 1).await;
+            let _ = c.unsubscribe("INBOX", 1, None, true).await;
             let _ = c.delete_folder("x").await;
             let _ = c.rename_folder("x", "y", None).await;
             let _ = c.create_folder(None, "x").await;

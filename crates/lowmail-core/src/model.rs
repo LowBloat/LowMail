@@ -275,10 +275,83 @@ pub struct Message {
     pub receipt_to: Option<Address>,
     /// `List-Unsubscribe` header value (`<mailto:...>, <https://...>`).
     pub unsubscribe: Option<String>,
-    /// One-click unsubscribe (RFC 8058) is offered.
+    /// One-click unsubscribe (RFC 8058) is offered:
+    /// `List-Unsubscribe-Post: List-Unsubscribe=One-Click`.
     pub unsubscribe_post: bool,
+    /// How unsubscribing works for this message, when it offers it.
+    pub unsubscribe_info: Option<UnsubscribeInfo>,
     /// Headers in order, decoded, for the "all headers" view.
     pub headers: Vec<(String, String)>,
+}
+
+/// How the engine unsubscribes from a mailing list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UnsubscribeMethod {
+    /// RFC 8058: the engine sends an HTTPS POST; nothing is opened.
+    OneClick,
+    /// The engine sends an e-mail to the list's address.
+    Mail,
+    /// The sender's page, opened in the browser.
+    Browser,
+}
+
+impl UnsubscribeMethod {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UnsubscribeMethod::OneClick => "oneClick",
+            UnsubscribeMethod::Mail => "mail",
+            UnsubscribeMethod::Browser => "browser",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnsubscribeInfo {
+    pub method: UnsubscribeMethod,
+    /// The host the request goes to, or the address the e-mail goes to.
+    pub target: String,
+    /// The page to open, for `Browser`.
+    pub url: Option<String>,
+    /// The subject of the e-mail, for `Mail`. The message chose it, so the
+    /// interface shows it before anything is sent.
+    pub subject: Option<String>,
+    /// The body of the e-mail, for `Mail` (may be empty).
+    pub body: Option<String>,
+    /// The other ways the message offers, best first, for when the chosen
+    /// one fails (a refused or failed one-click, a failed e-mail).
+    pub alternatives: Vec<UnsubscribeOption>,
+    /// The list: `list:<List-Id>`, else `from:<sender's address>`.
+    pub list: String,
+    /// When the user unsubscribed from this list, in milliseconds since the epoch.
+    pub unsubscribed_at: Option<i64>,
+}
+
+/// One way to unsubscribe, with what the interface shows before using it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnsubscribeOption {
+    pub method: UnsubscribeMethod,
+    /// The host the request goes to, or the address the e-mail goes to.
+    pub target: String,
+    /// The page to open, for `Browser`.
+    pub url: Option<String>,
+    /// The subject and body of the e-mail, for `Mail`.
+    pub subject: Option<String>,
+    pub body: Option<String>,
+}
+
+/// What `messages.unsubscribe` did.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnsubscribeResult {
+    pub method: UnsubscribeMethod,
+    pub target: String,
+    /// The page the interface opens, for `Browser`.
+    pub url: Option<String>,
+    /// Set when the engine unsubscribed (one-click or e-mail).
+    pub unsubscribed_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

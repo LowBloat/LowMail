@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS contacts (
     PRIMARY KEY (owner, id)
 );
 CREATE INDEX IF NOT EXISTS contacts_owner_name ON contacts (owner, name);
+CREATE TABLE IF NOT EXISTS unsubscribed (
+    owner TEXT NOT NULL,
+    list TEXT NOT NULL,
+    method TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (owner, list)
+);
 CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY,
     position INTEGER NOT NULL DEFAULT 0,
@@ -335,6 +342,26 @@ impl Store {
         Ok(groups)
     }
 
+    // ---- mailing lists left ------------------------------------------------
+
+    /// Remembers that the user unsubscribed from `list` (see
+    /// `unsubscribe::list_key`); returns when, in milliseconds.
+    pub fn mark_unsubscribed(&self, owner: &str, list: &str, method: &str) -> Result<i64> {
+        let at = chrono::Utc::now().timestamp_millis();
+        self.db.lock().execute(
+            "INSERT INTO unsubscribed (owner, list, method, at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (owner, list) DO UPDATE SET method = excluded.method, at = excluded.at",
+            params![owner, list, method, at],
+        )?;
+        Ok(at)
+    }
+
+    /// When the user unsubscribed from `list`, if they did.
+    pub fn unsubscribed_at(&self, owner: &str, list: &str) -> Result<Option<i64>> {
+        let db = self.db.lock();
+        Ok(db.query_row("SELECT at FROM unsubscribed WHERE owner = ?1 AND list = ?2", params![owner, list], |r| r.get(0)).optional()?)
+    }
+
     // ---- desktop accounts --------------------------------------------------
 
     pub fn accounts(&self) -> Result<Vec<AccountConfig>> {
@@ -359,7 +386,7 @@ impl Store {
         let mut db = self.db.lock();
         let tx = db.transaction()?;
         tx.execute("DELETE FROM accounts WHERE id = ?1", params![id])?;
-        for table in ["kv", "identities", "contacts"] {
+        for table in ["kv", "identities", "contacts", "unsubscribed"] {
             tx.execute(&format!("DELETE FROM {table} WHERE owner = ?1"), params![id])?;
         }
         tx.commit()?;
@@ -403,6 +430,19 @@ mod tests {
         assert_eq!(sug[0].name.as_deref(), Some("Ana Souza"));
         assert!(s.suggest("other", "an", 10).unwrap().is_empty());
         assert_eq!(s.contact_groups("me").unwrap(), vec!["Trabalho"]);
+    }
+
+    #[test]
+    fn unsubscribed_lists() {
+        let s = Store::memory().unwrap();
+        assert_eq!(s.unsubscribed_at("me", "list:news.example").unwrap(), None);
+        let at = s.mark_unsubscribed("me", "list:news.example", "oneClick").unwrap();
+        assert_eq!(s.unsubscribed_at("me", "list:news.example").unwrap(), Some(at));
+        assert_eq!(s.unsubscribed_at("other", "list:news.example").unwrap(), None);
+        let again = s.mark_unsubscribed("me", "list:news.example", "mail").unwrap();
+        assert!(again >= at);
+        s.delete_account("me").unwrap();
+        assert_eq!(s.unsubscribed_at("me", "list:news.example").unwrap(), None);
     }
 
     #[test]

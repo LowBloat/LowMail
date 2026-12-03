@@ -283,6 +283,11 @@ pub fn parse_message(raw: &[u8], folder: &str, uid: u32, flags: Flags, opts: &Re
         all_headers.push((h.raw_name().to_string(), value));
     }
 
+    let unsubscribe = raw_header(&headers, "List-Unsubscribe");
+    let unsubscribe_post = raw_header(&headers, "List-Unsubscribe-Post").is_some_and(|v| crate::unsubscribe::is_one_click(&v));
+    let unsubscribe_info =
+        crate::unsubscribe::info(unsubscribe.as_deref(), unsubscribe_post, raw_header(&headers, "List-Id").as_deref(), &summary.from);
+
     Ok(Message {
         summary,
         reply_to: addresses(headers.reply_to()),
@@ -292,8 +297,9 @@ pub fn parse_message(raw: &[u8], folder: &str, uid: u32, flags: Flags, opts: &Re
         remote_content: sanitized.remote,
         attachments,
         receipt_to,
-        unsubscribe: raw_header(&headers, "List-Unsubscribe"),
-        unsubscribe_post: headers.contains("List-Unsubscribe-Post"),
+        unsubscribe,
+        unsubscribe_post,
+        unsubscribe_info,
         headers: all_headers,
     })
     .map(|mut m| {
@@ -396,6 +402,41 @@ mod tests {
         assert_eq!(name, "relatório.pdf");
         assert_eq!(ct, "application/pdf");
         assert_eq!(&bytes[..4], b"%PDF");
+    }
+
+    #[test]
+    fn list_unsubscribe_headers() {
+        let raw = concat!(
+            "From: News <news@shop.example>\r\n",
+            "To: ana@example.com\r\n",
+            "Subject: Ofertas\r\n",
+            "List-Id: Shop News <news.shop.example>\r\n",
+            "List-Unsubscribe: <mailto:leave@shop.example?subject=stop>,\r\n",
+            " <https://shop.example/u/abc>\r\n",
+            "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n",
+            "Content-Type: text/plain\r\n",
+            "\r\n",
+            "Oi\r\n",
+        );
+        let opts = ReadOptions { allow_remote: false };
+        let m = parse_message(raw.as_bytes(), "INBOX", 1, Flags::default(), &opts).unwrap();
+        assert!(m.unsubscribe_post);
+        let info = m.unsubscribe_info.unwrap();
+        assert_eq!(info.method, crate::model::UnsubscribeMethod::OneClick);
+        assert_eq!(info.target, "shop.example");
+        assert_eq!(info.list, "list:news.shop.example");
+        assert!(info.url.is_none());
+
+        // Without the Post header the e-mail is sent instead.
+        let plain = raw.replace("List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n", "");
+        let m = parse_message(plain.as_bytes(), "INBOX", 1, Flags::default(), &opts).unwrap();
+        assert!(!m.unsubscribe_post);
+        let info = m.unsubscribe_info.unwrap();
+        assert_eq!(info.method, crate::model::UnsubscribeMethod::Mail);
+        assert_eq!(info.target, "leave@shop.example");
+
+        let m = parse_message(SAMPLE.as_bytes(), "INBOX", 7, Flags::default(), &opts).unwrap();
+        assert!(m.unsubscribe_info.is_none() && !m.unsubscribe_post);
     }
 
     #[test]

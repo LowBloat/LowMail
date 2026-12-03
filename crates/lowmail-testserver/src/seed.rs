@@ -920,6 +920,45 @@ impl Gen {
         );
         mails.push(self.mail("INBOX", date, FLAGGED, head + &qp_text_part("Olá a todos,\n\nO kickoff do projeto Atlas será na terça às 10h, auditório principal.\nPauta: objetivos, cronograma e papéis.\n\nMariana\n")));
 
+        // Unsubscribe, every method: one-click (RFC 8058) with a mailto
+        // fallback that carries a subject and body, and a page only.
+        let date = self.at(2, 300);
+        let extra = "List-Id: LowMail Semanal <semanal.lowmail-news.example>\r\nList-Unsubscribe: <mailto:sair@lowmail-news.example?subject=unsubscribe%20semanal&body=Remover%20alice%40lowmail.test>,\r\n <https://lowmail-news.example/u/one-click?t=a1b2c3>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\nPrecedence: bulk\r\n";
+        let head = self.head(
+            date,
+            &addr("LowMail Semanal", "semanal@lowmail-news.example"),
+            &me,
+            "LowMail Semanal: cancelar inscrição com um clique",
+            "semanal.seed@lowmail-news.example",
+            extra,
+        );
+        mails.push(self.mail(
+            "INBOX",
+            date,
+            UNREAD,
+            head + &qp_text_part(
+                "Olá,\n\nEsta edição traz os cabeçalhos List-Unsubscribe e List-Unsubscribe-Post.\nO LowMail cancela a inscrição sem abrir página nenhuma.\n\nAté a próxima!\n",
+            ),
+        ));
+        let date = self.at(12, 420);
+        let extra = "List-Unsubscribe: <https://eventos-tech.example/preferencias?u=alice>\r\nPrecedence: bulk\r\n";
+        let head = self.head(
+            date,
+            &addr("Eventos Tech", "agenda@eventos-tech.example"),
+            &me,
+            "Agenda de eventos de dezembro",
+            "eventos.seed@eventos-tech.example",
+            extra,
+        );
+        mails.push(self.mail(
+            "INBOX",
+            date,
+            SEEN,
+            head + &qp_text_part(
+                "Confira os encontros e conferências deste mês.\n\nPara deixar de receber, use a página de preferências.\n",
+            ),
+        ));
+
         // Local sender (bob).
         let date = self.at(0, 20);
         let head = self.head(date, &addr("Bob", "bob@lowmail.test"), &me, "Testando o LowMail", "bob-test.seed@lowmail.test", "");
@@ -1412,6 +1451,12 @@ mod tests {
             assert!(!m.data.raw.windows(2).any(|w| w[1] == b'\n' && w[0] != b'\r'), "bare LF in uid {}", m.uid);
             assert!(!m.data.meta().body_structure.is_empty());
         }
+        let has = |m: &crate::store::Message, needles: &[&str]| {
+            let raw = String::from_utf8_lossy(&m.data.raw).to_string();
+            needles.iter().all(|n| raw.contains(n))
+        };
+        assert!(inbox.messages.iter().any(|m| has(m, &["List-Unsubscribe-Post: List-Unsubscribe=One-Click", "<mailto:sair@", "List-Id:"])));
+        assert!(inbox.messages.iter().any(|m| has(m, &["List-Unsubscribe: <https://eventos-tech"]) && !has(m, &["List-Unsubscribe-Post"])));
         assert!(inner.mailbox("alice@lowmail.test", "Projetos/Relat&APM-rios").is_some());
         assert_eq!(inner.mailbox("bob@lowmail.test", "INBOX").unwrap().messages.len(), 3);
         assert_eq!(inner.mailbox("alice@lowmail.test", "Drafts").unwrap().messages.len(), 1);
