@@ -6,12 +6,12 @@ import { toast } from "@codeatlasdev/ui";
 import { call, upload as uploadFiles } from "../api";
 import { errorText, i18n, t } from "../i18n/index.svelte";
 import { escapeHtml, htmlToText } from "../format";
+import { SIGNATURE_CLASS, plainToHtml, signatureBlock } from "../editor/html";
 import type { Address, ComposeMode, Draft, DraftAttachment, Identity, MessageRef, SendResult } from "../types";
 import { app } from "./app.svelte";
 import { choose, confirm } from "./dialogs.svelte";
 import { keyOf, mail } from "./mail.svelte";
 
-const SIGNATURE_CLASS = "lm-signature";
 const TEXT_SIGNATURE = "\n-- \n";
 
 export interface Preset {
@@ -46,9 +46,7 @@ function emptyDraft(): Draft {
 }
 
 function signatureHtml(identity: Identity | undefined): string {
-	const sig = identity?.signature?.trim();
-	if (!sig) return "";
-	return `<div class="${SIGNATURE_CLASS}">-- <br>${sig}</div>`;
+	return signatureBlock(identity?.signature);
 }
 
 function signatureText(identity: Identity | undefined): string {
@@ -208,7 +206,7 @@ class ComposeState {
 		const d = this.draft;
 		if (!d || on === (d.html !== null)) return;
 		if (on) {
-			d.html = escapeHtml(d.text).replace(/\n/g, "<br>");
+			d.html = plainToHtml(d.text, signatureText(this.identity), signatureHtml(this.identity));
 			d.text = "";
 		} else {
 			d.text = htmlToText(d.html ?? "");

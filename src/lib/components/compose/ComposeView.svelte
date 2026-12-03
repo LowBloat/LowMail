@@ -155,7 +155,7 @@
 
 		<div class="lm-compose__body">
 			{#if d.html !== null}
-				<Editor bind:this={editor} html={d.html ?? ""} version={compose.bodyVersion} onchange={(h) => d && (d.html = h)} onkeydown={onKeydown} placeholder={t("compose.bodyPlaceholder")} />
+				<Editor bind:this={editor} html={d.html ?? ""} version={compose.bodyVersion} onchange={(h) => d && (d.html = h)} onkeydown={onKeydown} onfiles={(files) => compose.addFiles(files)} placeholder={t("compose.bodyPlaceholder")} />
 			{:else}
 				<textarea class="lm-compose__plain" bind:value={d.text} spellcheck="true" aria-label={t("editor.body")} placeholder={t("compose.bodyPlaceholder")}></textarea>
 			{/if}

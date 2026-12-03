@@ -41,6 +41,8 @@
 
 ## Composing
 
+The editor (`src/lib/editor/`, loaded on demand) is Tiptap mounted in a sandboxed frame with its own Content-Security-Policy, so quoted mail and pasted content neither run nor restyle the app. Its schema writes formatting as inline styles (quotes made with the toolbar get the same inline style as quoted mail). Top-level parts of the body the schema cannot hold without loss (the quoted original, a forwarded message, a signature with tables) are wrapped in `data-lm-raw` blocks on load, shown and edited in place as they are, and unwrapped on output (`html.ts`: `prepareForEditor` / `finishForMail`). Pasted HTML is cleaned (scripts, styles, frames, forms, event handlers, unsafe links) before the schema keeps what it knows; pasted and dropped images become `data:` images.
+
 `compose::prepare` builds replies and forwards (recipients, `Re:`/`Fwd:` without stacking `RES:`/`ENC:`, `In-Reply-To`/`References`, localized quote header), `compose::build` the MIME message with mail-builder: `multipart/alternative` text + HTML, `multipart/related` for pasted images (moved from `data:` URLs to `cid:` parts), `multipart/mixed` for files. The SMTP copy has no `Bcc` header; the copies in Sent and Drafts keep it. Drafts carry an `X-LowMail-Draft` header (identity, original message, format) so they reopen as they were.
 
 ## Filters

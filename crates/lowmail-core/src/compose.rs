@@ -584,6 +584,36 @@ mod tests {
         assert!(String::from_utf8_lossy(&with_bcc.raw).contains("secret@example.com"));
     }
 
+    /// The HTML the compose editor writes: inline styles, list items without
+    /// paragraphs, the signature block and a pasted image.
+    #[test]
+    fn editor_html_builds_and_reads_back() {
+        let html = concat!(
+            "<p style=\"text-align: center;\">Olá <strong>Ana</strong></p>",
+            "<p style=\"margin-left: 40px;\"><span style=\"color: #b42318; font-size: 24px;\">vermelho</span></p>",
+            "<ul><li>um</li><li>dois</li></ul>",
+            "<p><img src=\"data:image/png;base64,iVBORw0KGgo=\" alt=\"\"></p><p><br></p>",
+            "<div class=\"lm-signature\"><p>-- <br>Fábio</p></div>",
+        );
+        let draft =
+            Draft { to: vec![Address::new(None, "ana@example.com")], subject: "Oi".into(), html: Some(html.into()), ..Default::default() };
+        let built = build(&draft, &Address::new(None, "me@example.com"), &[], false, None).unwrap();
+        let raw = String::from_utf8_lossy(&built.raw);
+        assert!(raw.contains("multipart/related"), "{raw}");
+        // The HTML part is quoted-printable (`src=3D"cid:...`).
+        assert!(raw.contains("Content-ID: <"), "{raw}");
+        assert!(!raw.contains("data:image/png"), "{raw}");
+        let msg = parse_message(&built.raw, "Sent", 1, Flags::default(), &ReadOptions { allow_remote: false }).unwrap();
+        let read = msg.html.as_deref().unwrap();
+        // The cid: part is shown inline again when read back.
+        assert!(read.contains("data:image/png;base64"), "{read}");
+        assert!(read.contains("text-align: center"), "{read}");
+        assert!(read.contains("color: #b42318"), "{read}");
+        assert!(read.contains("lm-signature"), "{read}");
+        let text = msg.text.as_deref().unwrap();
+        assert!(text.contains("Olá") && text.contains("Ana") && text.contains("vermelho") && text.contains("Fábio"), "{text}");
+    }
+
     #[test]
     fn reply_all_recipients() {
         let raw = "From: Bob <bob@example.com>\r\nTo: me@example.com, carol@example.com\r\nCc: dave@example.com, Me <ME@example.com>\r\nSubject: Plan\r\nMessage-ID: <m1@example.com>\r\nDate: Mon, 2 Mar 2026 10:00:00 +0000\r\n\r\nHello\r\n";

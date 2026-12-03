@@ -11,6 +11,7 @@
 	let editing = $state<Identity | null>(null);
 	let version = $state(0);
 	let saving = $state(false);
+	let sigEditor: Editor | undefined = $state();
 
 	function edit(i: Identity) {
 		editing = { ...$state.snapshot(i) };
@@ -23,6 +24,8 @@
 	}
 
 	async function save() {
+		// The last keystrokes in the signature, before the debounce.
+		sigEditor?.flush();
 		if (!editing) return;
 		saving = true;
 		try {
@@ -63,7 +66,8 @@
 			<div class="lm-sig">
 				<span class="lm-sig__label">{t("identities.signature")}</span>
 				<div class="lm-sig__editor">
-					<Editor html={editing.signature} {version} minHeight={150} onchange={(h) => editing && (editing.signature = h.replace(/^(<p><br><\/p>|<br>)+$/, ""))} />
+					<!-- Empty lines at the end are not part of the signature. -->
+					<Editor bind:this={sigEditor} html={editing.signature} {version} minHeight={150} label={t("identities.signature")} onchange={(h) => editing && (editing.signature = h.replace(/(<p><br><\/p>|<br>)+$/, ""))} />
 				</div>
 			</div>
 			<Switch label={t("identities.default")} bind:checked={editing.isDefault} />
