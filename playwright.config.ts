@@ -64,6 +64,8 @@ export default defineConfig({
 			LOWMAIL_DEMO_SMTP_PORT: process.env.E2E_SMTP_PORT ?? "11025",
 			LOWMAIL_DEMO_SIEVE_PORT: process.env.E2E_SIEVE_PORT ?? "14190",
 			LOWMAIL_LOG: "warn",
+			// e2e/ai.spec.ts points the AI assistant at a stub provider on this machine.
+			LOWMAIL_AI_PRIVATE_URLS: "1",
 		},
 	},
 });
