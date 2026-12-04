@@ -138,7 +138,7 @@ export const web = {
 	// Web Push (crates/lowmail-server/src/push)
 	pushKey: () => http<{ publicKey: string }>("api/push/key"),
 	pushStatus: (endpoint: string) => postJson<{ subscribed: boolean; publicKey: string }>("api/push/status", { endpoint }),
-	pushSubscribe: (subscription: PushSubscriptionJSON, strings: { one: string; many: string; noSubject: string }) =>
+	pushSubscribe: (subscription: PushSubscriptionJSON, strings: { one: string; many: string; noSubject: string; followUp?: string }) =>
 		postJson<unknown>("api/push/subscribe", { ...subscription, strings }),
 	pushUnsubscribe: (endpoint: string) => postJson<unknown>("api/push/unsubscribe", { endpoint }),
 };
@@ -166,11 +166,17 @@ export const desktop = {
 	setCloseToTray: (on: boolean) => desktop.invoke<void>("set_close_to_tray", { on }),
 	setAutostart: (on: boolean) => desktop.invoke<void>("set_autostart", { on }),
 	setTrayLanguage: (language: string) => desktop.invoke<void>("set_tray_language", { language }),
+	// unified-followup: unread mail of every account in the tray, and
+	// watching an account that is not on screen.
+	setTrayUnread: (count: number, text: string) => desktop.invoke<void>("set_tray_unread", { count, text }),
+	watch: (accountId: string) => desktop.invoke<void>("watch", { accountId }),
 };
 
 // ---- files ----
 
-export async function upload(files: File[]): Promise<Upload[]> {
+/** Uploads files for a message being written (desktop: for `account`, else
+ * the open one). */
+export async function upload(files: File[], account: string | null = null): Promise<Upload[]> {
 	if (isDesktop) {
 		const { invoke } = await tauri();
 		const out: Upload[] = [];
@@ -180,7 +186,7 @@ export async function upload(files: File[]): Promise<Upload[]> {
 				out.push(
 					await invoke<Upload>("upload", bytes, {
 						headers: {
-							"x-account": accountId ?? "",
+							"x-account": account ?? accountId ?? "",
 							"x-filename": encodeURIComponent(file.name),
 							"x-content-type": file.type || "",
 						},
@@ -199,8 +205,8 @@ export async function upload(files: File[]): Promise<Upload[]> {
 }
 
 /** Attachment chosen from disk with the native dialog (desktop only). */
-export async function uploadFromDisk(): Promise<Upload[]> {
-	return desktop.invoke<Upload[]>("upload_pick", { accountId });
+export async function uploadFromDisk(account: string | null = null): Promise<Upload[]> {
+	return desktop.invoke<Upload[]>("upload_pick", { accountId: account ?? accountId });
 }
 
 function query(params: Record<string, string | number>) {
@@ -221,20 +227,23 @@ function clickDownload(url: string) {
 	a.remove();
 }
 
-export async function saveAttachment(folder: string, uid: number, part: string) {
-	if (isDesktop) return desktop.invoke<boolean>("attachment_save", { accountId, folder, uid, part });
+// The desktop calls below take the message's `account` (the lists of every
+// account); without one, the open account.
+
+export async function saveAttachment(folder: string, uid: number, part: string, account?: string) {
+	if (isDesktop) return desktop.invoke<boolean>("attachment_save", { accountId: account ?? accountId, folder, uid, part });
 	clickDownload(attachmentUrl(folder, uid, part));
 	return true;
 }
 
 /** Opens an attachment with the system's app (desktop) or in a new tab. */
-export async function openAttachment(folder: string, uid: number, part: string) {
-	if (isDesktop) return desktop.invoke<void>("attachment_open", { accountId, folder, uid, part });
+export async function openAttachment(folder: string, uid: number, part: string, account?: string) {
+	if (isDesktop) return desktop.invoke<void>("attachment_open", { accountId: account ?? accountId, folder, uid, part });
 	window.open(attachmentUrl(folder, uid, part, true), "_blank", "noopener");
 }
 
-export async function saveMessage(folder: string, uid: number) {
-	if (isDesktop) return desktop.invoke<boolean>("message_save", { accountId, folder, uid });
+export async function saveMessage(folder: string, uid: number, account?: string) {
+	if (isDesktop) return desktop.invoke<boolean>("message_save", { accountId: account ?? accountId, folder, uid });
 	clickDownload(`api/download/message?${query({ folder, uid })}`);
 	return true;
 }

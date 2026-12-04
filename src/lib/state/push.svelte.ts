@@ -12,6 +12,7 @@ import { errorText, t } from "../i18n/index.svelte";
 import { base64UrlToBytes, openTarget, parseOpenHash, pushBlocker, sameKey, type OpenTarget, type PushBlocker } from "../push";
 import { app } from "./app.svelte";
 import { compose } from "./compose.svelte";
+import { followups } from "./followups.svelte";
 import { keyOf, mail } from "./mail.svelte";
 
 const UPDATE_TOAST = "lowmail-update";
@@ -99,7 +100,7 @@ class PushState {
 	// ---- notifications with the tab closed ---------------------------------
 
 	private strings() {
-		return { one: t("push.one"), many: t("push.many"), noSubject: t("message.noSubject") };
+		return { one: t("push.one"), many: t("push.many"), noSubject: t("message.noSubject"), followUp: t("followup.title") };
 	}
 
 	private async worker(): Promise<ServiceWorkerRegistration | null> {
@@ -190,6 +191,11 @@ class PushState {
 		if (!target || !app.signedIn) return;
 		if (target.account && app.account && target.account.toLowerCase() !== app.account.email.toLowerCase()) return;
 		if (compose.visible) compose.hide();
+		// unified-followup: a reminder that came due opens its message wherever it is now.
+		if (target.followUp) {
+			await followups.openMessage(target.followUp);
+			return;
+		}
 		await mail.openFolder(target.folder);
 		await mail.openMessage(keyOf(target.folder, target.uid));
 	}

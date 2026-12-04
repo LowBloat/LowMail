@@ -4,7 +4,8 @@
  * messages: they keep the keyword.
  */
 import { toast } from "@codeatlasdev/ui";
-import { call } from "../api";
+import { SvelteMap } from "svelte/reactivity";
+import { call, callAs } from "../api";
 import { errorText, t } from "../i18n/index.svelte";
 import { quoteValue } from "../search-query";
 import type { Label, LabelColor, LabelState } from "../types";
@@ -38,11 +39,39 @@ class Labels {
 		return this.list.find((l) => l.keyword.toLowerCase() === k);
 	}
 
-	/** The defined labels on a message, in name order. */
-	of(keywords: string[] | undefined): Label[] {
+	/** The defined labels on a message, in name order (`account`: a message
+	 * of another desktop account, in the lists of every account). */
+	of(keywords: string[] | undefined, account?: string): Label[] {
 		if (!keywords?.length) return [];
 		const set = new Set(keywords.map((k) => k.toLowerCase()));
-		return this.list.filter((l) => set.has(l.keyword.toLowerCase()));
+		return this.listFor(account).filter((l) => set.has(l.keyword.toLowerCase()));
+	}
+
+	// unified-followup: the labels of the other desktop accounts, loaded the
+	// first time a row of theirs shows.
+	#others = new SvelteMap<string, Label[]>();
+	#asked = new Set<string>();
+
+	/** The labels of `account` (the open one's without it). */
+	listFor(account?: string): Label[] {
+		if (!account || account === app.account?.id) return this.list;
+		const known = this.#others.get(account);
+		if (!known && !this.#asked.has(account)) {
+			this.#asked.add(account);
+			// Not while the list renders: the answer updates it.
+			queueMicrotask(() => void this.loadOther(account));
+		}
+		return known ?? [];
+	}
+
+	private async loadOther(account: string) {
+		try {
+			const state = await callAs<LabelState>(account, "labels.list");
+			this.#others.set(account, [...state.labels].sort((a, b) => a.name.localeCompare(b.name)));
+		} catch {
+			// Asked again the next time one of its rows shows.
+			this.#asked.delete(account);
+		}
 	}
 
 	async load() {
@@ -50,6 +79,8 @@ class Labels {
 		this.#owner = owner;
 		this.#all = [];
 		this.loaded = false;
+		this.#others.clear();
+		this.#asked.clear();
 		try {
 			const state = await call<LabelState>("labels.list");
 			if (this.#owner !== owner) return;

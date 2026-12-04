@@ -1,7 +1,7 @@
 <script lang="ts">
 	// labels-snooze-schedule: puts labels on the selected messages or takes
 	// them off (`L`, menus, palette). Typing a new name offers to create it.
-	import { Dialog } from "@codeatlasdev/ui";
+	import { Dialog, toast } from "@codeatlasdev/ui";
 	import { focusTextField } from "@codeatlasdev/ui/actions";
 	import { Check, Minus, Plus } from "@lucide/svelte";
 	import { labels } from "../../state/labels.svelte";
@@ -13,10 +13,19 @@
 	let input: HTMLInputElement | undefined = $state();
 	/** The messages the picker acts on, fixed when it opens. */
 	let keys = $state<RowKey[]>([]);
+	/** unified-followup: their account when it is not the open one; its labels are offered. */
+	let account = $state<string | null>(null);
 
 	$effect(() => {
 		const onOpen = () => {
-			keys = mail.targets;
+			const targets = mail.targets;
+			const of = mail.accountOf(targets);
+			if (of === undefined) {
+				toast.info(t("unified.oneAccount"));
+				return;
+			}
+			keys = targets;
+			account = of;
 			if (keys.length) labels.picking = true;
 		};
 		window.addEventListener("lm:labels", onOpen);
@@ -31,8 +40,10 @@
 		}
 	});
 
-	const options = $derived(labels.list.filter((l) => l.name.toLowerCase().includes(query.trim().toLowerCase())));
-	const canOffer = $derived(!!query.trim() && labels.canCreate && !labels.list.some((l) => l.name.toLowerCase() === query.trim().toLowerCase()));
+	const all = $derived(labels.listFor(account ?? undefined));
+	const options = $derived(all.filter((l) => l.name.toLowerCase().includes(query.trim().toLowerCase())));
+	// New labels are made in the open account.
+	const canOffer = $derived(!account && !!query.trim() && labels.canCreate && !all.some((l) => l.name.toLowerCase() === query.trim().toLowerCase()));
 	const count = $derived(options.length + (canOffer ? 1 : 0));
 
 	function choose(i: number) {
@@ -75,7 +86,7 @@
 			</li>
 		{/if}
 		{#if !count}
-			<li class="lm-hint lm-pick__none">{labels.canCreate ? t("labels.noneYet") : t("labels.cannotCreate")}</li>
+			<li class="lm-hint lm-pick__none">{account ? t("labels.noneYet") : labels.canCreate ? t("labels.noneYet") : t("labels.cannotCreate")}</li>
 		{/if}
 	</ul>
 </Dialog>

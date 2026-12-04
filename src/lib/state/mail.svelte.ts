@@ -1,25 +1,39 @@
 /**
  * Folders, the message list and the open message. Rows are keyed by
- * `folder\u0000uid` so a search across folders works like any folder.
+ * `folder\u0000uid` so a search across folders works like any folder; the
+ * lists of every account (unified-followup) put the account in front.
  */
 import { toast } from "@codeatlasdev/ui";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
-import { call, listen } from "../api";
+import { call, callAs, currentAccountId, listen } from "../api";
 import { errorText, t } from "../i18n/index.svelte";
 import { displayName, folderLabel, whenText } from "../format";
 import { notify } from "../notify";
 import { parseQuery, resolveFolder, type FolderLike, type LabelLike, type QueryError } from "../search-query";
 import { aggregate, messageToOpen, messagesOf as rowsToMessages, rowKeys, withoutMessages, type ConversationRow } from "../conversations";
+import { merge, nextPage, rowKey, splitKey, totalOf, type Stream } from "../unified";
 import type { Filter, Folder, FolderCount, GroupedResults, MailEvent, Message, MessagePage, MessageSummary, SearchScope, Sort } from "../types";
 import { app } from "./app.svelte";
 import { confirm } from "./dialogs.svelte";
 
 export type RowKey = string;
-export const keyOf = (folder: string, uid: number): RowKey => `${folder}\u0000${uid}`;
-export function parseKey(key: RowKey): { folder: string; uid: number } {
-	const i = key.lastIndexOf("\u0000");
-	return { folder: key.slice(0, i), uid: Number(key.slice(i + 1)) };
+/** The key of a row; `account` for a row of the lists of every account. */
+export const keyOf = (folder: string, uid: number, account?: string | null): RowKey => rowKey(folder, uid, account);
+/** The key of a message or summary (with its account when it carries one). */
+export const keyOfMessage = (m: { folder: string; uid: number; account?: string }): RowKey => rowKey(m.folder, m.uid, m.account);
+export function parseKey(key: RowKey): { folder: string; uid: number; account?: string } {
+	return splitKey(key);
 }
+
+/** Calls the engine for a message's `account` (the lists of every account),
+ * or for the open account when it has none. */
+export function callFor<T = unknown>(account: string | null | undefined, method: string, params: Record<string, unknown> = {}): Promise<T> {
+	return account ? callAs<T>(account, method, params) : call<T>(method, params);
+}
+
+/** The lists of every account (desktop, 2+ accounts). */
+export type MergedView = "unified" | "flagged";
+const isMerged = (v: string | null): v is MergedView => v === "unified" || v === "flagged";
 
 export function emptyFilter(): Filter {
 	return { text: "", scope: "headers", unread: false, flagged: false, answered: false, unanswered: false, since: null, before: null, larger: null };
@@ -34,15 +48,17 @@ export function searchFolders(folders: Folder[]): FolderLike[] {
 	return folders.filter((f) => f.selectable).map((f) => ({ path: f.path, name: f.name, displayPath: f.displayPath, role: f.role, label: folderLabel(f) }));
 }
 
-/** UIDs of `keys` grouped by folder. */
-function byFolder(keys: Iterable<RowKey>): Map<string, number[]> {
-	const out = new Map<string, number[]>();
+/** UIDs of `keys` grouped by account (when the keys carry one) and folder. */
+function byFolder(keys: Iterable<RowKey>): { account?: string; folder: string; uids: number[] }[] {
+	const out = new Map<string, { account?: string; folder: string; uids: number[] }>();
 	for (const k of keys) {
-		const { folder, uid } = parseKey(k);
-		if (!out.has(folder)) out.set(folder, []);
-		out.get(folder)!.push(uid);
+		const { folder, uid, account } = parseKey(k);
+		const id = `${account ?? ""}\u0001${folder}`;
+		let batch = out.get(id);
+		if (!batch) out.set(id, (batch = { account, folder, uids: [] }));
+		batch.uids.push(uid);
 	}
-	return out;
+	return [...out.values()];
 }
 
 const ROW_BATCH = 100;
@@ -99,10 +115,22 @@ class MailState {
 	private markTimer: ReturnType<typeof setTimeout> | undefined;
 	private stopEvents: (() => void) | null = null;
 	private refreshTimer: ReturnType<typeof setTimeout> | undefined;
-	/** A list that is not a folder ("scheduled": messages waiting to be sent). */
-	virtual = $state<"scheduled" | null>(null);
+	/** A list that is not a folder ("scheduled": messages waiting to be sent;
+	 * "followup": follow-up reminders; "unified"/"flagged": the lists of
+	 * every account). */
+	virtual = $state<"scheduled" | "followup" | MergedView | null>(null);
 	/** The account's labels, for `label:` (set by labels.svelte.ts). */
 	labelDefs: () => LabelLike[] = () => [];
+
+	// unified-followup: the lists of every account.
+	/** The accounts merged in "All inboxes" (set by unified.svelte.ts). */
+	mergedAccounts: () => string[] = () => [];
+	/** Inbox unread counts of the other desktop accounts (the open one's is in `folders`). */
+	accountUnread = new SvelteMap<string, number>();
+	/** Accounts left out of the merged list (their mail could not be read). */
+	mergeSkipped = $state<string[]>([]);
+	private streams: Stream[] = [];
+	private loadingMore = false;
 
 	get current(): Folder | undefined {
 		return this.folders.find((f) => f.path === this.folder);
@@ -114,6 +142,38 @@ class MailState {
 
 	get inboxUnread() {
 		return this.folders.find((f) => f.role === "inbox")?.unread ?? 0;
+	}
+
+	/** Unread mail in the inboxes of every account watched (the open one's alone otherwise). */
+	get allUnread() {
+		const open = currentAccountId();
+		let n = this.inboxUnread;
+		for (const [account, unread] of this.accountUnread) if (account !== open) n += Math.max(0, unread);
+		return n;
+	}
+
+	/** The list shows the messages of every account. */
+	get merged(): boolean {
+		return isMerged(this.virtual);
+	}
+
+	/** A list without messages to move between or act on (Scheduled, Follow up). */
+	get listless(): boolean {
+		return this.virtual === "scheduled" || this.virtual === "followup";
+	}
+
+	/** The account of a row of the merged lists when it is not the open one. */
+	private foreign(account: string | undefined): account is string {
+		return !!account && account !== currentAccountId();
+	}
+
+	/** The single account `keys` belong to (null: the open one), or
+	 * undefined when they belong to several. */
+	accountOf(keys: RowKey[]): string | null | undefined {
+		const accounts = new Set(keys.map((k) => parseKey(k).account ?? currentAccountId()));
+		if (accounts.size > 1) return undefined;
+		const [only] = accounts;
+		return this.foreign(only ?? undefined) ? only! : null;
 	}
 
 	/** Messages (row keys) the actions apply to: the selected rows in list
@@ -173,6 +233,8 @@ class MailState {
 		this.query = "";
 		this.searchEverywhere = false;
 		this.virtual = null;
+		this.streams = [];
+		this.mergeSkipped = [];
 	}
 
 	// ---- folders --------------------------------------------------------
@@ -200,15 +262,23 @@ class MailState {
 		this.updateTitle();
 	}
 
-	private adjustUnread(folder: string, delta: number) {
-		const f = this.folders.find((x) => x.path === folder);
-		if (f) f.unread = Math.max(0, f.unread + delta);
+	private adjustUnread(folder: string, delta: number, account?: string) {
+		if (this.foreign(account)) {
+			if (folder === "INBOX" && this.accountUnread.has(account)) this.accountUnread.set(account, Math.max(0, this.accountUnread.get(account)! + delta));
+		} else {
+			const f = this.folders.find((x) => x.path === folder);
+			if (f) f.unread = Math.max(0, f.unread + delta);
+		}
 		this.updateTitle();
 	}
 
+	/** Called whenever unread counts change (the desktop tray, set by unified.svelte.ts). */
+	onUnreadChange: (() => void) | null = null;
+
 	updateTitle() {
-		const n = this.inboxUnread;
+		const n = this.allUnread;
 		document.title = n > 0 ? `(${n}) ${app.productName}` : app.productName;
+		this.onUnreadChange?.();
 	}
 
 	async refreshCounts(paths?: string[]) {
@@ -245,7 +315,9 @@ class MailState {
 		this.listError = null;
 		try {
 			const group = this.groupable;
-			if (this.searchEverywhere) {
+			if (this.merged) {
+				if (!(await this.loadMerged(token, keepPosition))) return;
+			} else if (this.searchEverywhere) {
 				const filter = $state.snapshot(this.filter);
 				const found = group ? await call<GroupedResults>("messages.searchAll", { filter, group }) : { items: await call<MessageSummary[]>("messages.searchAll", { filter }), threads: null };
 				if (token !== this.listToken) return;
@@ -290,9 +362,108 @@ class MailState {
 		}
 	}
 
+	// ---- the lists of every account (unified-followup) --------------------
+
+	/** Shows "All inboxes" or "All flagged" in place of a folder. */
+	async openMerged(view: MergedView) {
+		this.folder = "INBOX";
+		this.searchEverywhere = false;
+		this.virtual = view;
+		this.filter = emptyFilter();
+		this.query = "";
+		this.selected.clear();
+		this.anchor = null;
+		this.focused = null;
+		this.closeMessage();
+		app.view = "mail";
+		await this.loadList();
+	}
+
+	/**
+	 * Loads the first page of every account's inbox (or every account's
+	 * flagged mail) and merges them by date (unified.ts). `keepPosition`
+	 * reloads as much as was loaded, so a refresh keeps the place in the list.
+	 * Accounts whose mail cannot be read are left out and named.
+	 */
+	private async loadMerged(token: number, keepPosition: boolean): Promise<boolean> {
+		const flagged = this.virtual === "flagged";
+		const size = app.settings.pageSize || ROW_BATCH;
+		const before = new Map(this.streams.map((s) => [s.account, s.asked]));
+		const accounts = this.mergedAccounts();
+		const results = await Promise.allSettled(
+			accounts.map(async (account): Promise<Stream> => {
+				if (flagged) {
+					const items = await callAs<MessageSummary[]>(account, "messages.searchAll", { filter: { ...emptyFilter(), flagged: true } });
+					items.sort((a, b) => b.date - a.date);
+					return { account, uids: items.map((m) => m.uid), items, asked: items.length };
+				}
+				const limit = Math.min(1000, Math.max(size, keepPosition ? (before.get(account) ?? 0) : 0));
+				const page = await callAs<MessagePage>(account, "messages.list", { folder: "INBOX", offset: 0, limit, sort: { field: "date", descending: true }, filter: emptyFilter() });
+				return { account, uids: page.uids, items: page.items, asked: Math.min(limit, page.uids.length) };
+			}),
+		);
+		if (token !== this.listToken) return false;
+		const streams: Stream[] = [];
+		const skipped: string[] = [];
+		results.forEach((r, i) => (r.status === "fulfilled" ? streams.push(r.value) : skipped.push(accounts[i])));
+		const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+		if (!streams.length && failed) throw failed.reason;
+		for (const s of streams) s.items = s.items.map((m) => reactive({ ...m, account: s.account }));
+		this.streams = streams;
+		this.mergeSkipped = skipped;
+		this.showMerged();
+		return true;
+	}
+
+	/** Lists what the loaded pages tell for sure, newest first. */
+	private showMerged() {
+		const { rows } = merge(this.streams);
+		const keys = rows.map((r) => keyOf(r.item.folder, r.item.uid, r.account));
+		this.rows.clear();
+		rows.forEach((r, i) => this.rows.set(keys[i], r.item));
+		this.setGroups(null, keys);
+		this.total = totalOf(this.streams);
+	}
+
+	/** Near the end of the merged list: loads the next page of the accounts
+	 * it waits for, until it grows (pages of messages gone meanwhile add nothing). */
+	private async loadMore() {
+		if (this.loadingMore) return;
+		this.loadingMore = true;
+		const token = this.listToken;
+		try {
+			for (let round = 0; round < 5; round++) {
+				const { rows, blocked } = merge(this.streams);
+				if (!blocked.length) return;
+				for (const account of blocked) {
+					const s = this.streams.find((x) => x.account === account)!;
+					const uids = nextPage(s, ROW_BATCH);
+					const items = await callAs<MessageSummary[]>(account, "messages.summaries", { folder: "INBOX", uids });
+					if (token !== this.listToken) return;
+					const byUid = new Map(items.map((m) => [m.uid, m]));
+					for (const uid of uids) {
+						const m = byUid.get(uid);
+						if (m) s.items.push(reactive({ ...m, account }));
+					}
+					s.asked += uids.length;
+				}
+				this.showMerged();
+				if (merge(this.streams).rows.length > rows.length) return;
+			}
+		} catch {
+			// Scrolling again retries.
+		} finally {
+			this.loadingMore = false;
+		}
+	}
+
 	/** Loads the summaries of rows `from..to` that are not loaded yet (all the
 	 * messages of a collapsed conversation, which its row sums up). */
 	async ensureRows(from: number, to: number) {
+		if (this.merged) {
+			if (to >= this.keys.length - 10) void this.loadMore();
+			return;
+		}
 		const lacking = (k: RowKey) => !this.rows.has(k) && !this.pending.has(k);
 		const visible = this.keys.slice(Math.max(0, from), to);
 		const missing = this.messagesOf(visible).filter(lacking);
@@ -303,7 +474,7 @@ class MailState {
 		batch.forEach((k) => this.pending.add(k));
 		const token = this.listToken;
 		try {
-			for (const [folder, uids] of byFolder(batch)) {
+			for (const { folder, uids } of byFolder(batch)) {
 				const items = await call<MessageSummary[]>("messages.summaries", { folder, uids });
 				if (token !== this.listToken) return;
 				for (const m of items) this.rows.set(keyOf(folder, m.uid), reactive(m));
@@ -432,7 +603,8 @@ class MailState {
 
 	/** Grouped by conversation in this folder or search (Drafts never is). */
 	get groupable() {
-		return app.settings.groupConversations && (this.searchEverywhere || this.folderByRole("drafts")?.path !== this.folder);
+		// The merged lists stay one row per message, newest first.
+		return app.settings.groupConversations && !this.merged && (this.searchEverywhere || this.folderByRole("drafts")?.path !== this.folder);
 	}
 
 	/** Groups the list by conversation, or shows every message on its own row. */
@@ -539,7 +711,7 @@ class MailState {
 		const list = this.conversations.get(key);
 		if (list && list.length > 1 && !this.expanded.has(key)) {
 			const pick = messageToOpen(this.loaded(list));
-			return this.openMessage(pick ? keyOf(pick.folder, pick.uid) : key);
+			return this.openMessage(pick ? keyOfMessage(pick) : key);
 		}
 		return this.openMessage(key);
 	}
@@ -568,32 +740,34 @@ class MailState {
 	async openMessage(key: RowKey, allowRemote?: boolean) {
 		clearTimeout(this.markTimer);
 		const token = ++this.messageToken;
-		const { folder, uid } = parseKey(key);
+		const { folder, uid, account } = parseKey(key);
 		const summary = this.rows.get(key);
 		// Drafts open in the editor.
-		const draftsFolder = this.folderByRole("drafts")?.path;
+		const draftsFolder = this.foreign(account) ? undefined : this.folderByRole("drafts")?.path;
 		if (folder === draftsFolder || summary?.flags.draft) {
 			const { compose } = await import("./compose.svelte");
-			await compose.open("draft", { folder, uid });
+			await compose.open("draft", { folder, uid, account });
 			return;
 		}
 		this.open = key;
 		this.focused = this.rowFor(key);
 		this.messageError = null;
 		this.messageLoading = true;
-		if (this.message && keyOf(this.message.folder, this.message.uid) !== key) this.message = null;
+		if (this.message && keyOfMessage(this.message) !== key) this.message = null;
 		const remote = allowRemote ?? (summary ? this.trustsSender(summary) : false);
 		this.allowRemote = remote;
 		const delay = app.settings.markReadDelay;
 		try {
-			const m = await call<Message>("messages.get", { folder, uid, allowRemote: remote, markSeen: delay === 0 });
+			const m = await callFor<Message>(account, "messages.get", { folder, uid, allowRemote: remote, markSeen: delay === 0 });
 			if (token !== this.messageToken) return;
+			// A message of the merged lists keeps its account (the reader's actions go there).
+			if (account) m.account = account;
 			if (allowRemote === undefined && !remote && this.trustsSender(m) && m.remoteContent) {
 				// The sender is trusted but the summary was not loaded: ask again with images.
 				// The second load does the rest (read flag, receipt), once.
 				if (summary && !summary.flags.seen && delay === 0) {
 					summary.flags.seen = true;
-					this.adjustUnread(folder, -1);
+					this.adjustUnread(folder, -1, account);
 				}
 				void this.openMessage(key, true);
 				return;
@@ -602,7 +776,7 @@ class MailState {
 			const wasUnread = summary && !summary.flags.seen;
 			if (delay === 0 && wasUnread) {
 				summary.flags.seen = true;
-				this.adjustUnread(folder, -1);
+				this.adjustUnread(folder, -1, account);
 			} else if (delay > 0 && !m.flags.seen) {
 				this.markTimer = setTimeout(() => {
 					if (this.open === key) void this.setFlags([key], { seen: true });
@@ -634,7 +808,7 @@ class MailState {
 		const m = this.message;
 		if (!m) return;
 		try {
-			const res = await call<{ source: string }>("messages.source", { folder: m.folder, uid: m.uid });
+			const res = await callFor<{ source: string }>(m.account, "messages.source", { folder: m.folder, uid: m.uid });
 			if (this.message === m) this.source = res.source;
 		} catch (e) {
 			toast.error(errorText(e));
@@ -645,7 +819,7 @@ class MailState {
 		const m = this.message;
 		if (!m) return;
 		try {
-			await call("messages.sendReceipt", { folder: m.folder, uid: m.uid });
+			await callFor(m.account, "messages.sendReceipt", { folder: m.folder, uid: m.uid });
 			m.flags.keywords = [...(m.flags.keywords ?? []), "$MDNSent"];
 			toast.success(t("message.receiptSent"));
 		} catch (e) {
@@ -663,16 +837,16 @@ class MailState {
 			if (!row) continue;
 			if (change.seen !== undefined && row.flags.seen !== change.seen) {
 				row.flags.seen = change.seen;
-				this.adjustUnread(row.folder, change.seen ? -1 : 1);
+				this.adjustUnread(row.folder, change.seen ? -1 : 1, parseKey(k).account);
 			}
 			if (change.flagged !== undefined) row.flags.flagged = change.flagged;
 		}
-		if (this.message && keys.includes(keyOf(this.message.folder, this.message.uid))) {
+		if (this.message && keys.includes(keyOfMessage(this.message))) {
 			if (change.seen !== undefined) this.message.flags.seen = change.seen;
 			if (change.flagged !== undefined) this.message.flags.flagged = change.flagged;
 		}
 		try {
-			for (const [folder, uids] of byFolder(keys)) await call("messages.flags", { folder, uids, change });
+			for (const { account, folder, uids } of byFolder(keys)) await callFor(account, "messages.flags", { folder, uids, change });
 		} catch (e) {
 			toast.error(errorText(e));
 			for (const [k, flags] of before) {
@@ -711,10 +885,12 @@ class MailState {
 		}
 		for (const k of keys) {
 			const row = this.rows.get(k);
-			if (row && !row.flags.seen) this.adjustUnread(row.folder, -1);
-			const f = row && this.folders.find((x) => x.path === row.folder);
+			const account = parseKey(k).account;
+			if (row && !row.flags.seen) this.adjustUnread(row.folder, -1, account);
+			const f = row && !this.foreign(account) && this.folders.find((x) => x.path === row.folder);
 			if (f) f.total = Math.max(0, f.total - 1);
 		}
+		if (this.merged) this.dropFromStreams(gone);
 		if (regrouped) {
 			for (const [from, to] of regrouped.renamed) if (this.expanded.delete(from)) this.expanded.add(to);
 			this.setGroups(regrouped.groups);
@@ -734,16 +910,35 @@ class MailState {
 		}
 	}
 
+	/** Messages gone from the merged list stay gone when more pages load. */
+	private dropFromStreams(gone: Set<RowKey>) {
+		for (const s of this.streams) {
+			const lost = s.items.filter((m) => gone.has(keyOf(m.folder, m.uid, s.account)));
+			if (!lost.length) continue;
+			s.items = s.items.filter((m) => !lost.includes(m));
+			if (this.virtual === "flagged") {
+				// Every folder, all loaded at once.
+				s.uids = s.items.map((m) => m.uid);
+				s.asked = s.uids.length;
+				continue;
+			}
+			// The inbox: UIDs are unique.
+			const uids = new Set(lost.map((m) => m.uid));
+			s.asked -= s.uids.slice(0, s.asked).filter((u) => uids.has(u)).length;
+			s.uids = s.uids.filter((u) => !uids.has(u));
+		}
+	}
+
 	/** Runs a move-like action, then offers to undo it when the server said
 	 * where the messages went (COPYUID). */
-	private async run(keys: RowKey[], action: (folder: string, uids: number[]) => Promise<unknown>, done?: string) {
+	private async run(keys: RowKey[], action: (folder: string, uids: number[], account?: string) => Promise<unknown>, done?: string) {
 		if (!keys.length) return;
 		this.removeRows(keys);
-		const moves: { from: string; to: string; uids: number[] }[] = [];
+		const moves: { account?: string; from: string; to: string; uids: number[] }[] = [];
 		try {
-			for (const [folder, uids] of byFolder(keys)) {
-				const moved = (await action(folder, uids)) as { folder?: string; uids?: number[] } | null;
-				if (moved?.folder && moved.uids?.length) moves.push({ from: folder, to: moved.folder, uids: moved.uids });
+			for (const { account, folder, uids } of byFolder(keys)) {
+				const moved = (await action(folder, uids, account)) as { folder?: string; uids?: number[] } | null;
+				if (moved?.folder && moved.uids?.length) moves.push({ account, from: folder, to: moved.folder, uids: moved.uids });
 			}
 			if (done) {
 				const undo = moves.length ? { label: t("action.undo"), onClick: () => void this.undo(moves) } : undefined;
@@ -756,9 +951,9 @@ class MailState {
 		void this.refreshCounts();
 	}
 
-	private async undo(moves: { from: string; to: string; uids: number[] }[]) {
+	private async undo(moves: { account?: string; from: string; to: string; uids: number[] }[]) {
 		try {
-			for (const m of moves) await call("messages.move", { folder: m.to, uids: m.uids, dest: m.from });
+			for (const m of moves) await callFor(m.account, "messages.move", { folder: m.to, uids: m.uids, dest: m.from });
 			toast.success(t("toast.undone"));
 		} catch (e) {
 			toast.error(errorText(e));
@@ -770,8 +965,9 @@ class MailState {
 	async remove(keys = this.targets, permanent = false) {
 		const n = keys.length;
 		if (!n) return;
-		const inTrash = keys.every((k) => parseKey(k).folder === this.folderByRole("trash")?.path);
-		const forGood = permanent || inTrash || !this.folderByRole("trash");
+		const inTrash = keys.every((k) => !this.foreign(parseKey(k).account) && parseKey(k).folder === this.folderByRole("trash")?.path);
+		// Another account's message (the merged lists) goes to that account's Trash.
+		const forGood = permanent || inTrash || (!this.folderByRole("trash") && keys.some((k) => !this.foreign(parseKey(k).account)));
 		if (forGood && app.settings.confirmPermanentDelete) {
 			const ok = await confirm({
 				title: t("confirm.deleteForever.title", { n }),
@@ -781,20 +977,22 @@ class MailState {
 			});
 			if (!ok) return;
 		}
-		await this.run(keys, (folder, uids) => call("messages.delete", { folder, uids, permanent: forGood }), forGood ? t("toast.deleted", { n }) : t("toast.trashed", { n }));
+		await this.run(keys, (folder, uids, account) => callFor(account, "messages.delete", { folder, uids, permanent: forGood }), forGood ? t("toast.deleted", { n }) : t("toast.trashed", { n }));
 	}
 
+	/** Moves `keys` to `dest`, a folder of their account (the Move dialog
+	 * offers one account's folders at a time). */
 	async moveTo(dest: string, keys = this.targets) {
 		const moving = keys.filter((k) => parseKey(k).folder !== dest);
-		const target = this.folders.find((f) => f.path === dest);
-		await this.run(moving, (folder, uids) => call("messages.move", { folder, uids, dest }), t("toast.moved", { n: moving.length, folder: target?.name ?? dest }));
+		const target = this.accountOf(moving) ? undefined : this.folders.find((f) => f.path === dest);
+		await this.run(moving, (folder, uids, account) => callFor(account, "messages.move", { folder, uids, dest }), t("toast.moved", { n: moving.length, folder: target?.name ?? dest }));
 	}
 
 	async copyTo(dest: string, keys = this.targets) {
 		try {
-			for (const [folder, uids] of byFolder(keys)) await call("messages.copy", { folder, uids, dest });
+			for (const { account, folder, uids } of byFolder(keys)) await callFor(account, "messages.copy", { folder, uids, dest });
 			toast.success(t("toast.copied", { n: keys.length }));
-			void this.refreshCounts([dest]);
+			if (!this.accountOf(keys)) void this.refreshCounts([dest]);
 		} catch (e) {
 			toast.error(errorText(e));
 		}
@@ -802,12 +1000,13 @@ class MailState {
 
 	async archive(keys = this.targets) {
 		const archive = this.folderByRole("archive")?.path;
-		await this.run(keys.filter((k) => parseKey(k).folder !== archive), (folder, uids) => call("messages.archive", { folder, uids }), t("toast.archived", { n: keys.length }));
+		const keep = keys.filter((k) => this.foreign(parseKey(k).account) || parseKey(k).folder !== archive);
+		await this.run(keep, (folder, uids, account) => callFor(account, "messages.archive", { folder, uids }), t("toast.archived", { n: keys.length }));
 		if (!archive) void this.loadFolders();
 	}
 
 	async junk(isJunk: boolean, keys = this.targets) {
-		await this.run(keys, (folder, uids) => call("messages.junk", { folder, uids, junk: isJunk }), isJunk ? t("toast.junk", { n: keys.length }) : t("toast.notJunk", { n: keys.length }));
+		await this.run(keys, (folder, uids, account) => callFor(account, "messages.junk", { folder, uids, junk: isJunk }), isJunk ? t("toast.junk", { n: keys.length }) : t("toast.notJunk", { n: keys.length }));
 		if (!this.folderByRole("junk")) void this.loadFolders();
 	}
 
@@ -818,7 +1017,7 @@ class MailState {
 		if (!keys.length || (!add.length && !remove.length)) return;
 		const change = (kw: string[] | undefined) => [...(kw ?? []).filter((k) => !remove.includes(k) && !add.includes(k)), ...add];
 		const before = new Map(keys.map((k) => [k, this.rows.get(k)?.flags.keywords]));
-		const openKey = this.message ? keyOf(this.message.folder, this.message.uid) : null;
+		const openKey = this.message ? keyOfMessage(this.message) : null;
 		const openBefore = this.message?.flags.keywords;
 		for (const k of keys) {
 			const row = this.rows.get(k);
@@ -826,7 +1025,7 @@ class MailState {
 		}
 		if (this.message && openKey && keys.includes(openKey)) this.message.flags.keywords = change(this.message.flags.keywords);
 		try {
-			for (const [folder, uids] of byFolder(keys)) await call("messages.labels", { folder, uids, add, remove });
+			for (const { account, folder, uids } of byFolder(keys)) await callFor(account, "messages.labels", { folder, uids, add, remove });
 		} catch (e) {
 			toast.error(errorText(e));
 			for (const [k, kw] of before) {
@@ -844,11 +1043,11 @@ class MailState {
 		if (!n) return;
 		const when = whenText(until);
 		const snoozed = this.folderByRole("snoozed")?.path;
-		const inSnoozed = !!snoozed && keys.every((k) => parseKey(k).folder === snoozed);
+		const inSnoozed = !!snoozed && keys.every((k) => !this.foreign(parseKey(k).account) && parseKey(k).folder === snoozed);
 		if (inSnoozed) {
 			// A new time; the messages stay where they are.
 			try {
-				for (const [folder, uids] of byFolder(keys)) await call("messages.snooze", { folder, uids, until });
+				for (const { folder, uids } of byFolder(keys)) await call("messages.snooze", { folder, uids, until });
 				for (const k of keys) {
 					const row = this.rows.get(k);
 					if (row) row.snooze = { until, back: false };
@@ -859,13 +1058,13 @@ class MailState {
 			}
 			return;
 		}
-		await this.run(keys, (folder, uids) => call("messages.snooze", { folder, uids, until }), t("snooze.done", { n, when }));
+		await this.run(keys, (folder, uids, account) => callFor(account, "messages.snooze", { folder, uids, until }), t("snooze.done", { n, when }));
 		if (!snoozed) void this.loadFolders();
 	}
 
 	/** Moves snoozed messages back to where they came from, now. */
 	async unsnooze(keys = this.targets) {
-		await this.run(keys, (folder, uids) => call("messages.unsnooze", { folder, uids }), t("snooze.undone", { n: keys.length }));
+		await this.run(keys, (folder, uids, account) => callFor(account, "messages.unsnooze", { folder, uids }), t("snooze.undone", { n: keys.length }));
 	}
 
 	// ---- events ---------------------------------------------------------
@@ -877,31 +1076,96 @@ class MailState {
 		this.eventHandlers.push(handler);
 	}
 
+	/** The list shows `folder` of the open account (the merged lists: its
+	 * inbox, or every folder for "All flagged"). */
+	private shows(folder: string) {
+		return (this.folder === folder && !this.searchEverywhere) || this.virtual === "flagged";
+	}
+
+	private notifyNewMail(e: Extract<MailEvent, { type: "newMail" }>, account?: string) {
+		if (!app.settings.notifications || !e.latest.length) return;
+		const first = e.latest[0];
+		const title = e.latest.length === 1 ? displayName(first.from[0]) || t("notify.newMail") : t("notify.newMessages", { n: e.latest.length });
+		const body = e.latest.length === 1 ? first.subject || t("message.noSubject") : e.latest.map((m) => `${displayName(m.from[0])}: ${m.subject}`).slice(0, 3).join("\n");
+		void notify(title, body, () => {
+			// Another account's mail opens in "All inboxes"; a click while it is
+			// shown opens the message there.
+			if (account || (this.merged && e.folder === "INBOX")) {
+				void this.openMerged("unified").then(() => this.openMessage(keyOf(e.folder, first.uid, account ?? currentAccountId())));
+			} else void this.openFolder(e.folder).then(() => this.openMessage(keyOf(e.folder, first.uid)));
+		});
+	}
+
+	/**
+	 * Desktop: an event of another account watched for the merged lists
+	 * (unified.svelte.ts): its inbox count, a notification of its new mail,
+	 * and a refresh of the merged list it shows in.
+	 */
+	otherAccountEvent(account: string, e: MailEvent) {
+		if (!this.foreign(account)) return;
+		switch (e.type) {
+			case "newMail":
+				if (e.folder === "INBOX") this.accountUnread.set(account, e.unread);
+				this.updateTitle();
+				if (this.merged && (e.folder === "INBOX" || this.virtual === "flagged")) this.scheduleRefresh();
+				this.notifyNewMail(e, account);
+				break;
+			case "counts": {
+				const inbox = e.folders.find((f) => f.path === "INBOX");
+				if (inbox) {
+					this.accountUnread.set(account, inbox.unread);
+					this.updateTitle();
+				}
+				break;
+			}
+			case "folderChanged":
+			case "snoozeWoke":
+				if (this.merged && (e.folder === "INBOX" || this.virtual === "flagged")) this.scheduleRefresh();
+				if (e.folder === "INBOX") void this.loadAccountUnread(account);
+				break;
+		}
+	}
+
+	/** Folders of other accounts, for moving their messages (the Move dialog). */
+	otherFolders = new SvelteMap<string, Folder[]>();
+
+	async loadOtherFolders(account: string) {
+		try {
+			this.otherFolders.set(account, await callAs<Folder[]>(account, "folders.list", { counts: false }));
+		} catch (e) {
+			toast.error(errorText(e));
+		}
+	}
+
+	/** The inbox unread count of another account. */
+	async loadAccountUnread(account: string) {
+		try {
+			const [inbox] = await callAs<FolderCount[]>(account, "folders.counts", { paths: ["INBOX"] });
+			if (inbox) this.accountUnread.set(account, inbox.unread);
+			this.updateTitle();
+		} catch {
+			// Counted again with its next event.
+		}
+	}
+
 	private onEvent(e: MailEvent) {
 		for (const handler of this.eventHandlers) handler(e);
 		switch (e.type) {
 			case "newMail": {
 				this.applyCounts([{ path: e.folder, total: (this.folders.find((f) => f.path === e.folder)?.total ?? 0) + e.latest.length, unread: e.unread }]);
-				if (this.folder === e.folder && !this.searchEverywhere) this.scheduleRefresh();
-				if (app.settings.notifications && e.latest.length) {
-					const first = e.latest[0];
-					const title = e.latest.length === 1 ? displayName(first.from[0]) || t("notify.newMail") : t("notify.newMessages", { n: e.latest.length });
-					const body = e.latest.length === 1 ? first.subject || t("message.noSubject") : e.latest.map((m) => `${displayName(m.from[0])}: ${m.subject}`).slice(0, 3).join("\n");
-					void notify(title, body, () => {
-						void this.openFolder(e.folder).then(() => this.openMessage(keyOf(e.folder, first.uid)));
-					});
-				}
+				if (this.shows(e.folder)) this.scheduleRefresh();
+				this.notifyNewMail(e);
 				break;
 			}
 			case "folderChanged":
-				if (this.folder === e.folder && !this.searchEverywhere) this.scheduleRefresh();
+				if (this.shows(e.folder)) this.scheduleRefresh();
 				void this.refreshCounts([e.folder]);
 				break;
 			case "counts":
 				this.applyCounts(e.folders);
 				break;
 			case "snoozeWoke":
-				if (this.folder === e.folder && !this.searchEverywhere) this.scheduleRefresh();
+				if (this.shows(e.folder)) this.scheduleRefresh();
 				void this.refreshCounts();
 				toast.info(t("snooze.woke", { n: e.count }));
 				break;

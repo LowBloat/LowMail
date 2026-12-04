@@ -3,14 +3,14 @@
  * signature of the chosen identity, attachments, autosave and sending.
  */
 import { toast } from "@codeatlasdev/ui";
-import { call, isDesktop, upload as uploadFiles } from "../api";
+import { callAs, currentAccountId, isDesktop, upload as uploadFiles } from "../api";
 import { errorText, i18n, t } from "../i18n/index.svelte";
 import { escapeHtml, htmlToText, whenText } from "../format";
 import { SIGNATURE_CLASS, plainToHtml, signatureBlock } from "../editor/html";
 import type { Address, ComposeMode, Draft, DraftAttachment, Identity, MessageRef, ScheduledItem, SendResult } from "../types";
 import { app } from "./app.svelte";
 import { choose, confirm } from "./dialogs.svelte";
-import { keyOf, mail } from "./mail.svelte";
+import { keyOfMessage, mail } from "./mail.svelte";
 import { announceSent, outbox } from "./outbox.svelte";
 
 const TEXT_SIGNATURE = "\n-- \n";
@@ -77,6 +77,11 @@ class ComposeState {
 	private savedSnapshot = "";
 	private autosaveTimer: ReturnType<typeof setInterval> | undefined;
 	private uploadSeq = 0;
+	/** unified-followup: the desktop account the message is written from when
+	 * it is not the open one (a reply from the lists of every account). */
+	account = $state<string | null>(null);
+	/** That account's identities (the open account's are in `app`). */
+	private accountIdentities = $state<Identity[] | null>(null);
 
 	/** A message is being written (shown or kept aside). */
 	get active() {
@@ -87,9 +92,23 @@ class ComposeState {
 		return this.draft?.html !== null && this.draft?.html !== undefined;
 	}
 
+	/** The identities the message can be sent from. */
+	get identities(): Identity[] {
+		return this.accountIdentities ?? app.identities;
+	}
+
+	get defaultIdentity(): Identity | undefined {
+		return this.identities.find((i) => i.isDefault) ?? this.identities[0];
+	}
+
 	get identity(): Identity | undefined {
 		const d = this.draft;
-		return app.identities.find((i) => i.id === d?.identityId) ?? app.defaultIdentity;
+		return this.identities.find((i) => i.id === d?.identityId) ?? this.defaultIdentity;
+	}
+
+	/** Calls the engine for the message's account. */
+	private rpc<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+		return callAs<T>(this.account ?? currentAccountId(), method, params);
 	}
 
 	private snapshot() {
@@ -105,20 +124,26 @@ class ComposeState {
 		this.loading = true;
 		this.visible = true;
 		app.view = "mail";
+		// A message of another account (the merged lists) is answered from it.
+		const account = source?.account && source.account !== currentAccountId() ? source.account : null;
+		const ref = source ? { folder: source.folder, uid: source.uid } : null;
 		try {
 			// Remote images of the original are quoted only when the reader
 			// allowed them; the user's own drafts keep theirs.
 			const remoteImages =
 				mode === "draft" ||
 				app.settings.showImages === "always" ||
-				(!!source && mail.open === keyOf(source.folder, source.uid) && mail.allowRemote);
+				(!!source && mail.open === keyOfMessage(source) && mail.allowRemote);
 			const style = {
 				locale: i18n.lang,
 				tzOffsetMinutes: -new Date().getTimezoneOffset(),
 				replyOnTop: app.settings.replyOnTop,
 				remoteImages,
 			};
-			const d = await call<Draft>("compose.prepare", { mode, source, html: app.settings.composeHtml, style });
+			const identities = account ? await callAs<Identity[]>(account, "identities.list") : null;
+			const d = await callAs<Draft>(account ?? currentAccountId(), "compose.prepare", { mode, source: ref, html: app.settings.composeHtml, style });
+			this.account = account;
+			this.accountIdentities = identities;
 			const draft = { ...emptyDraft(), ...d };
 			if (preset.to) draft.to = preset.to;
 			if (preset.cc) draft.cc = preset.cc;
@@ -142,7 +167,7 @@ class ComposeState {
 	}
 
 	private insertSignature(draft: Draft, body?: string) {
-		const identity = app.identities.find((i) => i.id === draft.identityId) ?? app.defaultIdentity;
+		const identity = this.identities.find((i) => i.id === draft.identityId) ?? this.defaultIdentity;
 		if (draft.html !== null) {
 			const sig = signatureHtml(identity);
 			const intro = body ? `<p>${escapeHtml(body).replace(/\n/g, "<br>")}</p>` : "<p><br></p>";
@@ -221,11 +246,12 @@ class ComposeState {
 		if (!d || !files.length) return;
 		const entries = files.map((f) => ({ id: ++this.uploadSeq, name: f.name, size: f.size }));
 		this.uploading = [...this.uploading, ...entries];
+		const account = this.account ?? currentAccountId();
 		try {
-			const uploads = await uploadFiles(files);
+			const uploads = await uploadFiles(files, account);
 			// The message may have been closed or replaced while uploading.
 			if (this.draft === d) for (const u of uploads) this.attach(u);
-			else for (const u of uploads) void call("uploads.delete", { id: u.id }).catch(() => {});
+			else for (const u of uploads) void callAs(account, "uploads.delete", { id: u.id }).catch(() => {});
 		} catch (e) {
 			toast.error(errorText(e));
 		} finally {
@@ -242,7 +268,7 @@ class ComposeState {
 		const d = this.draft;
 		if (!d) return;
 		d.attachments = d.attachments.filter((x) => x !== a);
-		if (a.source === "upload") void call("uploads.delete", { id: a.id }).catch(() => {});
+		if (a.source === "upload") void this.rpc("uploads.delete", { id: a.id }).catch(() => {});
 	}
 
 	private startAutosave() {
@@ -277,7 +303,7 @@ class ComposeState {
 		const snapshot = this.snapshot();
 		const run = (async () => {
 			try {
-				const saved = await call<Draft>("compose.saveDraft", { draft: $state.snapshot(d) });
+				const saved = await this.rpc<Draft>("compose.saveDraft", { draft: $state.snapshot(d) });
 				d.draftRef = saved.draftRef;
 				d.messageId = saved.messageId;
 				if (this.draft === d) {
@@ -287,8 +313,7 @@ class ComposeState {
 					this.savedAt = Date.now();
 				}
 				if (!quiet) toast.success(t("compose.saved"));
-				const drafts = mail.folderByRole("drafts");
-				if (drafts) void mail.refreshCounts([drafts.path]);
+				this.refreshDrafts();
 				return true;
 			} catch (e) {
 				if (!quiet) toast.error(errorText(e));
@@ -302,6 +327,13 @@ class ComposeState {
 			if (this.savePromise === run) this.savePromise = null;
 			this.saving = false;
 		}
+	}
+
+	/** The Drafts count of the open account (another account's is not shown). */
+	private refreshDrafts() {
+		if (this.account) return;
+		const drafts = mail.folderByRole("drafts");
+		if (drafts) void mail.refreshCounts([drafts.path]);
 	}
 
 	private mentionsAttachment(d: Draft) {
@@ -334,12 +366,11 @@ class ComposeState {
 		clearInterval(this.autosaveTimer);
 		try {
 			await this.settle();
-			const item = await call<ScheduledItem>("scheduled.create", { draft: $state.snapshot(d), saveCopy: app.settings.saveSent, sendAt });
+			const item = await this.rpc<ScheduledItem>("scheduled.create", { draft: $state.snapshot(d), saveCopy: app.settings.saveSent, sendAt });
+			this.refreshDrafts();
 			this.reset(false);
 			// On the web the rule matters: say it every time.
 			toast.success(t("scheduled.done", { when: whenText(item.sendAt) }), { description: isDesktop ? undefined : t("scheduled.ruleWeb"), duration: isDesktop ? 4000 : 8000 });
-			const drafts = mail.folderByRole("drafts");
-			if (drafts) void mail.refreshCounts([drafts.path]);
 		} catch (e) {
 			toast.error(errorText(e), { duration: 10_000 });
 			this.startAutosave();
@@ -360,10 +391,10 @@ class ComposeState {
 			const delay = app.settings.undoSendSeconds;
 			if (delay > 0) {
 				// The engine holds it; undo hands it back with its files.
-				await outbox.hold($state.snapshot(d), app.settings.saveSent, delay);
+				await outbox.hold($state.snapshot(d), app.settings.saveSent, delay, this.account ?? currentAccountId());
 				this.reset(false);
 			} else {
-				const res = await call<SendResult>("compose.send", { draft: $state.snapshot(d), saveCopy: app.settings.saveSent });
+				const res = await this.rpc<SendResult>("compose.send", { draft: $state.snapshot(d), saveCopy: app.settings.saveSent });
 				this.reset(false);
 				announceSent(res);
 			}
@@ -383,7 +414,8 @@ class ComposeState {
 		const draft = { ...emptyDraft(), ...d };
 		if (this.draft && !(await this.closeAsking())) {
 			try {
-				await call<Draft>("compose.saveDraft", { draft });
+				// Taken back in the account on screen (the outbox opened it).
+				await callAs<Draft>(currentAccountId(), "compose.saveDraft", { draft });
 				toast.info(t("outbox.keptInDrafts"));
 				const drafts = mail.folderByRole("drafts");
 				if (drafts) void mail.refreshCounts([drafts.path]);
@@ -392,6 +424,8 @@ class ComposeState {
 			}
 			return;
 		}
+		this.account = null;
+		this.accountIdentities = null;
 		this.draft = draft;
 		this.visible = true;
 		app.view = "mail";
@@ -449,7 +483,7 @@ class ComposeState {
 		if (!d) return;
 		if (d.draftRef) {
 			try {
-				await call("compose.discardDraft", { folder: d.draftRef.folder, uid: d.draftRef.uid });
+				await this.rpc("compose.discardDraft", { folder: d.draftRef.folder, uid: d.draftRef.uid });
 				mail.refresh();
 			} catch {
 				// The draft stays in Drafts; nothing is lost.
@@ -462,8 +496,10 @@ class ComposeState {
 	 * its own copies, and a sent message no longer needs them. */
 	private reset(dropUploads = true) {
 		clearInterval(this.autosaveTimer);
-		if (dropUploads) for (const a of this.draft?.attachments ?? []) if (a.source === "upload") void call("uploads.delete", { id: a.id }).catch(() => {});
+		if (dropUploads) for (const a of this.draft?.attachments ?? []) if (a.source === "upload") void this.rpc("uploads.delete", { id: a.id }).catch(() => {});
 		this.draft = null;
+		this.account = null;
+		this.accountIdentities = null;
 		this.visible = false;
 		this.savedSnapshot = "";
 		this.savedAt = null;

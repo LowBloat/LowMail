@@ -91,8 +91,8 @@ export function handleShortcut(e: KeyboardEvent) {
 	if (ctrl && k.toLowerCase() === "a") mail.selectAll();
 	else if (ctrl || e.altKey) handled = false;
 	else if (k === "c" || k === "n") void compose.open("new");
-	// The Scheduled list has no messages to move between or act on.
-	else if (mail.virtual) handled = false;
+	// The Scheduled and Follow up lists have no messages to move between or act on.
+	else if (mail.listless) handled = false;
 	else if (k === "r" && source()) void compose.open("reply", source());
 	else if (k === "a" && source()) void compose.open("replyAll", source());
 	else if (k === "f" && source()) void compose.open("forward", source());

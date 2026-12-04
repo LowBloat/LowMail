@@ -110,8 +110,9 @@
 					onclick={() => go(item.view)}
 				>
 					<item.icon size={19} />
-					{#if item.view === "mail" && mail.inboxUnread > 0}
-						<span class="lm-rail__badge">{mail.inboxUnread > 99 ? "99+" : mail.inboxUnread}</span>
+					<!-- unified-followup: the unread mail of every account watched -->
+					{#if item.view === "mail" && mail.allUnread > 0}
+						<span class="lm-rail__badge">{mail.allUnread > 99 ? "99+" : mail.allUnread}</span>
 					{/if}
 				</button>
 			</Tooltip>

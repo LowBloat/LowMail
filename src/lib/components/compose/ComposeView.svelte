@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { Button, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, IconButton, Select, Spinner, Tooltip } from "@codeatlasdev/ui";
-	import { CalendarClock, Ellipsis, File as FileIcon, Minus, Paperclip, Send, Trash2, X } from "@lucide/svelte";
+	import { CalendarClock, Ellipsis, File as FileIcon, MailQuestionMark, Minus, Paperclip, Send, Trash2, X } from "@lucide/svelte";
 	import { isDesktop, uploadFromDisk } from "../../api";
-	import { app } from "../../state/app.svelte";
 	import { compose } from "../../state/compose.svelte";
+	import { unified } from "../../state/unified.svelte";
+	import { FOLLOW_UP_DAYS, FOLLOW_UP_PRESETS, afterDays, choiceOf } from "../../followup";
 	import { t } from "../../i18n/index.svelte";
 	import { size, whenText } from "../../format";
 	import type { Priority } from "../../types";
@@ -41,7 +42,18 @@
 				return t("compose.newMessage");
 		}
 	});
-	const identityOptions = $derived(app.identities.map((i) => ({ value: i.id, label: i.name ? `${i.name} <${i.email}>` : i.email })));
+	const identityOptions = $derived(compose.identities.map((i) => ({ value: i.id, label: i.name ? `${i.name} <${i.email}>` : i.email })));
+	// unified-followup: the account a reply from "All inboxes" goes out from,
+	// and "Remind me if nobody replies".
+	const fromAccount = $derived(compose.account ? unified.chip(compose.account) : null);
+	const followUp = $derived(choiceOf(d?.followUp));
+	let pickingFollowUp = $state(false);
+
+	function setFollowUp(value: string) {
+		if (!d) return;
+		if (value === "custom") pickingFollowUp = true;
+		else d.followUp = value === "off" ? null : afterDays(Number(value));
+	}
 	const status = $derived(
 		compose.saving ? t("compose.saving") : compose.savedAt ? t("compose.savedAt", { time: new Date(compose.savedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }) : "",
 	);
@@ -60,7 +72,7 @@
 	async function attach() {
 		if (isDesktop) {
 			try {
-				const ups = await uploadFromDisk();
+				const ups = await uploadFromDisk(compose.account);
 				for (const u of ups) compose.attach(u);
 			} catch (e) {
 				toast.error(String((e as Error).message ?? e));
@@ -114,11 +126,18 @@
 		</div>
 
 		<div class="lm-compose__fields">
-			{#if app.identities.length > 1}
+			{#if fromAccount}
+				<div class="lm-compose__row" data-testid="compose-account">
+					<span class="lm-compose__label">{t("unified.fromAccount")}</span>
+					<span class="lm-label" data-color={fromAccount.color}>{fromAccount.text}</span>
+					<span class="lm-ellipsis">{fromAccount.title}</span>
+				</div>
+			{/if}
+			{#if compose.identities.length > 1}
 				<div class="lm-compose__row">
 					<span class="lm-compose__label">{t("compose.from")}</span>
 					<div class="lm-compose__value">
-						<Select size="sm" value={d.identityId ?? app.defaultIdentity?.id ?? ""} options={identityOptions} aria-label={t("compose.from")} onchange={(v) => compose.setIdentity(v)} />
+						<Select size="sm" value={d.identityId ?? compose.defaultIdentity?.id ?? ""} options={identityOptions} aria-label={t("compose.from")} onchange={(v) => compose.setIdentity(v)} />
 					</div>
 				</div>
 			{/if}
@@ -189,6 +208,24 @@
 			<Tooltip content={t("compose.attach")}>
 				<IconButton variant="outlined" aria-label={t("compose.attach")} onclick={attach}><Paperclip size={16} /></IconButton>
 			</Tooltip>
+			<!-- unified-followup: "Remind me if nobody replies". -->
+			<DropdownMenu side="top" align="start">
+				{#snippet triggerChild(props)}
+					<IconButton {...props} variant={followUp === "off" ? "outlined" : "filled"} aria-label={t("followup.ask")} title={followUp === "off" ? t("followup.ask") : t("followup.askOn")} data-testid="compose-followup">
+						<MailQuestionMark size={16} />
+					</IconButton>
+				{/snippet}
+				<DropdownMenuLabel>{t("followup.ask")}</DropdownMenuLabel>
+				<DropdownMenuRadioGroup value={followUp} onValueChange={setFollowUp}>
+					<DropdownMenuRadioItem value="off">{t("followup.off")}</DropdownMenuRadioItem>
+					{#each FOLLOW_UP_DAYS as n (n)}
+						<DropdownMenuRadioItem value={`${n}`}>{t("followup.afterDays", { n })}</DropdownMenuRadioItem>
+					{/each}
+					<DropdownMenuRadioItem value="custom">{d.followUp?.at ? whenText(d.followUp.at) : t("when.pick")}</DropdownMenuRadioItem>
+				</DropdownMenuRadioGroup>
+				<DropdownMenuSeparator />
+				<DropdownMenuLabel>{isDesktop ? t("followup.ruleDesktopShort") : t("followup.ruleWebShort")}</DropdownMenuLabel>
+			</DropdownMenu>
 			<Button variant="ghost" loading={compose.saving} onclick={() => compose.save()}>{t("compose.saveDraft")}</Button>
 			<span class="lm-spacer"></span>
 			<DropdownMenu side="top" align="end">
@@ -237,6 +274,16 @@
 	ids={SCHEDULE_PRESETS}
 	confirmLabel={t("scheduled.scheduleAction")}
 	onpick={(at) => void compose.schedule(at)}
+/>
+
+<WhenDialog
+	bind:open={pickingFollowUp}
+	title={t("followup.ask")}
+	description={t("followup.askHint")}
+	notice={isDesktop ? t("followup.ruleDesktop") : t("followup.ruleWeb")}
+	ids={FOLLOW_UP_PRESETS}
+	confirmLabel={t("followup.set")}
+	onpick={(at) => d && (d.followUp = { at })}
 />
 
 <style>

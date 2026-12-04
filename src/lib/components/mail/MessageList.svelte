@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { Button, Checkbox, DropdownMenu, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, EmptyState, IconButton, Spinner, Tooltip, toast } from "@codeatlasdev/ui";
-	import { Archive, ArrowDownUp, Flag, Forward, Inbox, Mail, MailOpen, Menu, OctagonAlert, Paperclip, Reply, SearchX, Trash2, X, FolderInput, CircleAlert, AlarmClock, Tag, ChevronDown, ChevronRight, MessagesSquare } from "@lucide/svelte";
+	import { Archive, ArrowDownUp, Flag, Forward, Inbox, Mail, MailOpen, Menu, OctagonAlert, Paperclip, Reply, SearchX, Trash2, X, FolderInput, CircleAlert, AlarmClock, AlarmClockCheck, Tag, ChevronDown, ChevronRight, MessagesSquare } from "@lucide/svelte";
 	import LabelChips from "./LabelChips.svelte";
 	import SnoozeHint from "./SnoozeHint.svelte";
+	import AccountChip from "./AccountChip.svelte";
 	import { app } from "../../state/app.svelte";
 	import { compose } from "../../state/compose.svelte";
 	import { filterActive, keyOf, mail, parseKey, type RowKey } from "../../state/mail.svelte";
@@ -32,7 +33,11 @@
 	const sentLike = $derived(folder?.role === "sent" || folder?.role === "drafts");
 	const searching = $derived(filterActive(mail.filter) || mail.searchEverywhere);
 	const saved = $derived(searches.active);
-	const title = $derived(saved ? saved.name : mail.searchEverywhere ? t("search.everywhere") : folder ? folderLabel(folder) : mail.folder);
+	const title = $derived(
+		mail.virtual === "unified" ? t("unified.inboxes") : mail.virtual === "flagged" ? t("unified.flagged") : saved ? saved.name : mail.searchEverywhere ? t("search.everywhere") : folder ? folderLabel(folder) : mail.folder,
+	);
+	// unified-followup: rows of the lists of every account name their account.
+	const showFolder = $derived(mail.searchEverywhere || mail.virtual === "flagged");
 	// The row of the open message: its own, or its collapsed conversation's.
 	const openRow = $derived(mail.open ? mail.rowFor(mail.open) : null);
 	const grouped = $derived(mail.conversations.size > 0);
@@ -56,6 +61,7 @@
 	$effect(() => {
 		void mail.folder;
 		void mail.searchEverywhere;
+		void mail.virtual;
 		if (scroller) scroller.scrollTop = 0;
 		scrollTop = 0;
 	});
@@ -147,40 +153,46 @@
 			<span class="lm-bar__title" title={title}>{title}</span>
 			{#if mail.total > 0}<span class="lm-hint lm-list__total">{mail.total.toLocaleString()}</span>{/if}
 			<span class="lm-spacer"></span>
-			<button
-				type="button"
-				class="lm-list__tool"
-				class:lm-list__tool--on={app.settings.groupConversations}
-				aria-pressed={app.settings.groupConversations}
-				aria-label={t("conversations.group")}
-				title={t("conversations.group")}
-				onclick={() => mail.setGrouping(!app.settings.groupConversations)}><MessagesSquare size={15} /></button
-			>
-			<DropdownMenu align="end">
-				{#snippet triggerChild(props)}
-					<button {...props} type="button" class="lm-list__tool" aria-label={t("sort.label")} title={t("sort.label")}><ArrowDownUp size={15} /></button>
-				{/snippet}
-				<DropdownMenuRadioGroup value={mail.sort.field} onValueChange={(v: string) => mail.setSort({ field: v as SortField, descending: mail.sort.descending })}>
-					{#each sortOptions as o (o.value)}
-						<DropdownMenuRadioItem value={o.value}>{o.label}</DropdownMenuRadioItem>
-					{/each}
-				</DropdownMenuRadioGroup>
-				<DropdownMenuSeparator />
-				<DropdownMenuRadioGroup value={mail.sort.descending ? "desc" : "asc"} onValueChange={(v: string) => mail.setSort({ field: mail.sort.field, descending: v === "desc" })}>
-					<DropdownMenuRadioItem value="desc">{t("sort.descending")}</DropdownMenuRadioItem>
-					<DropdownMenuRadioItem value="asc">{t("sort.ascending")}</DropdownMenuRadioItem>
-				</DropdownMenuRadioGroup>
-				<DropdownMenuSeparator />
-				<DropdownMenuLabel>{t("show.label")}</DropdownMenuLabel>
-				<DropdownMenuRadioGroup value={quickFilter} onValueChange={(v: string) => setQuickFilter(v)}>
-					<DropdownMenuRadioItem value="all">{t("show.all")}</DropdownMenuRadioItem>
-					<DropdownMenuRadioItem value="unread">{t("show.unread")}</DropdownMenuRadioItem>
-					<DropdownMenuRadioItem value="flagged">{t("show.flagged")}</DropdownMenuRadioItem>
-					<DropdownMenuRadioItem value="unanswered">{t("show.unanswered")}</DropdownMenuRadioItem>
-				</DropdownMenuRadioGroup>
-			</DropdownMenu>
+			<!-- unified-followup: the merged lists are one row per message, newest first. -->
+			{#if !mail.merged}
+				<button
+					type="button"
+					class="lm-list__tool"
+					class:lm-list__tool--on={app.settings.groupConversations}
+					aria-pressed={app.settings.groupConversations}
+					aria-label={t("conversations.group")}
+					title={t("conversations.group")}
+					onclick={() => mail.setGrouping(!app.settings.groupConversations)}><MessagesSquare size={15} /></button
+				>
+				<DropdownMenu align="end">
+					{#snippet triggerChild(props)}
+						<button {...props} type="button" class="lm-list__tool" aria-label={t("sort.label")} title={t("sort.label")}><ArrowDownUp size={15} /></button>
+					{/snippet}
+					<DropdownMenuRadioGroup value={mail.sort.field} onValueChange={(v: string) => mail.setSort({ field: v as SortField, descending: mail.sort.descending })}>
+						{#each sortOptions as o (o.value)}
+							<DropdownMenuRadioItem value={o.value}>{o.label}</DropdownMenuRadioItem>
+						{/each}
+					</DropdownMenuRadioGroup>
+					<DropdownMenuSeparator />
+					<DropdownMenuRadioGroup value={mail.sort.descending ? "desc" : "asc"} onValueChange={(v: string) => mail.setSort({ field: mail.sort.field, descending: v === "desc" })}>
+						<DropdownMenuRadioItem value="desc">{t("sort.descending")}</DropdownMenuRadioItem>
+						<DropdownMenuRadioItem value="asc">{t("sort.ascending")}</DropdownMenuRadioItem>
+					</DropdownMenuRadioGroup>
+					<DropdownMenuSeparator />
+					<DropdownMenuLabel>{t("show.label")}</DropdownMenuLabel>
+					<DropdownMenuRadioGroup value={quickFilter} onValueChange={(v: string) => setQuickFilter(v)}>
+						<DropdownMenuRadioItem value="all">{t("show.all")}</DropdownMenuRadioItem>
+						<DropdownMenuRadioItem value="unread">{t("show.unread")}</DropdownMenuRadioItem>
+						<DropdownMenuRadioItem value="flagged">{t("show.flagged")}</DropdownMenuRadioItem>
+						<DropdownMenuRadioItem value="unanswered">{t("show.unanswered")}</DropdownMenuRadioItem>
+					</DropdownMenuRadioGroup>
+				</DropdownMenu>
+			{/if}
 		{/if}
 	</div>
+	{#if mail.merged && mail.mergeSkipped.length}
+		<p class="lm-hint lm-list__note" role="note">{t("unified.skipped", { accounts: mail.mergeSkipped.map((a) => app.accounts.find((x) => x.id === a)?.email ?? a).join(", ") })}</p>
+	{/if}
 
 	<div class="lm-list__search">
 		<SearchBox />
@@ -240,6 +252,7 @@
 								<div class="lm-row__body">
 									<div class="lm-row__line">
 										{#if grouped}{@render fold(key, count, unfolded)}{/if}
+										{#if mail.merged}<AccountChip account={m.account} />{/if}
 										<span class="lm-row__from lm-ellipsis">{people(m)}</span>
 										{#if count > 1}<span class="lm-row__count" title={t("conversations.count", { n: count })}>{count}</span>{/if}
 										{#if m.hasAttachments}<Paperclip size={13} class="lm-row__icon" />{/if}
@@ -250,8 +263,8 @@
 										{#if m.priority === "high"}<span class="lm-row__prio" title={t("message.highPriority")}>!</span>{/if}
 										<span class="lm-row__subject lm-ellipsis">{m.subject || t("message.noSubject")}</span>
 										<SnoozeHint message={m} />
-										<LabelChips keywords={m.flags.keywords} max={2} />
-										{#if mail.searchEverywhere}<span class="lm-row__folder">{folderName(m.folder)}</span>{/if}
+										<LabelChips keywords={m.flags.keywords} max={2} account={m.account} />
+										{#if showFolder}<span class="lm-row__folder">{folderName(m.folder)}</span>{/if}
 										<button type="button" class="lm-row__flag" class:lm-row__flag--on={m.flags.flagged} aria-label={m.flags.flagged ? t("action.unflag") : t("action.flag")} onclick={(e) => (e.stopPropagation(), mail.setFlags(mail.messagesOf([key]), { flagged: !m.flags.flagged }))}>
 											<Flag size={13} />
 										</button>
@@ -262,6 +275,7 @@
 									<Flag size={13} />
 								</button>
 								{#if grouped}{@render fold(key, count, unfolded)}{/if}
+								{#if mail.merged}<AccountChip account={m.account} />{/if}
 								<span class="lm-row__from lm-row__from--wide">
 									<span class="lm-ellipsis">{people(m)}</span>
 									{#if count > 1}<span class="lm-row__count" title={t("conversations.count", { n: count })}>{count}</span>{/if}
@@ -272,8 +286,8 @@
 								</span>
 								<span class="lm-row__subject lm-ellipsis">{m.subject || t("message.noSubject")}</span>
 								<SnoozeHint message={m} />
-								<LabelChips keywords={m.flags.keywords} max={3} />
-								{#if mail.searchEverywhere}<span class="lm-row__folder">{folderName(m.folder)}</span>{/if}
+								<LabelChips keywords={m.flags.keywords} max={3} account={m.account} />
+								{#if showFolder}<span class="lm-row__folder">{folderName(m.folder)}</span>{/if}
 								{#if m.hasAttachments}<Paperclip size={13} class="lm-row__icon" />{/if}
 								<span class="lm-row__size lm-hint">{fmtSize(m.size)}</span>
 								<span class="lm-row__date">{listDate(m.date)}</span>
@@ -324,6 +338,7 @@
 		<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:move"))}>{#snippet icon()}<FolderInput size={14} />{/snippet}{t("action.moveTo")}</DropdownMenuItem>
 		<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:move", { detail: { copy: true } }))}>{t("action.copyTo")}</DropdownMenuItem>
 		<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:labels"))}>{#snippet icon()}<Tag size={14} />{/snippet}{t("labels.apply")}</DropdownMenuItem>
+		<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:remind"))}>{#snippet icon()}<AlarmClockCheck size={14} />{/snippet}{t("followup.remind")}</DropdownMenuItem>
 		{#if folder?.role === "snoozed"}
 			<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:snooze"))}>{#snippet icon()}<AlarmClock size={14} />{/snippet}{t("snooze.change")}</DropdownMenuItem>
 			<DropdownMenuItem onclick={() => mail.unsnooze()}>{t("snooze.unsnooze")}</DropdownMenuItem>
@@ -337,7 +352,7 @@
 			<DropdownMenuItem onclick={() => mail.junk(true)}>{#snippet icon()}<OctagonAlert size={14} />{/snippet}{t("action.junk")}</DropdownMenuItem>
 		{/if}
 		{#if !many && !whole}
-			<DropdownMenuItem onclick={() => saveMessage(ref.folder, ref.uid)}>{t("action.downloadEml")}</DropdownMenuItem>
+			<DropdownMenuItem onclick={() => saveMessage(ref.folder, ref.uid, ref.account)}>{t("action.downloadEml")}</DropdownMenuItem>
 		{/if}
 		<DropdownMenuSeparator />
 		<DropdownMenuItem variant="destructive" onclick={() => mail.remove()}>{#snippet icon()}<Trash2 size={14} />{/snippet}{t("action.delete")}</DropdownMenuItem>
@@ -372,6 +387,11 @@
 	.lm-list__tool--on {
 		background: var(--lm-row-selected);
 		color: var(--ca-text-primary);
+	}
+	.lm-list__note {
+		margin: 0;
+		padding: var(--ca-space-2) var(--ca-space-4);
+		border-bottom: 1px solid var(--ca-outline-subtle);
 	}
 	.lm-list__search {
 		padding: var(--ca-space-2-5);

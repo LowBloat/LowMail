@@ -12,7 +12,7 @@ import { mail, parseKey } from "./state/mail.svelte";
 import { scheduled } from "./state/scheduled.svelte";
 
 /** Message commands apply on the mail screen with messages to act on. */
-const hasTargets = () => app.view === "mail" && !compose.visible && !mail.virtual && mail.targets.length > 0;
+const hasTargets = () => app.view === "mail" && !compose.visible && !mail.listless && mail.targets.length > 0;
 const inSnoozed = () => {
 	const snoozed = mail.folderByRole("snoozed")?.path;
 	return !!snoozed && mail.targets.every((k) => parseKey(k).folder === snoozed);
