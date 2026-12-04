@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { Button, Checkbox, DropdownMenu, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, EmptyState, IconButton, Spinner, Tooltip, toast } from "@codeatlasdev/ui";
-	import { Archive, ArrowDownUp, Flag, Forward, Inbox, Mail, MailOpen, Menu, OctagonAlert, Paperclip, Reply, SearchX, Trash2, X, FolderInput, CircleAlert, AlarmClock, Tag, ChevronDown, ChevronRight, MessagesSquare } from "@lucide/svelte";
+	import { Archive, ArrowDownUp, Flag, Forward, Inbox, Mail, MailOpen, Menu, OctagonAlert, Paperclip, Reply, SearchX, Trash2, X, FolderInput, CircleAlert, AlarmClock, Tag, ChevronDown, ChevronRight, MessagesSquare, WifiOff } from "@lucide/svelte";
 	import LabelChips from "./LabelChips.svelte";
 	import SnoozeHint from "./SnoozeHint.svelte";
 	import { app } from "../../state/app.svelte";
+	import { cache } from "../../state/cache.svelte";
 	import { compose } from "../../state/compose.svelte";
 	import { filterActive, keyOf, mail, parseKey, type RowKey } from "../../state/mail.svelte";
 	import { searches } from "../../state/searches.svelte";
@@ -185,6 +186,10 @@
 	<div class="lm-list__search">
 		<SearchBox />
 	</div>
+
+	{#if cache.offline}
+		<div class="lm-list__offline" role="status"><WifiOff size={14} /><span>{t("cache.offlineBanner")}</span></div>
+	{/if}
 
 	<div
 		class="lm-list__scroll"
@@ -376,6 +381,16 @@
 	.lm-list__search {
 		padding: var(--ca-space-2-5);
 		border-bottom: 1px solid var(--ca-outline-subtle);
+	}
+	.lm-list__offline {
+		display: flex;
+		align-items: center;
+		gap: var(--ca-space-2);
+		padding: var(--ca-space-2) var(--ca-space-2-5);
+		border-bottom: 1px solid var(--ca-outline-subtle);
+		background: var(--ca-surface-sunken);
+		color: var(--ca-text-secondary);
+		font-size: var(--ca-font-size-caption);
 	}
 	:global(.lm-input) {
 		height: var(--lm-control);

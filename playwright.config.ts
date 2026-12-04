@@ -64,6 +64,8 @@ export default defineConfig({
 			LOWMAIL_DEMO_SMTP_PORT: process.env.E2E_SMTP_PORT ?? "11025",
 			LOWMAIL_DEMO_SIEVE_PORT: process.env.E2E_SIEVE_PORT ?? "14190",
 			LOWMAIL_LOG: "warn",
+			// The local copy of the mail and its index, per session (e2e/cache.spec.ts).
+			LOWMAIL_CACHE: "session",
 		},
 	},
 });

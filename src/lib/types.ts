@@ -141,6 +141,10 @@ export interface MessagePage {
 	uids: number[];
 	/** Listed with `group`: the UIDs of each conversation, in list order. */
 	threads?: number[][];
+	/** From the local copy of the mail, shown while the server answers. */
+	cached?: boolean;
+	/** The server could not be reached: the saved mail. */
+	offline?: boolean;
 }
 
 /** `messages.searchAll` with `group`: conversations as indexes into `items`. */
@@ -563,4 +567,20 @@ export interface SenderGroup {
 export interface ScreenerDecision {
 	email: string;
 	moved: { folder: string; uids: number[] } | null;
+}
+
+/** The local copy of the mail (`cache.status`). */
+export interface CacheStatus {
+	/** The app (or the web server's administrator) allows a copy. */
+	available: boolean;
+	enabled: boolean;
+	maxMb: number;
+	usedBytes: number;
+	messages: number;
+	bodies: number;
+	bodyBytes: number;
+	/** Web: wiped when the session ends. */
+	wipedOnClose: boolean;
+	/** The server could not be reached the last time it was asked. */
+	offline: boolean;
 }

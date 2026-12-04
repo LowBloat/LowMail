@@ -12,6 +12,7 @@ import { parseQuery, resolveFolder, type FolderLike, type LabelLike, type QueryE
 import { aggregate, messageToOpen, messagesOf as rowsToMessages, rowKeys, withoutMessages, type ConversationRow } from "../conversations";
 import type { Filter, Folder, FolderCount, GroupedResults, MailEvent, Message, MessagePage, MessageSummary, SearchScope, Sort } from "../types";
 import { app } from "./app.svelte";
+import { cache } from "./cache.svelte";
 import { confirm } from "./dialogs.svelte";
 
 export type RowKey = string;
@@ -141,7 +142,7 @@ class MailState {
 		this.stopEvents = null;
 		this.reset();
 		this.sort = { ...app.settings.sort };
-		await this.loadFolders();
+		await Promise.all([this.loadFolders(), cache.load()]);
 		await this.openFolder("INBOX");
 		try {
 			this.stopEvents = await listen(
@@ -243,51 +244,86 @@ class MailState {
 		const token = ++this.listToken;
 		this.listLoading = true;
 		this.listError = null;
+		// With a local copy (cache.svelte.ts) its answer shows at once, until
+		// the server's comes.
+		let settled = false;
+		const quick = <T>(method: string, args: Record<string, unknown>, show: (found: T) => void) => {
+			if (!cache.enabled) return;
+			call<T | null>(method, { ...args, cached: true }).then(
+				(found) => {
+					if (found && !settled && token === this.listToken) show(found);
+				},
+				() => {},
+			);
+		};
 		try {
 			const group = this.groupable;
 			if (this.searchEverywhere) {
 				const filter = $state.snapshot(this.filter);
-				const found = group ? await call<GroupedResults>("messages.searchAll", { filter, group }) : { items: await call<MessageSummary[]>("messages.searchAll", { filter }), threads: null };
+				const args = group ? { filter, group } : { filter };
+				const results = (found: GroupedResults | MessageSummary[]) => (Array.isArray(found) ? { items: found, threads: null } : found);
+				quick<GroupedResults | MessageSummary[]>("messages.searchAll", args, (found) => this.showResults(results(found)));
+				const found = results(await call<GroupedResults | MessageSummary[]>("messages.searchAll", args));
 				if (token !== this.listToken) return;
-				const items = found.items;
-				this.rows.clear();
-				for (const m of items) this.rows.set(keyOf(m.folder, m.uid), reactive(m));
-				const keys = items.map((m) => keyOf(m.folder, m.uid));
-				this.setGroups(found.threads?.map((t) => t.map((i) => keys[i])) ?? null, keys);
-				this.total = items.length;
+				settled = true;
+				this.showResults(found);
+				if (!cache.enabled) app.online = true;
 			} else {
 				const folder = this.folder;
-				const page = await call<MessagePage>("messages.list", {
+				const args = {
 					folder,
 					offset: 0,
 					limit: app.settings.pageSize || ROW_BATCH,
 					sort: $state.snapshot(this.sort),
 					filter: $state.snapshot(this.filter),
 					...(group ? { group } : {}),
-				});
+				};
+				quick<MessagePage>("messages.list", args, (page) => this.showPage(folder, page, keepPosition));
+				const page = await call<MessagePage>("messages.list", args);
 				if (token !== this.listToken) return;
-				const keep = keepPosition ? new Map(this.rows) : null;
-				this.rows.clear();
-				for (const m of page.items) this.rows.set(keyOf(folder, m.uid), reactive(m));
-				const keys = page.uids.map((u) => keyOf(folder, u));
-				this.setGroups(page.threads?.map((t) => t.map((u) => keyOf(folder, u))) ?? null, keys);
-				// Rows already known keep showing while the visible range reloads.
-				if (keep) for (const k of keys) if (!this.rows.has(k) && keep.has(k)) this.rows.set(k, keep.get(k)!);
-				this.total = page.total;
-				const f = this.folders.find((x) => x.path === folder);
-				if (f && !filterActive(this.filter)) f.total = page.total;
+				settled = true;
+				this.showPage(folder, page, keepPosition);
+				app.online = !page.offline;
+				cache.serverDown = !!page.offline;
 			}
-			const present = new Set(this.keys);
-			for (const k of [...this.selected]) if (!present.has(k)) this.selected.delete(k);
-			// The cursor stays on its message, or on the row of its conversation.
-			const focus = this.focused && this.rowFor(this.focused);
-			this.focused = focus && present.has(focus) ? focus : null;
-			app.online = true;
 		} catch (e) {
 			if (token === this.listToken) this.listError = errorText(e);
 		} finally {
 			if (token === this.listToken) this.listLoading = false;
 		}
+	}
+
+	private showResults(found: { items: MessageSummary[]; threads: number[][] | null }) {
+		const items = found.items;
+		this.rows.clear();
+		for (const m of items) this.rows.set(keyOf(m.folder, m.uid), reactive(m));
+		const keys = items.map((m) => keyOf(m.folder, m.uid));
+		this.setGroups(found.threads?.map((t) => t.map((i) => keys[i])) ?? null, keys);
+		this.total = items.length;
+		this.keepSelection();
+	}
+
+	private showPage(folder: string, page: MessagePage, keepPosition: boolean) {
+		const keep = keepPosition ? new Map(this.rows) : null;
+		this.rows.clear();
+		for (const m of page.items) this.rows.set(keyOf(folder, m.uid), reactive(m));
+		const keys = page.uids.map((u) => keyOf(folder, u));
+		this.setGroups(page.threads?.map((t) => t.map((u) => keyOf(folder, u))) ?? null, keys);
+		// Rows already known keep showing while the visible range reloads.
+		if (keep) for (const k of keys) if (!this.rows.has(k) && keep.has(k)) this.rows.set(k, keep.get(k)!);
+		this.total = page.total;
+		const f = this.folders.find((x) => x.path === folder);
+		// The copy may hold only part of the folder.
+		if (f && !filterActive(this.filter) && !page.cached && !page.offline) f.total = page.total;
+		this.keepSelection();
+	}
+
+	private keepSelection() {
+		const present = new Set(this.keys);
+		for (const k of [...this.selected]) if (!present.has(k)) this.selected.delete(k);
+		// The cursor stays on its message, or on the row of its conversation.
+		const focus = this.focused && this.rowFor(this.focused);
+		this.focused = focus && present.has(focus) ? focus : null;
 	}
 
 	/** Loads the summaries of rows `from..to` that are not loaded yet (all the
@@ -600,10 +636,10 @@ class MailState {
 			}
 			this.message = m;
 			const wasUnread = summary && !summary.flags.seen;
-			if (delay === 0 && wasUnread) {
+			if (delay === 0 && wasUnread && m.flags.seen) {
 				summary.flags.seen = true;
 				this.adjustUnread(folder, -1);
-			} else if (delay > 0 && !m.flags.seen) {
+			} else if (delay > 0 && !m.flags.seen && !cache.offline) {
 				this.markTimer = setTimeout(() => {
 					if (this.open === key) void this.setFlags([key], { seen: true });
 				}, delay * 1000);
@@ -656,7 +692,7 @@ class MailState {
 	// ---- actions --------------------------------------------------------
 
 	async setFlags(keys: RowKey[], change: { seen?: boolean; flagged?: boolean }) {
-		if (!keys.length) return;
+		if (!keys.length || cache.blocked()) return;
 		const before = new Map(keys.map((k) => [k, this.rows.get(k)?.flags ? { ...this.rows.get(k)!.flags } : null]));
 		for (const k of keys) {
 			const row = this.rows.get(k);
@@ -737,7 +773,7 @@ class MailState {
 	/** Runs a move-like action, then offers to undo it when the server said
 	 * where the messages went (COPYUID). */
 	private async run(keys: RowKey[], action: (folder: string, uids: number[]) => Promise<unknown>, done?: string) {
-		if (!keys.length) return;
+		if (!keys.length || cache.blocked()) return;
 		this.removeRows(keys);
 		const moves: { from: string; to: string; uids: number[] }[] = [];
 		try {
@@ -769,7 +805,7 @@ class MailState {
 
 	async remove(keys = this.targets, permanent = false) {
 		const n = keys.length;
-		if (!n) return;
+		if (!n || cache.blocked()) return;
 		const inTrash = keys.every((k) => parseKey(k).folder === this.folderByRole("trash")?.path);
 		const forGood = permanent || inTrash || !this.folderByRole("trash");
 		if (forGood && app.settings.confirmPermanentDelete) {
@@ -791,6 +827,7 @@ class MailState {
 	}
 
 	async copyTo(dest: string, keys = this.targets) {
+		if (cache.blocked()) return;
 		try {
 			for (const [folder, uids] of byFolder(keys)) await call("messages.copy", { folder, uids, dest });
 			toast.success(t("toast.copied", { n: keys.length }));
@@ -815,7 +852,7 @@ class MailState {
 
 	/** Adds and removes labels (keywords) on `keys`, showing the change at once. */
 	async setLabels(keys: RowKey[], add: string[], remove: string[]) {
-		if (!keys.length || (!add.length && !remove.length)) return;
+		if (!keys.length || (!add.length && !remove.length) || cache.blocked()) return;
 		const change = (kw: string[] | undefined) => [...(kw ?? []).filter((k) => !remove.includes(k) && !add.includes(k)), ...add];
 		const before = new Map(keys.map((k) => [k, this.rows.get(k)?.flags.keywords]));
 		const openKey = this.message ? keyOf(this.message.folder, this.message.uid) : null;
@@ -841,7 +878,7 @@ class MailState {
 	 * come back unread at that time. */
 	async snooze(until: number, keys = this.targets) {
 		const n = keys.length;
-		if (!n) return;
+		if (!n || cache.blocked()) return;
 		const when = whenText(until);
 		const snoozed = this.folderByRole("snoozed")?.path;
 		const inSnoozed = !!snoozed && keys.every((k) => parseKey(k).folder === snoozed);
@@ -907,6 +944,7 @@ class MailState {
 				break;
 			case "connection":
 				app.online = e.online;
+				cache.serverDown = !e.online;
 				if (e.online) this.refresh();
 				break;
 		}

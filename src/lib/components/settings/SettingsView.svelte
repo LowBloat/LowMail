@@ -16,6 +16,7 @@
 	import VacationSettings from "./VacationSettings.svelte";
 	import AccountsSettings from "./AccountsSettings.svelte";
 	import ScreenerSettings from "./ScreenerSettings.svelte";
+	import CacheSettings from "./CacheSettings.svelte";
 
 	const sections = $derived(settingsSections().map((id) => ({ id, label: settingsSectionLabel(id), icon: SETTINGS_ICONS[id] })));
 	// The section a command chose may not exist for this account (no filters).
@@ -132,6 +133,7 @@
 						</SettingItem>
 					</FormSection>
 				{/if}
+				<CacheSettings />
 			{:else if section === "reading"}
 				<h2>{t("settings.reading")}</h2>
 				<FormSection title={t("settings.reading.messages")} layout="list">
