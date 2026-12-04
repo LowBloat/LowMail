@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Button, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, IconButton, Select, Spinner, Tooltip } from "@codeatlasdev/ui";
-	import { CalendarClock, Ellipsis, File as FileIcon, Minus, Paperclip, Send, Trash2, X } from "@lucide/svelte";
+	import { CalendarClock, Ellipsis, File as FileIcon, Minus, Paperclip, Send, Sparkles, Trash2, X } from "@lucide/svelte";
 	import { isDesktop, uploadFromDisk } from "../../api";
 	import { app } from "../../state/app.svelte";
 	import { compose } from "../../state/compose.svelte";
@@ -12,11 +12,14 @@
 	import WhenDialog from "../mail/WhenDialog.svelte";
 	import { SCHEDULE_PRESETS, presets } from "../../timing";
 	import { toast } from "@codeatlasdev/ui";
+	import { ai } from "../../state/ai.svelte";
+	import ComposeAi from "./ComposeAi.svelte";
 
 	let fileInput: HTMLInputElement | undefined = $state();
 	let laterChoices = $state(presets(SCHEDULE_PRESETS));
 	let pickingLater = $state(false);
 	let editor: Editor | undefined = $state();
+	let plain: HTMLTextAreaElement | undefined = $state();
 
 	// Actions (send, save, close) take the last keystrokes from the editor.
 	$effect(() => {
@@ -48,6 +51,9 @@
 
 	function onKeydown(e: KeyboardEvent) {
 		const ctrl = e.ctrlKey || e.metaKey;
+		// Not from a dialog over the message: the AI assistant's instruction
+		// takes Ctrl+Enter to generate, never to send.
+		if (e.target instanceof Element && e.target.closest('[role="dialog"]')) return;
 		if (ctrl && e.key === "Enter") {
 			e.preventDefault();
 			void compose.send();
@@ -161,7 +167,7 @@
 			{#if d.html !== null}
 				<Editor bind:this={editor} html={d.html ?? ""} version={compose.bodyVersion} onchange={(h) => d && (d.html = h)} onkeydown={onKeydown} onfiles={(files) => compose.addFiles(files)} placeholder={t("compose.bodyPlaceholder")} />
 			{:else}
-				<textarea class="lm-compose__plain" bind:value={d.text} spellcheck="true" aria-label={t("editor.body")} placeholder={t("compose.bodyPlaceholder")}></textarea>
+				<textarea bind:this={plain} class="lm-compose__plain" bind:value={d.text} spellcheck="true" aria-label={t("editor.body")} placeholder={t("compose.bodyPlaceholder")}></textarea>
 			{/if}
 		</div>
 
@@ -189,6 +195,15 @@
 			<Tooltip content={t("compose.attach")}>
 				<IconButton variant="outlined" aria-label={t("compose.attach")} onclick={attach}><Paperclip size={16} /></IconButton>
 			</Tooltip>
+			{#if ai.enabled}
+				<DropdownMenu side="top" align="start">
+					{#snippet triggerChild(props)}
+						<IconButton {...props} variant="outlined" aria-label={t("ai.menu")} title={t("ai.menu")}><Sparkles size={16} /></IconButton>
+					{/snippet}
+					<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:ai-draft"))}>{t(d.mode === "reply" || d.mode === "replyAll" ? "ai.draftReply" : "ai.draftNew")}</DropdownMenuItem>
+					<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:ai-rewrite"))}>{t("ai.rewrite")}</DropdownMenuItem>
+				</DropdownMenu>
+			{/if}
 			<Button variant="ghost" loading={compose.saving} onclick={() => compose.save()}>{t("compose.saveDraft")}</Button>
 			<span class="lm-spacer"></span>
 			<DropdownMenu side="top" align="end">
@@ -226,6 +241,7 @@
 			<div class="lm-compose__drop" aria-hidden="true">{t("compose.dropFiles")}</div>
 		{/if}
 	</div>
+	<ComposeAi {editor} {plain} />
 {:else if compose.loading}
 	<div class="lm-compose__loading"><Spinner size={24} label={t("app.loading")} /></div>
 {/if}

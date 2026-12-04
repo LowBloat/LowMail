@@ -31,6 +31,7 @@
 		AlarmClock,
 		AlarmClockOff,
 		Tag,
+		Sparkles,
 	} from "@lucide/svelte";
 	import { call, isDesktop, openAttachment, saveAttachment, saveMessage } from "../../api";
 	import { app } from "../../state/app.svelte";
@@ -49,6 +50,9 @@
 	import LabelChips from "./LabelChips.svelte";
 	import SnoozeHint from "./SnoozeHint.svelte";
 	import { joinConversation } from "../../conversations";
+	import { ai } from "../../state/ai.svelte";
+	import AiSummary from "./AiSummary.svelte";
+	import { draftReplyTo } from "../../ai-commands";
 
 	let { back = false }: { back?: boolean } = $props();
 
@@ -66,6 +70,7 @@
 	);
 	const unsubscribe = $derived(m?.unsubscribeInfo ?? null);
 	let unsubscribeOpen = $state(false);
+	let summary = $state<ReturnType<typeof AiSummary> | null>(null);
 	/** The list row of the open message: its snooze mark (labels-snooze-schedule). */
 	const openRow = $derived(m ? mail.rows.get(keyOf(m.folder, m.uid)) : undefined);
 
@@ -225,6 +230,18 @@
 				<DropdownMenuItem onclick={() => ref && compose.open("forwardAttachment", ref)}>{t("action.forwardAttachment")}</DropdownMenuItem>
 			</DropdownMenu>
 			<span class="lm-spacer"></span>
+			{#if ai.enabled}
+				<DropdownMenu align="end">
+					{#snippet triggerChild(props)}
+						<button {...props} type="button" class="lm-reader__more" aria-label={t("ai.menu")} title={t("ai.menu")}><Sparkles size={16} /></button>
+					{/snippet}
+					<DropdownMenuItem onclick={() => summary?.start(false)}>{t("ai.summarize")}</DropdownMenuItem>
+					{#if thread.length > 1}
+						<DropdownMenuItem onclick={() => summary?.start(true)}>{t("ai.summarizeThread")}</DropdownMenuItem>
+					{/if}
+					<DropdownMenuItem onclick={() => ref && draftReplyTo(ref)}>{t("ai.draftReply")}</DropdownMenuItem>
+				</DropdownMenu>
+			{/if}
 			<Tooltip content={`${t("labels.apply")} (L)`}><IconButton variant="text" size="sm" aria-label={t("labels.apply")} onclick={() => window.dispatchEvent(new CustomEvent("lm:labels"))}><Tag size={16} /></IconButton></Tooltip>
 			{#if inFolder?.role === "snoozed"}
 				<Tooltip content={t("snooze.unsnooze")}><IconButton variant="text" size="sm" aria-label={t("snooze.unsnooze")} onclick={() => mail.unsnooze()}><AlarmClockOff size={16} /></IconButton></Tooltip>
@@ -385,6 +402,8 @@
 					</tbody>
 				</table>
 			{/if}
+
+			<AiSummary bind:this={summary} target={ref} />
 
 			{#if thread.length > 1}
 				<section class="lm-thread" aria-label={t("thread.title")}>
