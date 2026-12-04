@@ -504,6 +504,13 @@
 		color: var(--ca-text-secondary);
 		font-weight: 500;
 	}
+	/* Compact rows: the count follows the names, not the date ("4 seg." read as seconds). */
+	.lm-row__line .lm-row__from:has(+ .lm-row__count) {
+		flex: 0 1 auto;
+	}
+	.lm-row__line .lm-row__count {
+		margin-right: auto;
+	}
 	.lm-row--inside .lm-row__from {
 		padding-left: var(--ca-space-4);
 	}

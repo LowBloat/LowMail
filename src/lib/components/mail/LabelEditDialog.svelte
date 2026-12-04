@@ -14,7 +14,7 @@
 
 	const editing = $derived(labels.editing);
 	const isNew = $derived(!editing?.id);
-	const swatches = $derived(LABEL_COLORS.map((c) => ({ value: c, label: t(`labels.color.${c}`) })));
+	const swatches = $derived(LABEL_COLORS.map((c) => ({ value: c, label: t(`labels.color.${c}`), color: `var(--lm-label-${c})` })));
 
 	$effect(() => {
 		if (editing) {
