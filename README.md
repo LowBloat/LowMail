@@ -52,6 +52,7 @@ Every [release](https://github.com/LowBloat/LowMail/releases/latest) has:
 
 - **Mail**: folder tree with unread counters and quota, three layouts (reading pane right, below or full screen), a virtual list that scrolls through tens of thousands of messages, multiple selection, drag and drop to folders, flags, read/unread, move and copy, archive, spam/not spam (`$Junk`), delete to Trash, empty folder, keyboard shortcuts (`?` lists them).
 - **Search**: sender, recipients, subject, body or everything; unread, flagged, answered; date range; in the folder or **in every folder**; server-side sorting (IMAP SORT) by date, arrival, sender, recipient, subject or size.
+- **Local copy and offline** (on by default in the apps, `LOWMAIL_CACHE` on the web): lists and searches answer at once from a local copy with a full-text index, then follow the server, which is synchronized incrementally (IMAP CONDSTORE/QRESYNC when offered); in the apps, mail already seen stays readable and searchable without a connection (changes wait for the connection to come back). Size limit and clearing in Settings › General.
 - **Reading**: HTML sanitized on the server and shown in a sandboxed frame with its own Content-Security-Policy; **remote images blocked** until allowed (once, or always for a sender); inline images; attachments to preview, open or save; read-receipt requests; **one-click unsubscribe** (RFC 8058: LowMail sends the request itself, or the unsubscribe e-mail through your account, after you confirm, and remembers the lists you left); all headers, raw source, `.eml` download, print.
 - **Trust signals**: an SPF / DKIM / DMARC badge from your server's `Authentication-Results`, with a warning when the sender could not be confirmed; warnings for display names that show another address and for lookalike domains of people you know (homographs, `examp1e.com`); a note when replies go to another domain; links whose text shows one site but open another are marked and ask before opening; tracking pixels are counted and stay blocked even when images are shown.
 - **Search operators** typed in the search box, with autocomplete: `from:` `to:` `cc:` `subject:` `body:` `has:attachment` `is:unread|read|flagged|unflagged|answered|unanswered` `before:` `after:` `on:` (YYYY-MM-DD or dd/mm/yyyy) `older_than:`/`newer_than:` (7d, 2w, 3m, 1y) `larger:`/`smaller:` (10k, 5M) `in:<folder>`/`in:all` `label:<name>`, `"quoted phrases"`, `-negation`, `OR` and parentheses. The filter panel and the text stay in sync. **Saved searches** appear under the folders.
@@ -120,6 +121,7 @@ docker compose run --rm -it lowmail check user@example.com --send-to user@exampl
 | `LOWMAIL_PRODUCT_NAME` | `LowMail` | Name on the sign-in page and in the title. |
 | `LOWMAIL_PUSH` | `true` | Notifications with the tab closed (Web Push). Needs HTTPS (or `localhost`) and outgoing HTTPS to the browsers' push services. |
 | `LOWMAIL_PUSH_CONTACT` | `postmaster@` + `LOWMAIL_DOMAIN` | `mailto:` or `https:` contact sent to push services (VAPID `sub`). |
+| `LOWMAIL_CACHE` | `off` | A local copy of each user's mail for instant lists and search: `on` (kept in `<data dir>/cache` between sessions) or `session` (deleted at sign-out and when the session ends). See Security. |
 | `LOWMAIL_LOG` | `info` | Log level (`debug` for protocol problems). |
 
 ### Security
@@ -129,6 +131,7 @@ docker compose run --rm -it lowmail check user@example.com --send-to user@exampl
 - Failed sign-ins are rate limited per address and per IP.
 - Message HTML is cleaned with [ammonia](https://crates.io/crates/ammonia) (no scripts, forms, event handlers or remote styles) and then shown in a sandboxed frame without script permission and with a Content-Security-Policy that blocks remote content unless the reader allows it.
 - Web Push only sends while the user has a session (the server needs the password to watch the inbox): closing the tab keeps them coming until the session expires (`LOWMAIL_SESSION_MINUTES` after the last activity); signing out stops them on that browser. Pushes are encrypted for the browser (RFC 8291) and signed with a VAPID key the server creates in `lowmail.db`; subscriptions only reach public HTTPS push services.
+- With `LOWMAIL_CACHE` off (the default) no mail is written to the server's disk. With it on, message summaries, the messages users opened and an index of their text are stored unencrypted in the data folder: protect it like the mail server's own storage, or use `session` so copies only exist while users are signed in. Users can turn their copy off or clear it.
 - Downloads are served as attachments with `nosniff` and a sandbox policy; previews are limited to images, PDF, text, audio and video.
 
 ## Desktop and Android apps
