@@ -162,6 +162,8 @@ pub struct MailClient {
     threads: Mutex<ThreadCache>,
     /// Use the server's `THREAD=REFERENCES` when offered (engine tests turn it off).
     server_threads: AtomicBool,
+    /// The optional AI assistant's policy and running requests (`ai`).
+    ai: crate::ai::Assistant,
 }
 
 impl MailClient {
@@ -212,6 +214,7 @@ impl MailClient {
                 stop_timers: Mutex::new(None),
                 threads: Mutex::new(ThreadCache::default()),
                 server_threads: AtomicBool::new(true),
+                ai: crate::ai::Assistant::default(),
             }
         });
         client.start_timers();
@@ -249,6 +252,11 @@ impl MailClient {
         }
     }
 
+    /// The AI assistant: the shell sets what it allows with `set_policy`.
+    pub fn ai(&self) -> &crate::ai::Assistant {
+        &self.ai
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<MailEvent> {
         self.events.subscribe()
     }
@@ -275,6 +283,7 @@ impl MailClient {
         if let Some(tx) = self.stop_timers.lock().take() {
             let _ = tx.send(true);
         }
+        self.ai.close();
         self.outbox.close().await;
         if let Some(tx) = self.stop_watch.lock().take() {
             let _ = tx.send(true);

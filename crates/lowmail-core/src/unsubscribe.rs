@@ -364,9 +364,9 @@ async fn allowed_addresses(
 
 /// Resolves names for the HTTP client, keeping only the addresses the
 /// guard allows, so redirects and DNS answers that change between checks
-/// cannot lead to a private address.
-struct GuardedResolver {
-    allow_private: bool,
+/// cannot lead to a private address. Also used by the AI assistant (`ai`).
+pub(crate) struct GuardedResolver {
+    pub(crate) allow_private: bool,
 }
 
 impl Resolve for GuardedResolver {
