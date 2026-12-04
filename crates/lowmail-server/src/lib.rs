@@ -76,6 +76,15 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
         "LowMail {} listening on http://{listen}",
         env!("CARGO_PKG_VERSION")
     );
+    match config.mail_cache {
+        // Copies of sessions a crash or a restart cut short go too.
+        config::MailCacheMode::Session => {
+            let _ = std::fs::remove_dir_all(config.cache_dir());
+            tracing::info!("mail cache on for each session, wiped at sign-out");
+        }
+        config::MailCacheMode::On => tracing::info!("mail cache on: copies of mail are kept in {}", config.cache_dir().display()),
+        config::MailCacheMode::Off => {}
+    }
     if !assets::available() {
         tracing::warn!("the web interface is missing: run `bun run build` before building the server");
     }

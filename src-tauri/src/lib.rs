@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use lowmail_core::cache::CachePolicy;
 use lowmail_core::model::{AccountConfig, Upload};
 use lowmail_core::service::{AccountInfo, MailClient};
 use lowmail_core::store::Store;
@@ -40,9 +41,18 @@ pub struct AppState {
     /// Set once the held messages were sent on the way out; quitting waits
     /// for it, however many times it is asked.
     exit_flush: tokio::sync::OnceCell<()>,
+    /// Folder of the accounts' local copies of their mail (`cache.rs`).
+    cache_dir: std::path::PathBuf,
 }
 
 impl AppState {
+    /// The app keeps a copy of the mail unless the user turns it off. An
+    /// account whose stored password signed in before may open from it
+    /// while the server cannot be reached.
+    fn cache_policy(&self, typed_password: bool) -> CachePolicy {
+        CachePolicy { dir: Some(self.cache_dir.clone()), default_on: true, wipe_on_close: false, offline_start: !typed_password }
+    }
+
     fn account(&self, id: &str) -> Result<AccountConfig> {
         self.store.accounts()?.into_iter().find(|a| a.id == id).ok_or_else(|| Error::not_found("Account not found."))
     }
@@ -69,7 +79,9 @@ impl AppState {
             Some(p) => p,
             None => return Err(Error::new(ErrorKind::Auth, "password-required")),
         };
-        let client = MailClient::connect(account, password.clone(), self.store.clone(), id.to_string(), POOL_SIZE).await?;
+        let policy = self.cache_policy(typed);
+        let client =
+            MailClient::connect_with(account, password.clone(), self.store.clone(), id.to_string(), POOL_SIZE, Some(policy)).await?;
         if typed {
             let _ = secrets::remember(id, &password);
         }
@@ -160,6 +172,7 @@ async fn account_save(state: State<'_, AppState>, mut account: AccountConfig, pa
 async fn account_delete(state: State<'_, AppState>, id: String) -> Result<()> {
     state.drop_client(&id).await;
     secrets::forget(&id);
+    lowmail_core::cache::remove_files(&state.cache_dir, &id);
     state.store.delete_account(&id)
 }
 
@@ -343,6 +356,7 @@ pub fn run() {
                 outbox_closed: AtomicBool::new(false),
                 exiting: AtomicBool::new(false),
                 exit_flush: tokio::sync::OnceCell::new(),
+                cache_dir: dir.join("cache"),
             });
             #[cfg(desktop)]
             tray::setup(app.handle())?;

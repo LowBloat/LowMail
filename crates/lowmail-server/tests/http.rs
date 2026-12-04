@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use lowmail_core::model::Security;
 use lowmail_server::app::AppState;
-use lowmail_server::config::{Config, ServerTemplate};
+use lowmail_server::config::{Config, MailCacheMode, ServerTemplate};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -43,6 +43,7 @@ async fn start() -> Env {
         smtp_auth: true,
         web_push: true,
         push_contact: None,
+        mail_cache: MailCacheMode::Off,
     };
     let (router, state) = lowmail_server::build(config).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
