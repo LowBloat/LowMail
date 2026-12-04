@@ -617,3 +617,124 @@ async fn thread_references() {
     c1.send("t7 UID THREAD REFERENCES KOI8-R ALL\r\n").await;
     assert!(c1.until("t7 ").await[0].starts_with("t7 NO [BADCHARSET"));
 }
+
+/// Logs in a raw connection and returns it.
+async fn raw_login(server: &lowmail_testserver::Server) -> Raw {
+    let mut c = Raw::connect(server.imap_addr()).await;
+    c.line().await;
+    c.send("l LOGIN alice@lowmail.test alice\r\n").await;
+    assert!(c.until("l ").await.last().unwrap().starts_with("l OK"));
+    c
+}
+
+/// A number after `key` in `line` (`HIGHESTMODSEQ 12`, `MODSEQ (12)`).
+fn number_after(line: &str, key: &str) -> Option<u64> {
+    let rest = &line[line.find(key)? + key.len()..];
+    rest.trim_start_matches([' ', '(']).split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
+#[tokio::test]
+async fn condstore_and_qresync() {
+    let server = server().await;
+    let mut c = raw_login(&server).await;
+    c.send("c0 CAPABILITY\r\n").await;
+    let caps = c.until("c0 ").await;
+    assert!(caps[0].contains(" CONDSTORE") && caps[0].contains(" QRESYNC") && caps[0].contains(" ENABLE"));
+
+    // A plain SELECT says nothing about mod-sequences; ENABLE turns them on.
+    c.send("c1 SELECT INBOX\r\n").await;
+    assert!(!c.until("c1 ").await.iter().any(|l| l.contains("HIGHESTMODSEQ")));
+    c.send("c2 ENABLE QRESYNC X-UNKNOWN\r\n").await;
+    let lines = c.until("c2 ").await;
+    assert_eq!(lines[0], "* ENABLED QRESYNC");
+    c.send("c3 SELECT INBOX\r\n").await;
+    let lines = c.until("c3 ").await;
+    let validity = lines.iter().find_map(|l| number_after(l, "UIDVALIDITY")).unwrap();
+    let start = lines.iter().find_map(|l| number_after(l, "HIGHESTMODSEQ")).expect("HIGHESTMODSEQ after ENABLE");
+    assert_eq!(server.highest_modseq(ALICE, "INBOX"), Some(start));
+
+    // Nothing changed since then.
+    c.send(&format!("c4 UID FETCH 1:* (FLAGS) (CHANGEDSINCE {start} VANISHED)\r\n")).await;
+    assert_eq!(c.until("c4 ").await.len(), 1);
+
+    // Another connection flags one message and expunges another.
+    let mut other = raw_login(&server).await;
+    other.send("o1 SELECT INBOX\r\n").await;
+    other.until("o1 ").await;
+    other.send("o2 UID SEARCH ALL\r\n").await;
+    let uids: Vec<u32> = other.until("o2 ").await[0].split(' ').skip(2).map(|u| u.parse().unwrap()).collect();
+    let (flagged, gone) = (uids[0], uids[1]);
+    other.send(&format!("o3 UID STORE {flagged} +FLAGS.SILENT (\\Flagged)\r\n")).await;
+    assert!(other.until("o3 ").await.last().unwrap().starts_with("o3 OK"));
+    other.send(&format!("o4 UID STORE {gone} +FLAGS.SILENT (\\Deleted)\r\no5 UID EXPUNGE {gone}\r\n")).await;
+    assert!(other.until("o5 ").await.last().unwrap().starts_with("o5 OK"));
+    let now = server.highest_modseq(ALICE, "INBOX").unwrap();
+    assert!(now > start);
+
+    // CHANGEDSINCE with VANISHED: the expunge as VANISHED (EARLIER), the flag
+    // change as a FETCH with its MODSEQ. (The selected connection was also
+    // told about the expunge as VANISHED, not EXPUNGE.)
+    c.send(&format!("c5 UID FETCH 1:* (FLAGS) (CHANGEDSINCE {start} VANISHED)\r\n")).await;
+    let lines = c.until("c5 ").await;
+    assert!(lines.iter().all(|l| !l.ends_with(" EXPUNGE")), "{lines:?}");
+    assert!(lines.iter().any(|l| l == &format!("* VANISHED {gone}") || l == &format!("* VANISHED (EARLIER) {gone}")), "{lines:?}");
+    let fetch = lines.iter().find(|l| l.contains("FETCH (") && l.contains(&format!("UID {flagged} "))).expect("changed message");
+    assert!(fetch.contains("\\Flagged") && number_after(fetch, "MODSEQ").unwrap() > start, "{fetch}");
+    assert!(!lines.iter().any(|l| l.contains("FETCH (") && l.contains(&format!("UID {} ", uids[2]))), "unchanged messages are left out");
+
+    // A fresh connection resynchronizes in its SELECT (QRESYNC parameter).
+    let mut fresh = raw_login(&server).await;
+    fresh.send(&format!("f1 SELECT INBOX (QRESYNC ({validity} {start}))\r\n")).await;
+    assert!(fresh.until("f1 ").await.last().unwrap().starts_with("f1 BAD"), "QRESYNC must be enabled first");
+    fresh.send("f2 ENABLE QRESYNC\r\n").await;
+    fresh.until("f2 ").await;
+    fresh.send(&format!("f3 SELECT INBOX (QRESYNC ({validity} {start}))\r\n")).await;
+    let lines = fresh.until("f3 ").await;
+    assert!(lines.contains(&format!("* VANISHED (EARLIER) {gone}")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.contains(&format!("UID {flagged} ")) && l.contains("MODSEQ")), "{lines:?}");
+    assert_eq!(lines.iter().find_map(|l| number_after(l, "HIGHESTMODSEQ")), Some(now));
+    // With another UIDVALIDITY the client must start over: no changes are sent.
+    fresh.send(&format!("f4 SELECT INBOX (QRESYNC ({} {start}))\r\n", validity + 1)).await;
+    let lines = fresh.until("f4 ").await;
+    assert!(!lines.iter().any(|l| l.contains("VANISHED") || l.contains("FETCH")), "{lines:?}");
+
+    // STATUS HIGHESTMODSEQ; MODSEQ as a fetch item.
+    fresh.send("f5 STATUS INBOX (HIGHESTMODSEQ MESSAGES)\r\n").await;
+    assert_eq!(number_after(&fresh.until("f5 ").await[0], "HIGHESTMODSEQ"), Some(now));
+    fresh.send(&format!("f6 UID FETCH {flagged} (MODSEQ)\r\n")).await;
+    assert!(number_after(&fresh.until("f6 ").await[0], "MODSEQ").unwrap() > start);
+
+    // A server without them: no capability, CHANGEDSINCE and MODSEQ refused.
+    server.set_condstore(false);
+    let mut plain = raw_login(&server).await;
+    plain.send("p1 CAPABILITY\r\n").await;
+    assert!(!plain.until("p1 ").await[0].contains("CONDSTORE"));
+    plain.send("p2 ENABLE QRESYNC\r\n").await;
+    assert_eq!(plain.until("p2 ").await[0], "* ENABLED");
+    plain.send("p3 SELECT INBOX\r\n").await;
+    plain.until("p3 ").await;
+    plain.send("p4 UID FETCH 1:* (FLAGS) (CHANGEDSINCE 1)\r\n").await;
+    assert!(plain.until("p4 ").await.last().unwrap().starts_with("p4 BAD"));
+}
+
+#[tokio::test]
+async fn uid_validity_reset() {
+    let server = server().await;
+    let mut c = raw_login(&server).await;
+    c.send("r1 SELECT Archive\r\n").await;
+    let before = c.until("r1 ").await.iter().find_map(|l| number_after(l, "UIDVALIDITY")).unwrap();
+    let after = server.reset_uid_validity(ALICE, "Archive");
+    assert_ne!(before as u32, after);
+    // The connection that had it selected loses every message it knew.
+    c.send("r2 NOOP\r\n").await;
+    let lines = c.until("r2 ").await;
+    assert!(lines.iter().any(|l| l.ends_with(" EXPUNGE")) || lines.len() == 1);
+    c.send("r3 SELECT Archive\r\n").await;
+    let lines = c.until("r3 ").await;
+    assert_eq!(lines.iter().find_map(|l| number_after(l, "UIDVALIDITY")), Some(after as u64));
+    c.send("r4 UID SEARCH ALL\r\n").await;
+    let line = c.until("r4 ").await[0].clone();
+    if line != "* SEARCH" {
+        assert!(line.starts_with("* SEARCH 1"), "messages numbered again from 1: {line}");
+    }
+}

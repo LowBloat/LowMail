@@ -133,9 +133,15 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
                 /// Grouped by conversation (the page carries `threads`).
                 #[serde(default)]
                 group: bool,
+                /// From the local copy alone, at once: the page, or `null`
+                /// when the folder is not kept (see `cache.rs`).
+                #[serde(default)]
+                cached: bool,
             }
             let a: A = params(p)?;
-            if a.group {
+            if a.cached {
+                ok(client.list_cached(&a.folder, a.offset, a.limit, &a.sort, &a.filter, a.group))
+            } else if a.group {
                 ok(client.list_conversations(&a.folder, a.offset, a.limit, &a.sort, &a.filter).await?)
             } else {
                 ok(client.list(&a.folder, a.offset, a.limit, &a.sort, &a.filter).await?)
@@ -152,8 +158,25 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
                 /// Grouped by conversation: `{ items, threads }` instead of the list.
                 #[serde(default)]
                 group: bool,
+                /// From the local copy's index alone, at once (`null`
+                /// without a copy).
+                #[serde(default)]
+                cached: bool,
             }
             let a: A = params(p)?;
+            if a.cached {
+                if let Some(q) = &a.filter.query {
+                    crate::imap::validate_query(q)?;
+                }
+                let found = client.search_copy(&a.filter, 300);
+                return match found {
+                    Some(items) if a.group => {
+                        let threads = crate::threads::group_summaries(&items);
+                        ok(GroupedResults { items, threads })
+                    }
+                    other => ok(other),
+                };
+            }
             if a.group { ok(client.search_all_conversations(&a.filter).await?) } else { ok(client.search_all(&a.filter).await?) }
         }
         "messages.get" => {
@@ -587,6 +610,21 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
             store.set_value(&owner, "settings", &a.settings)?;
             ok(())
         }
+        // The local copy of the mail (`cache.rs`).
+        "cache.status" => ok(client.cache_status()),
+        "cache.configure" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct A {
+                #[serde(default)]
+                enabled: Option<bool>,
+                #[serde(default)]
+                max_mb: Option<u32>,
+            }
+            let a: A = params(p)?;
+            ok(client.configure_cache(a.enabled, a.max_mb)?)
+        }
+        "cache.clear" => ok(client.clear_cache()?),
         "searches.list" => ok(store.saved_searches(&owner)?),
         "searches.save" => {
             #[derive(Deserialize)]

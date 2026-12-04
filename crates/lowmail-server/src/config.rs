@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
+use lowmail_core::cache::CachePolicy;
 use lowmail_core::model::{AccountConfig, Endpoint, Security};
 
 #[derive(Debug, Clone)]
@@ -43,6 +44,18 @@ pub struct Config {
     /// Who push services may contact about this server (VAPID `sub`):
     /// `mailto:` or `https:`.
     pub push_contact: Option<String>,
+    /// A local copy of each user's mail on this server's disk
+    /// (`LOWMAIL_CACHE`): faster lists and search, but mail at rest here.
+    pub mail_cache: MailCacheMode,
+}
+
+/// `LOWMAIL_CACHE`: `off` (default), `on` (kept between sessions) or
+/// `session` (wiped at sign-out, when the session ends, and at start).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MailCacheMode {
+    Off,
+    On,
+    Session,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -160,6 +173,28 @@ impl Config {
             smtp_auth: flag("SMTP_AUTH").unwrap_or(true),
             web_push: flag("PUSH").unwrap_or(true),
             push_contact: env("PUSH_CONTACT"),
+            mail_cache: match env("CACHE").as_deref().map(str::to_ascii_lowercase).as_deref() {
+                None | Some("off" | "0" | "false" | "no") => MailCacheMode::Off,
+                Some("on" | "1" | "true" | "yes") => MailCacheMode::On,
+                Some("session") => MailCacheMode::Session,
+                Some(other) => bail!("LOWMAIL_CACHE must be off, on or session, not {other}"),
+            },
+        })
+    }
+
+    /// Where the users' mail caches are kept.
+    pub fn cache_dir(&self) -> PathBuf {
+        self.data_dir.join("cache")
+    }
+
+    /// What a signed-in user's client may keep (`None`: no cache).
+    pub fn cache_policy(&self) -> Option<CachePolicy> {
+        (self.mail_cache != MailCacheMode::Off).then(|| CachePolicy {
+            dir: Some(self.cache_dir()),
+            default_on: true,
+            wipe_on_close: self.mail_cache == MailCacheMode::Session,
+            // Signing in is the password check: never without the server.
+            offline_start: false,
         })
     }
 

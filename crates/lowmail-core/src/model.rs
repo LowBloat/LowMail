@@ -68,7 +68,7 @@ pub enum FolderRole {
     Snoozed,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Folder {
     /// Name on the server (modified UTF-7); the folder's identity.
@@ -128,7 +128,7 @@ pub enum Priority {
 }
 
 /// One row of the message list.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageSummary {
     pub uid: u32,
@@ -149,7 +149,7 @@ pub struct MessageSummary {
     pub references: Vec<String>,
     pub list_unsubscribe: bool,
     /// Snoozed until a time, or back from snooze (filled from the store).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub snooze: Option<SnoozeMark>,
 }
 
@@ -388,6 +388,13 @@ pub struct MessagePage {
     /// `uids` is these lists one after another.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub threads: Option<Vec<Vec<u32>>>,
+    /// Built from the local cache (`cache.rs`), not from the server: what
+    /// was saved last time, shown while the server's answer comes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cached: bool,
+    /// The server could not be reached: the page is the saved mail.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub offline: bool,
 }
 
 /// Search results of every folder grouped by conversation: indexes into

@@ -223,7 +223,16 @@ async fn login(
         return Err(Error::invalid("Enter your password.").into());
     }
     let account = state.config.account_for(&email);
-    let client = match MailClient::connect(account, body.password, state.store.clone(), email.clone(), state.config.pool_size).await {
+    let client = match MailClient::connect_with(
+        account,
+        body.password,
+        state.store.clone(),
+        email.clone(),
+        state.config.pool_size,
+        state.config.cache_policy(),
+    )
+    .await
+    {
         Ok(c) => c,
         Err(e) => {
             if e.kind == ErrorKind::Auth {

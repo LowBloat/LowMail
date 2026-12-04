@@ -2,6 +2,7 @@
 //! data, shared by the desktop app and the web server.
 
 pub mod ai;
+pub mod cache;
 pub mod calendar;
 pub mod compose;
 pub mod discover;

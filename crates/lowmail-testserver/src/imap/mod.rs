@@ -18,6 +18,12 @@ use crate::store::Store;
 pub(crate) const CAPABILITIES: &str = "IMAP4rev1 LITERAL+ SASL-IR AUTH=PLAIN IDLE UIDPLUS MOVE \
      SPECIAL-USE SORT THREAD=REFERENCES QUOTA ID NAMESPACE UNSELECT CHILDREN";
 
+/// The capabilities a connection announces: [`CAPABILITIES`], plus
+/// CONDSTORE and QRESYNC (RFC 7162) with ENABLE (RFC 5161) when offered.
+pub(crate) fn capabilities(condstore: bool) -> String {
+    if condstore { format!("{CAPABILITIES} ENABLE CONDSTORE QRESYNC") } else { CAPABILITIES.to_string() }
+}
+
 /// Serves one IMAP connection until logout or disconnect.
 pub(crate) async fn handle(stream: TcpStream, store: Arc<Store>) {
     session::Connection::new(stream, store).run().await;

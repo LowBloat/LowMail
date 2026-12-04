@@ -21,7 +21,6 @@ const MAX_BACKOFF: Duration = Duration::from_secs(120);
 
 pub async fn run(client: Weak<MailClient>, mut stop: watch::Receiver<bool>) {
     let mut backoff = Duration::from_secs(5);
-    let mut online = true;
     let mut counts: HashMap<String, (u32, u32)> = HashMap::new();
     loop {
         if *stop.borrow() {
@@ -32,9 +31,10 @@ pub async fn run(client: Weak<MailClient>, mut stop: watch::Receiver<bool>) {
         drop(c);
         match Conn::open(&account, &password).await {
             Ok(conn) => {
-                if !online {
-                    emit(&client, MailEvent::Connection { online: true });
-                    online = true;
+                // The account's reachability (it also answers from the local
+                // cache while the server cannot be reached).
+                if let Some(c) = client.upgrade() {
+                    c.set_reachable(true);
                 }
                 backoff = Duration::from_secs(5);
                 match watch_inbox(conn, &client, &mut stop, &mut counts).await {
@@ -44,9 +44,8 @@ pub async fn run(client: Weak<MailClient>, mut stop: watch::Receiver<bool>) {
             }
             Err(e) => {
                 tracing::debug!("inbox watch could not connect: {e}");
-                if online {
-                    emit(&client, MailEvent::Connection { online: false });
-                    online = false;
+                if let Some(c) = client.upgrade() {
+                    c.set_reachable(false);
                 }
                 tokio::select! {
                     _ = tokio::time::sleep(backoff) => {}
@@ -90,7 +89,7 @@ async fn watch_inbox(
             conn.session.noop().await?;
             false
         } else if conn.caps.has("IDLE") {
-            let Conn { session, caps, selected, last_used, verdicts } = conn;
+            let Conn { session, caps, selected, last_used, verdicts, condstore, qresync } = conn;
             let mut handle = session.idle();
             handle.init().await?;
             let outcome = {
@@ -101,7 +100,7 @@ async fn watch_inbox(
                 }
             };
             let session = handle.done().await?;
-            conn = Conn { session, caps, selected, last_used, verdicts };
+            conn = Conn { session, caps, selected, last_used, verdicts, condstore, qresync };
             match outcome {
                 None => {
                     conn.logout().await;

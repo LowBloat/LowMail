@@ -193,6 +193,36 @@ impl Server {
         self.store.lock().keywords_locked = locked;
     }
 
+    /// Offers CONDSTORE and QRESYNC (RFC 7162), the default, or behaves as a
+    /// server without them, for connections opened afterwards.
+    pub fn set_condstore(&self, offered: bool) {
+        self.store.lock().condstore = offered;
+    }
+
+    /// Gives `mailbox` of `user` a new UIDVALIDITY and numbers its messages
+    /// again from 1, as a server that rebuilt its index does. Returns the
+    /// new UIDVALIDITY.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the mailbox does not exist.
+    pub fn reset_uid_validity(&self, user: &str, mailbox: &str) -> u32 {
+        let validity = {
+            let mut inner = self.store.lock();
+            let validity = inner.new_uid_validity();
+            let name = store::normalize_mailbox(mailbox);
+            inner.mailbox_mut(user, &name).expect("mailbox exists").renumber(validity);
+            validity
+        };
+        self.store.notify();
+        validity
+    }
+
+    /// The highest mod-sequence of `mailbox` of `user` (RFC 7162).
+    pub fn highest_modseq(&self, user: &str, mailbox: &str) -> Option<u64> {
+        self.store.lock().mailbox(user, &store::normalize_mailbox(mailbox)).map(|m| m.highest_modseq)
+    }
+
     /// Messages accepted over SMTP for non-local recipients, oldest first.
     pub fn outbound(&self) -> Vec<OutboundMail> {
         self.store.lock().outbound.clone()

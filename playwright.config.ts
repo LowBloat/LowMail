@@ -66,6 +66,8 @@ export default defineConfig({
 			LOWMAIL_LOG: "warn",
 			// e2e/ai.spec.ts points the AI assistant at a stub provider on this machine.
 			LOWMAIL_AI_PRIVATE_URLS: "1",
+			// The local copy of the mail and its index, per session (e2e/cache.spec.ts).
+			LOWMAIL_CACHE: "session",
 		},
 	},
 });

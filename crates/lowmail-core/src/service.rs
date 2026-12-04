@@ -10,6 +10,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
 
+use crate::cache::{CachePolicy, MailCache};
 use crate::compose::{self, DraftMeta, QuoteStyle, ResolvedAttachment};
 use crate::error::{Error, ErrorKind, Result};
 use crate::followup::FollowUps;
@@ -62,6 +63,8 @@ pub(crate) use with_conn;
 
 // Labels, snooze and scheduled sending (they use `with_conn!` above).
 mod labeling;
+// The local copy of the mail and offline answers.
+mod sync;
 mod timers;
 
 /// Raw messages kept in memory so switching between them is instant.
@@ -167,6 +170,17 @@ pub struct MailClient {
     server_threads: AtomicBool,
     /// The optional AI assistant's policy and running requests (`ai`).
     ai: crate::ai::Assistant,
+    /// The local copy of the mail (`cache.rs`, `service/sync.rs`), when
+    /// the shell allows it and the user keeps it on.
+    local: Mutex<Option<Arc<MailCache>>>,
+    /// What the shell allows; `None`: no copy at all.
+    cache_policy: Option<CachePolicy>,
+    /// Rows of the copy are written from the server one request at a time.
+    sync_lock: tokio::sync::Mutex<()>,
+    /// The server could not be reached the last time it was asked.
+    offline: AtomicBool,
+    /// Until when requests answer from the copy without trying the server.
+    offline_until: Mutex<Option<Instant>>,
 }
 
 impl MailClient {
@@ -178,8 +192,45 @@ impl MailClient {
         owner: String,
         pool_size: usize,
     ) -> Result<Arc<MailClient>> {
+        Self::connect_with(account, password, store, owner, pool_size, None).await
+    }
+
+    /// [`MailClient::connect`] with a local copy of the mail as `cache`
+    /// allows. With `offline_start`, an account whose server cannot be
+    /// reached opens from the copy (when it has one).
+    pub async fn connect_with(
+        account: AccountConfig,
+        password: String,
+        store: Arc<Store>,
+        owner: String,
+        pool_size: usize,
+        cache: Option<CachePolicy>,
+    ) -> Result<Arc<MailClient>> {
         let pool = Pool::new(account, password, pool_size);
-        drop(pool.get().await?);
+        // Connections enable mod-sequences from the first one on; the copy
+        // itself is only opened once the password was accepted (or, offline,
+        // for an account allowed to open without it), so no file is made
+        // for a name typed at a failed sign-in.
+        let wanted = cache.as_ref().is_some_and(|policy| sync::wanted(&store, &owner, policy));
+        pool.set_modseq(wanted);
+        let mut offline = false;
+        let mut local = None;
+        match pool.get().await {
+            Ok(_) => local = cache.as_ref().filter(|_| wanted).and_then(|policy| sync::open_local(&store, &owner, policy)),
+            Err(e) => {
+                if e.kind == ErrorKind::Network
+                    && let Some(policy) = cache.as_ref().filter(|p| p.offline_start && wanted)
+                    && policy.dir.as_ref().is_some_and(|dir| crate::cache::file_for(dir, &owner).exists())
+                {
+                    local = sync::open_local(&store, &owner, policy).filter(|l| sync::has_folders(l));
+                }
+                if local.is_none() {
+                    return Err(e);
+                }
+                offline = true;
+            }
+        }
+        pool.set_modseq(local.is_some());
         let (events, _) = broadcast::channel(64);
         let client = Arc::new_cyclic(|me: &Weak<MailClient>| {
             let held = me.clone();
@@ -230,6 +281,11 @@ impl MailClient {
                 threads: Mutex::new(ThreadCache::default()),
                 server_threads: AtomicBool::new(true),
                 ai: crate::ai::Assistant::default(),
+                local: Mutex::new(local),
+                cache_policy: cache,
+                sync_lock: tokio::sync::Mutex::new(()),
+                offline: AtomicBool::new(offline),
+                offline_until: Mutex::new(offline.then(|| Instant::now() + sync::OFFLINE_FOR)),
             }
         });
         client.start_timers();
@@ -308,12 +364,21 @@ impl MailClient {
             let _ = tx.send(true);
         }
         self.pool.close().await;
+        // A web session's copy must not outlive it.
+        if self.cache_policy.as_ref().is_some_and(|p| p.wipe_on_close) {
+            self.drop_copy();
+        }
     }
 
     // ---- folders -------------------------------------------------------
 
     pub async fn folders(&self, counts: bool) -> Result<Vec<Folder>> {
-        let list = with_conn!(self.pool, true, |conn| conn.list_folders(counts).await)?;
+        let server = async {
+            let list = with_conn!(self.pool, true, |conn| conn.list_folders(counts).await)?;
+            self.save_folders(&list);
+            Ok(list)
+        };
+        let list = self.or_copy(server, || self.saved_folders()).await?;
         let folders = list.folders.clone();
         *self.folders.lock() = Some(list);
         Ok(folders)
@@ -397,6 +462,7 @@ impl MailClient {
         with_conn!(self.pool, false, |conn| conn.rename_folder(&from, &to).await)?;
         *self.folders.lock() = None;
         self.cache.lock().forget_folder(path);
+        self.copy_forget(path, Some(&list));
         Ok(target)
     }
 
@@ -420,6 +486,7 @@ impl MailClient {
         })?;
         *self.folders.lock() = None;
         self.cache.lock().forget_folder(path);
+        self.copy_forget(path, Some(&list));
         Ok(())
     }
 
@@ -435,6 +502,7 @@ impl MailClient {
             conn.delete_all().await
         })?;
         self.cache.lock().forget_folder(path);
+        self.copy_forget(path, None);
         self.emit(MailEvent::FolderChanged { folder: path.to_string() });
         Ok(())
     }
@@ -457,33 +525,55 @@ impl MailClient {
         let limit = limit.clamp(1, 500);
         // Messages back from snooze go on top of a newest-first list until read.
         let back = self.back_from_snooze(folder, sort);
-        let mut page = with_conn!(self.pool, true, |conn| {
-            let sel = conn.select(folder).await?;
-            let mut uids = conn.sorted_uids(sort, filter).await?;
-            if !back.is_empty() {
-                let present: Vec<u32> = uids.iter().filter(|u| back.contains(u)).copied().collect();
-                if !present.is_empty() {
-                    let unread: std::collections::HashSet<u32> =
-                        conn.fetch_summaries(folder, &present).await?.into_iter().filter(|s| !s.flags.seen).map(|s| s.uid).collect();
-                    let (mut top, rest): (Vec<u32>, Vec<u32>) = uids.into_iter().partition(|u| unread.contains(u));
-                    top.extend(rest);
-                    uids = top;
+        let local = self.local();
+        let server = async {
+            let _sync = self.sync_guard(&local).await;
+            with_conn!(self.pool, true, |conn| {
+                let (sel, current) = self.open_folder(conn, local.as_deref(), folder).await?;
+                let mut uids = conn.sorted_uids(sort, filter).await?;
+                if let Some(l) = local.as_deref().filter(|_| filter.is_empty()) {
+                    // Every message of the folder: the copy forgets the others.
+                    sync::keep(l.retain(folder, sel.uid_validity, &uids));
                 }
-            }
-            let page: Vec<u32> = uids.iter().skip(offset as usize).take(limit as usize).copied().collect();
-            let items = conn.fetch_summaries(folder, &page).await?;
-            Ok(MessagePage {
-                folder: folder.to_string(),
-                uid_validity: sel.uid_validity,
-                total: uids.len() as u32,
-                offset,
-                items,
-                uids,
-                threads: None,
+                if !back.is_empty() {
+                    let present: Vec<u32> = uids.iter().filter(|u| back.contains(u)).copied().collect();
+                    if !present.is_empty() {
+                        let unread: std::collections::HashSet<u32> =
+                            conn.fetch_summaries(folder, &present).await?.into_iter().filter(|s| !s.flags.seen).map(|s| s.uid).collect();
+                        let (mut top, rest): (Vec<u32>, Vec<u32>) = uids.into_iter().partition(|u| unread.contains(u));
+                        top.extend(rest);
+                        uids = top;
+                    }
+                }
+                let page: Vec<u32> = uids.iter().skip(offset as usize).take(limit as usize).copied().collect();
+                let items = self.rows(conn, local.as_deref(), folder, &sel, current, &page).await?;
+                Ok(MessagePage {
+                    folder: folder.to_string(),
+                    uid_validity: sel.uid_validity,
+                    total: uids.len() as u32,
+                    offset,
+                    items,
+                    uids,
+                    threads: None,
+                    cached: false,
+                    offline: false,
+                })
             })
-        })?;
-        self.mark_snoozed(&mut page.items);
+        };
+        let mut page = self.or_copy(server, || self.page_from_copy(folder, (offset, limit), sort, filter, false, true)).await?;
+        if !page.offline {
+            self.mark_snoozed(&mut page.items);
+        }
         Ok(page)
+    }
+
+    /// The list from the local copy alone, at once (`None` without one):
+    /// shown while the server's answer comes.
+    pub fn list_cached(&self, folder: &str, offset: u32, limit: u32, sort: &Sort, filter: &Filter, grouped: bool) -> Option<MessagePage> {
+        if filter.query.as_ref().is_some_and(|q| crate::imap::validate_query(q).is_err()) {
+            return None;
+        }
+        self.page_from_copy(folder, (offset, limit.clamp(1, 500)), sort, filter, grouped, self.offline_now())
     }
 
     /// The list grouped by conversation: each conversation where its first
@@ -493,35 +583,47 @@ impl MailClient {
         // Conversations with a message back from snooze go on top until read,
         // as in the flat list.
         let back = self.back_from_snooze(folder, sort);
-        let mut page = with_conn!(self.pool, true, |conn| {
-            let sel = conn.select(folder).await?;
-            let sorted = conn.sorted_uids(sort, filter).await?;
-            let mut threads = self.conversations_of(conn, folder, sel.uid_validity, &sorted).await?;
-            if !back.is_empty() {
-                let present: Vec<u32> = sorted.iter().filter(|u| back.contains(u)).copied().collect();
-                if !present.is_empty() {
-                    let unread: std::collections::HashSet<u32> =
-                        conn.fetch_summaries(folder, &present).await?.into_iter().filter(|s| !s.flags.seen).map(|s| s.uid).collect();
-                    let (mut top, rest): (Vec<Vec<u32>>, Vec<Vec<u32>>) =
-                        threads.into_iter().partition(|t| t.iter().any(|u| unread.contains(u)));
-                    top.extend(rest);
-                    threads = top;
+        let local = self.local();
+        let server = async {
+            let _sync = self.sync_guard(&local).await;
+            with_conn!(self.pool, true, |conn| {
+                let (sel, current) = self.open_folder(conn, local.as_deref(), folder).await?;
+                let sorted = conn.sorted_uids(sort, filter).await?;
+                if let Some(l) = local.as_deref().filter(|_| filter.is_empty()) {
+                    sync::keep(l.retain(folder, sel.uid_validity, &sorted));
                 }
-            }
-            let uids: Vec<u32> = threads.iter().flatten().copied().collect();
-            let page: Vec<u32> = uids.iter().skip(offset as usize).take(limit as usize).copied().collect();
-            let items = conn.fetch_summaries(folder, &page).await?;
-            Ok(MessagePage {
-                folder: folder.to_string(),
-                uid_validity: sel.uid_validity,
-                total: uids.len() as u32,
-                offset,
-                items,
-                uids,
-                threads: Some(threads),
+                let mut threads = self.conversations_of(conn, folder, sel.uid_validity, &sorted).await?;
+                if !back.is_empty() {
+                    let present: Vec<u32> = sorted.iter().filter(|u| back.contains(u)).copied().collect();
+                    if !present.is_empty() {
+                        let unread: std::collections::HashSet<u32> =
+                            conn.fetch_summaries(folder, &present).await?.into_iter().filter(|s| !s.flags.seen).map(|s| s.uid).collect();
+                        let (mut top, rest): (Vec<Vec<u32>>, Vec<Vec<u32>>) =
+                            threads.into_iter().partition(|t| t.iter().any(|u| unread.contains(u)));
+                        top.extend(rest);
+                        threads = top;
+                    }
+                }
+                let uids: Vec<u32> = threads.iter().flatten().copied().collect();
+                let page: Vec<u32> = uids.iter().skip(offset as usize).take(limit as usize).copied().collect();
+                let items = self.rows(conn, local.as_deref(), folder, &sel, current, &page).await?;
+                Ok(MessagePage {
+                    folder: folder.to_string(),
+                    uid_validity: sel.uid_validity,
+                    total: uids.len() as u32,
+                    offset,
+                    items,
+                    uids,
+                    threads: Some(threads),
+                    cached: false,
+                    offline: false,
+                })
             })
-        })?;
-        self.mark_snoozed(&mut page.items);
+        };
+        let mut page = self.or_copy(server, || self.page_from_copy(folder, (offset, limit), sort, filter, true, true)).await?;
+        if !page.offline {
+            self.mark_snoozed(&mut page.items);
+        }
         Ok(page)
     }
 
@@ -550,6 +652,8 @@ impl MailClient {
         }
         let all = conn.all_uids().await?;
         let missing = self.threads.lock().missing(folder, validity, &all);
+        // Messages kept in the local copy need no trip to the server.
+        let missing = self.links_from_copy(folder, validity, missing);
         // In batches, kept as they come: a retry after a timeout goes on
         // where this one stopped.
         for batch in missing.chunks(THREAD_BATCH) {
@@ -570,12 +674,17 @@ impl MailClient {
 
     /// Summaries for UIDs the UI already knows (rows scrolled into view).
     pub async fn summaries(&self, folder: &str, uids: &[u32]) -> Result<Vec<MessageSummary>> {
-        let mut items = with_conn!(self.pool, true, |conn| {
-            conn.select(folder).await?;
-            conn.fetch_summaries(folder, uids).await
-        })?;
-        self.mark_snoozed(&mut items);
-        Ok(items)
+        let local = self.local();
+        let server = async {
+            let _sync = self.sync_guard(&local).await;
+            let mut items = with_conn!(self.pool, true, |conn| {
+                let (sel, current) = self.open_folder(conn, local.as_deref(), folder).await?;
+                self.rows(conn, local.as_deref(), folder, &sel, current, uids).await
+            })?;
+            self.mark_snoozed(&mut items);
+            Ok(items)
+        };
+        self.or_copy(server, || self.summaries_from_copy(folder, uids)).await
     }
 
     /// [`MailClient::search_all`] grouped by conversation.
@@ -591,47 +700,75 @@ impl MailClient {
         if let Some(q) = &filter.query {
             crate::imap::validate_query(q)?;
         }
-        let folders: Vec<Folder> = self.folders(false).await?.into_iter().filter(|f| f.selectable).collect();
-        let mut all: Vec<MessageSummary> = Vec::new();
-        for f in folders {
-            let path = f.path.clone();
-            let found = with_conn!(self.pool, true, |conn| {
-                let sel = conn.select(&path).await?;
-                if sel.exists == 0 {
-                    return Ok(Vec::new());
-                }
-                let uids = conn.newest_uids(filter, SEARCH_ALL_LIMIT).await?;
-                conn.fetch_summaries(&path, &uids).await
-            });
-            match found {
-                Ok(items) => all.extend(items),
-                Err(e) if e.is_connection_error() => return Err(e),
-                Err(_) => {}
+        let server = async {
+            let folders: Vec<Folder> = self.folders(false).await?.into_iter().filter(|f| f.selectable).collect();
+            if self.is_offline() && self.local().is_some() {
+                // The folder list came from the copy.
+                return Err(Error::new(ErrorKind::Network, "The server cannot be reached."));
             }
-        }
-        all.sort_by_key(|m| std::cmp::Reverse(m.date));
-        all.truncate(SEARCH_ALL_LIMIT);
-        self.mark_snoozed(&mut all);
-        Ok(all)
+            let local = self.local();
+            let mut all: Vec<MessageSummary> = Vec::new();
+            for f in folders {
+                let path = f.path.clone();
+                let _sync = self.sync_guard(&local).await;
+                let found = async {
+                    with_conn!(self.pool, true, |conn| {
+                        let (sel, current) = self.open_folder(conn, local.as_deref(), &path).await?;
+                        if sel.exists == 0 {
+                            return Ok(Vec::new());
+                        }
+                        let uids = conn.newest_uids(filter, SEARCH_ALL_LIMIT).await?;
+                        self.rows(conn, local.as_deref(), &path, &sel, current, &uids).await
+                    })
+                }
+                .await;
+                match found {
+                    Ok(items) => all.extend(items),
+                    Err(e) if e.is_connection_error() => return Err(e),
+                    Err(_) => {}
+                }
+            }
+            all.sort_by_key(|m| std::cmp::Reverse(m.date));
+            all.truncate(SEARCH_ALL_LIMIT);
+            self.mark_snoozed(&mut all);
+            Ok(all)
+        };
+        self.or_copy(server, || self.search_copy(filter, SEARCH_ALL_LIMIT)).await
     }
 
     async fn raw_and_flags(&self, folder: &str, uid: u32) -> Result<(Arc<Vec<u8>>, Flags)> {
-        with_conn!(self.pool, true, |conn| {
-            let sel = conn.select(folder).await?;
-            let key = (folder.to_string(), sel.uid_validity, uid);
-            let cached = self.cache.lock().get(&key);
-            if let Some(raw) = cached {
-                let flags = conn.fetch_summaries(folder, &[uid]).await?.into_iter().next().map(|s| s.flags);
-                return match flags {
-                    Some(flags) => Ok((raw, flags)),
-                    None => Err(Error::not_found("The message no longer exists. It may have been moved or deleted.")),
-                };
-            }
-            let (raw, flags) = conn.fetch_raw(uid).await?;
-            let raw = Arc::new(raw);
-            self.cache.lock().put(key, raw.clone());
-            Ok((raw, flags))
-        })
+        let local = self.local();
+        let server = async {
+            with_conn!(self.pool, true, |conn| {
+                let sel = conn.select(folder).await?;
+                let key = (folder.to_string(), sel.uid_validity, uid);
+                let mut cached = self.cache.lock().get(&key);
+                if cached.is_none()
+                    && let Some(l) = &local
+                    && let Ok(Some(raw)) = l.body(folder, sel.uid_validity, uid)
+                {
+                    let raw = Arc::new(raw);
+                    self.cache.lock().put(key.clone(), raw.clone());
+                    cached = Some(raw);
+                }
+                if let Some(raw) = cached {
+                    let flags = conn.fetch_flags(&[uid]).await?.into_iter().next().map(|(_, f)| f);
+                    return match flags {
+                        Some(flags) => Ok((raw, flags)),
+                        None => {
+                            self.copy_removed(folder, &[uid]);
+                            Err(Error::not_found("The message no longer exists. It may have been moved or deleted."))
+                        }
+                    };
+                }
+                let (raw, flags) = conn.fetch_raw(uid).await?;
+                self.keep_body(folder, sel.uid_validity, uid, &raw);
+                let raw = Arc::new(raw);
+                self.cache.lock().put(key, raw.clone());
+                Ok((raw, flags))
+            })
+        };
+        self.or_copy(server, || self.raw_from_copy(folder, uid)).await
     }
 
     pub async fn raw(&self, folder: &str, uid: u32) -> Result<Arc<Vec<u8>>> {
@@ -663,9 +800,14 @@ impl MailClient {
             info.unsubscribed_at = self.store.unsubscribed_at(&self.owner, &info.list)?;
         }
         self.annotate_invites(&mut message);
-        if mark_seen && !message.summary.flags.seen {
-            self.set_flags(folder, &[uid], &FlagChange { seen: Some(true), ..Default::default() }).await?;
-            message.summary.flags.seen = true;
+        self.keep_text(&message);
+        // Offline, the message stays unread (changes need the server).
+        if mark_seen && !message.summary.flags.seen && !self.offline_now() {
+            match self.set_flags(folder, &[uid], &FlagChange { seen: Some(true), ..Default::default() }).await {
+                Ok(()) => message.summary.flags.seen = true,
+                Err(e) if e.kind == ErrorKind::Network && self.local().is_some() => {}
+                Err(e) => return Err(e),
+            }
         }
         Ok(message)
     }
@@ -680,7 +822,8 @@ impl MailClient {
         ids.extend(head.in_reply_to.clone());
         ids.extend(head.message_id.clone());
         ids.dedup();
-        if ids.is_empty() {
+        // Offline the message is shown alone.
+        if ids.is_empty() || self.offline_now() {
             return Ok(Vec::new());
         }
         let mut folders = vec![folder.to_string()];
@@ -757,7 +900,9 @@ impl MailClient {
         with_conn!(self.pool, true, |conn| {
             conn.select(folder).await?;
             conn.store_flags(uids, &add, &remove).await
-        })
+        })?;
+        self.copy_flags_changed(folder, uids, change);
+        Ok(())
     }
 
     pub async fn move_messages(&self, folder: &str, uids: &[u32], dest: &str) -> Result<Moved> {
@@ -768,6 +913,7 @@ impl MailClient {
             conn.select(folder).await?;
             conn.move_uids(uids, dest).await
         })?;
+        self.copy_removed(folder, uids);
         self.emit(MailEvent::FolderChanged { folder: dest.to_string() });
         Ok(Moved { folder: dest.to_string(), uids: created })
     }
@@ -792,6 +938,7 @@ impl MailClient {
                     conn.select(folder).await?;
                     conn.delete_uids(uids).await
                 })?;
+                self.copy_removed(folder, uids);
                 Ok(None)
             }
         }

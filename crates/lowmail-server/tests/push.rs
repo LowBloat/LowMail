@@ -12,7 +12,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use lowmail_core::model::Security;
 use lowmail_server::app::AppState;
-use lowmail_server::config::{Config, ServerTemplate};
+use lowmail_server::config::{Config, MailCacheMode, ServerTemplate};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -46,6 +46,7 @@ async fn start(web_push: bool) -> Env {
         smtp_auth: true,
         web_push,
         push_contact: None,
+        mail_cache: MailCacheMode::Off,
     };
     let (router, state) = lowmail_server::build(config).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
