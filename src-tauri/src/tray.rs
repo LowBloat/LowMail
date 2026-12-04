@@ -117,6 +117,16 @@ pub fn set_autostart(app: AppHandle, on: bool) -> Result<()> {
     done.map_err(|e| Error::internal("Could not change whether LowMail starts with the system.").with_detail(e.to_string()))
 }
 
+/// unified-followup: the unread mail of every account, in the tray's
+/// tooltip (`text`, in the page's language; just the name when none).
+#[tauri::command]
+pub fn set_tray_unread(app: AppHandle, count: u32, text: String) {
+    let tip: String = if count == 0 || text.trim().is_empty() { "LowMail".into() } else { text.chars().take(120).collect() };
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_tooltip(Some(tip));
+    }
+}
+
 /// The page reports its language on start and whenever it changes.
 #[tauri::command]
 pub fn set_tray_language(app: AppHandle, language: String) {

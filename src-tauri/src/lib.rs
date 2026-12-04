@@ -400,6 +400,8 @@ pub fn run() {
             tray::set_autostart,
             #[cfg(desktop)]
             tray::set_tray_language,
+            #[cfg(desktop)]
+            tray::set_tray_unread,
         ])
         .build(tauri::generate_context!())
         .expect("error while running LowMail")
