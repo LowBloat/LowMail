@@ -54,6 +54,8 @@ const DEDUPE_FOR: Duration = Duration::from_secs(10 * 60);
 /// Also the notification tag, so a push replaces the page's own
 /// notification of the same mail instead of showing twice.
 const TAG: &str = "lowmail-new";
+/// The tag of follow-up reminders, followed by the reminder's id.
+const FOLLOW_UP_TAG: &str = "lowmail-followup";
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS push_subscriptions (
@@ -82,11 +84,24 @@ pub struct Strings {
     /// Title of several new messages; `{n}` is the count.
     pub many: String,
     pub no_subject: String,
+    /// Title of a follow-up reminder that came due (unified-followup);
+    /// subscriptions from before it get the default.
+    #[serde(default = "default_follow_up")]
+    pub follow_up: String,
+}
+
+fn default_follow_up() -> String {
+    "Follow up".into()
 }
 
 impl Default for Strings {
     fn default() -> Self {
-        Strings { one: "New message".into(), many: "{n} new messages".into(), no_subject: "(no subject)".into() }
+        Strings {
+            one: "New message".into(),
+            many: "{n} new messages".into(),
+            no_subject: "(no subject)".into(),
+            follow_up: default_follow_up(),
+        }
     }
 }
 
@@ -251,9 +266,12 @@ impl Push {
             None => None,
         };
         let strings = match request.strings {
-            Some(s) => {
-                Strings { one: clip(&s.one, MAX_STRING), many: clip(&s.many, MAX_STRING), no_subject: clip(&s.no_subject, MAX_STRING) }
-            }
+            Some(s) => Strings {
+                one: clip(&s.one, MAX_STRING),
+                many: clip(&s.many, MAX_STRING),
+                no_subject: clip(&s.no_subject, MAX_STRING),
+                follow_up: clip(&s.follow_up, MAX_STRING),
+            },
             None => replaced.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default(),
         };
         if let Some(old) = &request.replaces
@@ -347,6 +365,9 @@ impl Push {
             loop {
                 match events.recv().await {
                     Ok(MailEvent::NewMail { folder, latest, .. }) => push.new_mail(&store, &owner, &folder, &latest).await,
+                    Ok(MailEvent::FollowUpDue { id, subject, folder, uid, .. }) => {
+                        push.follow_up(&store, &owner, &Due { id: &id, subject: &subject, folder: &folder, uid }).await
+                    }
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => break,
                 }
@@ -384,8 +405,27 @@ impl Push {
         let preview =
             store.get_value(owner, "settings").ok().flatten().and_then(|s| s.get("pushPreview").and_then(|v| v.as_bool())).unwrap_or(true);
         let fresh = &fresh[..];
+        self.deliver_all(&subscriptions, |strings| payload(owner, folder, fresh, preview, strings)).await;
+    }
+
+    /// A follow-up reminder came due (unified-followup): the engine claims
+    /// each one before surfacing it, so it is pushed once.
+    async fn follow_up(&self, store: &Store, owner: &str, due: &Due<'_>) {
+        let subscriptions = self.subscriptions(owner);
+        if subscriptions.is_empty() {
+            return;
+        }
+        let preview =
+            store.get_value(owner, "settings").ok().flatten().and_then(|s| s.get("pushPreview").and_then(|v| v.as_bool())).unwrap_or(true);
+        self.deliver_all(&subscriptions, |strings| follow_up_payload(owner, due, preview, strings)).await;
+    }
+
+    /// Sends a payload (in each subscription's words) to every browser,
+    /// forgetting those the push service says are gone.
+    async fn deliver_all(&self, subscriptions: &[Subscription], payload: impl Fn(&Strings) -> String) {
+        let payload = &payload;
         let deliveries = subscriptions.iter().map(|sub| async move {
-            let payload = payload(owner, folder, fresh, preview, &sub.strings);
+            let payload = payload(&sub.strings);
             (sub, self.deliver(sub, payload.as_bytes()).await)
         });
         for (sub, outcome) in futures::future::join_all(deliveries).await {
@@ -483,6 +523,35 @@ fn payload(owner: &str, folder: &str, fresh: &[&MessageSummary], preview: bool, 
     .to_string()
 }
 
+/// A follow-up reminder that came due (`MailEvent::FollowUpDue`).
+struct Due<'a> {
+    id: &'a str,
+    subject: &'a str,
+    folder: &'a str,
+    uid: u32,
+}
+
+/// The push of a follow-up reminder: opens the message it is about. Each
+/// reminder has its own tag, the page's notification of it the same one.
+fn follow_up_payload(owner: &str, due: &Due, preview: bool, strings: &Strings) -> String {
+    let body = match preview {
+        false => String::new(),
+        true if due.subject.trim().is_empty() => strings.no_subject.clone(),
+        true => clip(due.subject, 200),
+    };
+    json!({
+        "title": strings.follow_up,
+        "body": body,
+        "tag": format!("{FOLLOW_UP_TAG}-{}", clip(due.id, 64)),
+        "followUp": clip(due.id, 64),
+        "account": owner,
+        "folder": due.folder,
+        "uid": (due.uid > 0).then_some(due.uid),
+        "count": 1,
+    })
+    .to_string()
+}
+
 /// Resolves push service names to public addresses only, so a
 /// subscription cannot make the server post inside its own network.
 struct PublicResolver {
@@ -536,7 +605,12 @@ mod tests {
     #[test]
     fn payload_shows_sender_and_subject_only_with_preview() {
         let one = summary(7, "Ana", "Relatório");
-        let strings = Strings { one: "Nova mensagem".into(), many: "{n} novas mensagens".into(), no_subject: "(sem assunto)".into() };
+        let strings = Strings {
+            one: "Nova mensagem".into(),
+            many: "{n} novas mensagens".into(),
+            no_subject: "(sem assunto)".into(),
+            ..Strings::default()
+        };
         let p: serde_json::Value = serde_json::from_str(&payload("a@x", "INBOX", &[&one], true, &strings)).unwrap();
         assert_eq!(p["title"], "Ana");
         assert_eq!(p["body"], "Relatório");
@@ -564,6 +638,24 @@ mod tests {
             assert!(payload("a@x", "INBOX", &fresh, preview, &Strings::default()).len() < ece::MAX_PLAINTEXT);
             assert!(payload("a@x", "INBOX", &fresh[..1], preview, &Strings::default()).len() < ece::MAX_PLAINTEXT);
         }
+    }
+
+    #[test]
+    fn follow_up_reminders_open_their_message() {
+        // Subscriptions from before reminders existed get the default title.
+        let old: Strings = serde_json::from_str(r#"{"one":"Nova","many":"{n} novas","noSubject":"-"}"#).unwrap();
+        assert_eq!(old.follow_up, "Follow up");
+        let strings = Strings { follow_up: "Acompanhar".into(), ..Strings::default() };
+        let due = Due { id: "f1", subject: "Proposta", folder: "Sent", uid: 4 };
+        let p: serde_json::Value = serde_json::from_str(&follow_up_payload("a@x", &due, true, &strings)).unwrap();
+        assert_eq!((p["title"].as_str(), p["body"].as_str()), (Some("Acompanhar"), Some("Proposta")));
+        assert_eq!((p["folder"].as_str(), p["uid"].as_u64()), (Some("Sent"), Some(4)));
+        assert_eq!(p["tag"], "lowmail-followup-f1");
+        let p = follow_up_payload("a@x", &due, false, &strings);
+        assert!(!p.contains("Proposta"), "no subject without preview");
+        let lost = Due { uid: 0, ..due };
+        let p: serde_json::Value = serde_json::from_str(&follow_up_payload("a@x", &lost, true, &strings)).unwrap();
+        assert!(p["uid"].is_null());
     }
 
     fn open() -> (Push, std::path::PathBuf) {
@@ -609,7 +701,7 @@ mod tests {
     fn renewed_subscription_keeps_its_words() {
         let (push, _) = open();
         let mut first = request("https://push.example.net/old");
-        first.strings = Some(Strings { one: "Nova".into(), many: "{n} novas".into(), no_subject: "-".into() });
+        first.strings = Some(Strings { one: "Nova".into(), many: "{n} novas".into(), no_subject: "-".into(), ..Strings::default() });
         push.subscribe("alice@x", first).unwrap();
         let mut renewed = request("https://push.example.net/new");
         renewed.replaces = Some("https://push.example.net/old".into());
