@@ -5,6 +5,7 @@ pub mod calendar;
 pub mod compose;
 pub mod discover;
 pub mod error;
+pub mod followup;
 pub mod imap;
 pub mod invites;
 pub mod labels;

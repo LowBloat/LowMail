@@ -687,6 +687,9 @@ pub struct Draft {
     /// Message-ID, kept across saves of the same draft.
     #[serde(default)]
     pub message_id: Option<String>,
+    /// "Remind me if nobody replies" (followup.rs), recorded once sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_up: Option<crate::followup::FollowUpAsk>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -821,6 +824,10 @@ pub enum MailEvent {
     ScheduledFailed { id: String, subject: String, error: crate::error::Error },
     /// Snoozed messages came back to `folder`.
     SnoozeWoke { folder: String, count: u32 },
+    /// The follow-up reminders changed (added, due, dropped, done).
+    FollowUpsChanged,
+    /// A follow-up reminder is due: its message is in the Follow up list.
+    FollowUpDue { id: String, kind: crate::followup::FollowUpKind, subject: String, folder: String, uid: u32 },
 }
 
 #[derive(Debug, Clone, Serialize)]

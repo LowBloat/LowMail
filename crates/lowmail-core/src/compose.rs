@@ -43,6 +43,9 @@ pub struct DraftMeta {
     pub html: bool,
     #[serde(default)]
     pub request_receipt: bool,
+    /// "Remind me if nobody replies", kept with the draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_up: Option<crate::followup::FollowUpAsk>,
 }
 
 /// How quotes are introduced, in the reader's language and time zone.
@@ -299,6 +302,7 @@ pub fn prepare(
                         draft.html = None;
                     }
                     draft.request_receipt = meta.request_receipt;
+                    draft.follow_up = meta.follow_up;
                 }
                 // The sender saved in the draft wins over the guessed identity.
                 if let Some(f) = s.from.first() {
