@@ -118,7 +118,12 @@ export interface WebConfig {
 	domain: string | null;
 	version: string;
 	filters: boolean;
+	/** Web Push is on for this server (`LOWMAIL_PUSH`). */
+	push?: boolean;
 }
+
+const postJson = <T>(path: string, body: unknown) =>
+	http<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 export const web = {
 	config: () => http<WebConfig>("api/config"),
@@ -130,6 +135,12 @@ export const web = {
 			body: JSON.stringify({ email, password }),
 		}),
 	logout: () => http<unknown>("api/logout", { method: "POST" }),
+	// Web Push (crates/lowmail-server/src/push)
+	pushKey: () => http<{ publicKey: string }>("api/push/key"),
+	pushStatus: (endpoint: string) => postJson<{ subscribed: boolean; publicKey: string }>("api/push/status", { endpoint }),
+	pushSubscribe: (subscription: PushSubscriptionJSON, strings: { one: string; many: string; noSubject: string }) =>
+		postJson<unknown>("api/push/subscribe", { ...subscription, strings }),
+	pushUnsubscribe: (endpoint: string) => postJson<unknown>("api/push/unsubscribe", { endpoint }),
 };
 
 // ---- desktop accounts ----
