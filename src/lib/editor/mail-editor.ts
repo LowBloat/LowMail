@@ -330,6 +330,32 @@ export class MailEditor {
 		this.editor.chain().focus().extendMarkRange("link").unsetLink().run();
 	}
 
+	/** The selected text (paragraphs separated by a blank line), for the AI
+	 * assistant's rewrite; `null` when nothing is selected. */
+	selectedText(): { text: string; from: number; to: number } | null {
+		const { from, to, empty } = this.editor.state.selection;
+		if (empty) return null;
+		const text = this.editor.state.doc.textBetween(from, to, "\n\n", "\n");
+		return text.trim() ? { text, from, to } : null;
+	}
+
+	/** Inserts plain text (the AI assistant's draft or rewrite) at the caret,
+	 * or in place of `range`: blank lines make paragraphs, single line ends
+	 * line breaks. Text only, so nothing in it can become markup. Undo takes
+	 * it back. */
+	insertPlainText(text: string, range?: { from: number; to: number }) {
+		if (this.editor.isDestroyed) return;
+		const lines = (p: string) => p.split("\n").flatMap((line, i) => [...(i ? [{ type: "hardBreak" }] : []), ...(line ? [{ type: "text", text: line }] : [])]);
+		const paragraphs = text.split(/\n{2,}/).filter((p) => p.trim());
+		if (!paragraphs.length) return;
+		const content = paragraphs.length === 1 ? lines(paragraphs[0]) : paragraphs.map((p) => ({ type: "paragraph", content: lines(p) }));
+		const size = this.editor.state.doc.content.size;
+		const chain = this.editor.chain().focus();
+		if (range) chain.insertContentAt({ from: Math.min(range.from, size), to: Math.min(range.to, size) }, content);
+		else chain.insertContent(content);
+		chain.run();
+	}
+
 	/** Inserts images as inline `data:` images at `pos` (the caret by default). */
 	async insertImages(files: File[], pos?: number) {
 		const urls = (await Promise.all(files.filter((f) => f.type.startsWith("image/")).map((f) => readImage(f).catch(() => "")))).filter(isSafeImageSrc);

@@ -5,7 +5,7 @@
 	 * filter panel kept in sync with the text, and saving the search.
 	 */
 	import { Button, Checkbox, Popover, Select, Switch } from "@codeatlasdev/ui";
-	import { BookmarkPlus, Search, SlidersHorizontal, X } from "@lucide/svelte";
+	import { BookmarkPlus, Search, SlidersHorizontal, Sparkles, X } from "@lucide/svelte";
 	import { tick } from "svelte";
 	import { call } from "../../api";
 	import { t } from "../../i18n/index.svelte";
@@ -15,6 +15,8 @@
 	import { labels } from "../../state/labels.svelte";
 	import { applySuggestion, folderValue, fromPanel, parseQuery, quoteValue, suggest, toPanel, type PanelState, type QueryError, type Suggestion, type SuggestResult } from "../../search-query";
 	import type { Address, SearchScope } from "../../types";
+	import { ai } from "../../state/ai.svelte";
+	import AiSearch from "./AiSearch.svelte";
 
 	const listId = "lm-search-suggestions";
 	const errorId = "lm-search-errors";
@@ -171,6 +173,14 @@
 		}
 	}
 
+	/** The AI assistant's search, put in the box for the user to run or edit. */
+	async function fromAi(query: string) {
+		text = query;
+		errors = parseQuery(text, new Date(), labels.list).errors;
+		await tick();
+		input?.focus();
+	}
+
 	async function save() {
 		const parsed = parseQuery(text, new Date(), labels.list);
 		if (parsed.errors.length) {
@@ -244,6 +254,9 @@
 		{#if searching || text}
 			<button type="button" class="lm-search__tool" aria-label={t("search.clear")} title={t("search.clear")} onclick={clear}><X size={14} /></button>
 		{/if}
+		{#if ai.enabled}
+			<button type="button" class="lm-search__tool" aria-label={t("ai.searchTitle")} title={t("ai.searchTitle")} onclick={() => window.dispatchEvent(new CustomEvent("lm:ai-search"))}><Sparkles size={15} /></button>
+		{/if}
 		<Popover bind:open={filterOpen} side="bottom" align="end">
 			{#snippet triggerChild(props)}
 				<button {...props} type="button" class="lm-search__tool" class:lm-search__tool--on={searching} aria-label={t("search.filters")} title={t("search.filters")} onclick={openFilters}><SlidersHorizontal size={15} /></button>
@@ -303,6 +316,7 @@
 			{/each}
 		</ul>
 	{/if}
+	<AiSearch onresult={fromAi} />
 </div>
 
 <style>

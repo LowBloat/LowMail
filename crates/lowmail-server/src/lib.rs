@@ -24,6 +24,7 @@ pub fn build(config: Config) -> anyhow::Result<(axum::Router, Arc<AppState>)> {
     let push = if config.web_push { Some(Arc::new(push::Push::open(&db, config.push_subject())?)) } else { None };
     let mut state = AppState::new(config, store);
     state.push = push;
+    state.ai = Arc::new(config::ai_policy()?);
     let state = Arc::new(state);
     Ok((app::router(state.clone()), state))
 }

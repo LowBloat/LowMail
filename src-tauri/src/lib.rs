@@ -24,6 +24,34 @@ use tauri::{AppHandle, Emitter, Manager, State};
 /// IMAP connections per account on the desktop.
 const POOL_SIZE: usize = 3;
 
+/// AI assistant keys, in the system's credential store beside the account
+/// passwords (`ai-<account id>`), never in the database.
+struct AiKeys;
+
+impl lowmail_core::ai::KeyStore for AiKeys {
+    fn get(&self, owner: &str) -> Option<String> {
+        secrets::stored(&format!("ai-{owner}"))
+    }
+
+    fn set(&self, owner: &str, key: &str) -> Result<()> {
+        secrets::remember(&format!("ai-{owner}"), key)
+    }
+
+    fn forget(&self, owner: &str) -> Result<()> {
+        secrets::forget(&format!("ai-{owner}"));
+        Ok(())
+    }
+}
+
+/// The desktop's assistant may reach a model on this computer or network
+/// (Ollama, llama.cpp) and keeps keys in the credential store.
+fn ai_policy() -> Arc<lowmail_core::ai::Policy> {
+    static POLICY: std::sync::OnceLock<Arc<lowmail_core::ai::Policy>> = std::sync::OnceLock::new();
+    POLICY
+        .get_or_init(|| Arc::new(lowmail_core::ai::Policy { allow_private: true, keys: Some(Arc::new(AiKeys)), ..Default::default() }))
+        .clone()
+}
+
 pub struct AppState {
     store: Arc<Store>,
     /// Locked only briefly, never across a sign-in, so quitting does not
@@ -70,6 +98,7 @@ impl AppState {
             None => return Err(Error::new(ErrorKind::Auth, "password-required")),
         };
         let client = MailClient::connect(account, password.clone(), self.store.clone(), id.to_string(), POOL_SIZE).await?;
+        client.ai().set_policy(ai_policy());
         if typed {
             let _ = secrets::remember(id, &password);
         }
@@ -160,6 +189,7 @@ async fn account_save(state: State<'_, AppState>, mut account: AccountConfig, pa
 async fn account_delete(state: State<'_, AppState>, id: String) -> Result<()> {
     state.drop_client(&id).await;
     secrets::forget(&id);
+    secrets::forget(&format!("ai-{id}"));
     state.store.delete_account(&id)
 }
 

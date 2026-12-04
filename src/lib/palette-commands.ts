@@ -51,6 +51,7 @@ import { SETTINGS_ICONS, go, openSettings, settingsSectionLabel, settingsSection
 import { folderCommandApplies, moveDestinations, ruleFor, switchableAccounts, type PaletteContext } from "./palette-rules";
 import { printMessage } from "./print";
 import { screenerCommands } from "./screener-commands";
+import { aiCommands } from "./ai-commands";
 import { source } from "./shortcuts";
 import { app } from "./state/app.svelte";
 import { compose } from "./state/compose.svelte";
@@ -295,4 +296,5 @@ export function registerBuiltinCommands() {
 	registry.registerProvider("accounts", accountCommands);
 	registry.registerProvider("screener", screenerCommands);
 	registry.registerProvider("labels-snooze-schedule", labelSnoozeScheduleCommands);
+	registry.registerProvider("ai", aiCommands);
 }

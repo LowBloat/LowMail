@@ -68,6 +68,7 @@ Every [release](https://github.com/LowBloat/LowMail/releases/latest) has:
 - **Folders**: create, rename, move, delete, show or hide (subscriptions); Sent, Drafts, Trash, Spam and Archive found through SPECIAL-USE or common names in English and Portuguese, `INBOX.` namespaces (Courier, cPanel) shown as top level.
 - **Command palette** (`Ctrl+K`, `⌘K` on macOS): fuzzy search over every action — write, go to any folder (with unread counts), contacts or a settings page, search the mail, switch theme, density or reading pane, reply, archive, move to a folder, mark, print, view source, switch account — with each command's shortcut, and recently used commands first.
 - **Webmail as an app**: a service worker keeps the interface (never mail or the API) so it opens at once, shows an offline screen without a network and offers "Reload" when a new version is deployed; **notifications with the tab closed** (Web Push, opt-in per browser, with or without sender and subject) while your session lasts.
+- **AI assistant** (optional, off until turned on in Settings › AI assistant): summarize a message or a whole conversation (bullets, action items, dates), draft a reply or a new message from a short instruction, rewrite a selection (shorter, more formal, friendlier, fixed grammar) and turn a description into search operators. Each answer is shown for review — inserted in the editor or put in the search box, never sent or run by itself. Anthropic (Claude) by default, or any OpenAI-compatible endpoint (a local model on the desktop); mail leaves LowMail only when you press an AI action. Also in the palette.
 - **Interface**: Portuguese (Brazil) and English, light and dark themes, compact or comfortable density, phone layout, LowBloat design built with [@codeatlasdev/ui](https://ui.codeatlas.com.br/).
 
 ## Run the webmail
@@ -120,6 +121,9 @@ docker compose run --rm -it lowmail check user@example.com --send-to user@exampl
 | `LOWMAIL_PRODUCT_NAME` | `LowMail` | Name on the sign-in page and in the title. |
 | `LOWMAIL_PUSH` | `true` | Notifications with the tab closed (Web Push). Needs HTTPS (or `localhost`) and outgoing HTTPS to the browsers' push services. |
 | `LOWMAIL_PUSH_CONTACT` | `postmaster@` + `LOWMAIL_DOMAIN` | `mailto:` or `https:` contact sent to push services (VAPID `sub`). |
+| `LOWMAIL_AI` | `true` | Offer the AI assistant (each user still turns it on and brings a key). `false` hides it. |
+| `LOWMAIL_AI_PROVIDER` | — | `anthropic` or `openai`: a provider of the server's that users may choose without a key of their own, with `LOWMAIL_AI_API_KEY`, `LOWMAIL_AI_MODEL` and `LOWMAIL_AI_BASE_URL` (required for `openai`). |
+| `LOWMAIL_AI_PRIVATE_URLS` | `false` | Let users point the assistant at private addresses and plain `http:` (a model on the server's network). |
 | `LOWMAIL_LOG` | `info` | Log level (`debug` for protocol problems). |
 
 ### Security
@@ -129,6 +133,7 @@ docker compose run --rm -it lowmail check user@example.com --send-to user@exampl
 - Failed sign-ins are rate limited per address and per IP.
 - Message HTML is cleaned with [ammonia](https://crates.io/crates/ammonia) (no scripts, forms, event handlers or remote styles) and then shown in a sandboxed frame without script permission and with a Content-Security-Policy that blocks remote content unless the reader allows it.
 - Web Push only sends while the user has a session (the server needs the password to watch the inbox): closing the tab keeps them coming until the session expires (`LOWMAIL_SESSION_MINUTES` after the last activity); signing out stops them on that browser. Pushes are encrypted for the browser (RFC 8291) and signed with a VAPID key the server creates in `lowmail.db`; subscriptions only reach public HTTPS push services.
+- The AI assistant sends mail to the provider only when the user presses an AI action. Users' API keys are kept in `lowmail.db` (the desktop: the system credential store), never returned to the page or logged, and only sent to the provider and address they were saved for; by default only public HTTPS addresses are reached, without proxies or redirects. Mail is given to the model as fenced, untrusted data, and its answers are shown as text for the user to review.
 - Downloads are served as attachments with `nosniff` and a sandbox policy; previews are limited to images, PDF, text, audio and video.
 
 ## Desktop and Android apps

@@ -237,6 +237,16 @@
 		editor?.focus();
 	}
 
+	/** The selected text, for the AI assistant's rewrite. */
+	export function selectedText() {
+		return editor?.selectedText() ?? null;
+	}
+
+	/** Inserts the AI assistant's text at the caret or in place of `range`. */
+	export function insertPlainText(text: string, range?: { from: number; to: number }) {
+		editor?.insertPlainText(text, range);
+	}
+
 	function run(command: ToolbarCommand) {
 		editor?.run(command);
 	}

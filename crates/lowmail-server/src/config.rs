@@ -70,6 +70,38 @@ fn flag(name: &str) -> Option<bool> {
     env(name).map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
 }
 
+/// What the AI assistant may do on this server: `LOWMAIL_AI=off` hides it,
+/// `LOWMAIL_AI_PRIVATE_URLS=1` lets users point it at private addresses and
+/// plain `http:`, and `LOWMAIL_AI_PROVIDER` (`anthropic` or `openai`) with
+/// `LOWMAIL_AI_API_KEY`, `LOWMAIL_AI_MODEL` and `LOWMAIL_AI_BASE_URL`
+/// offers the server's own provider, which users can choose without a key.
+pub fn ai_policy() -> anyhow::Result<lowmail_core::ai::Policy> {
+    use lowmail_core::ai::{Policy, ProviderKind, SharedProvider};
+    let shared = match env("AI_PROVIDER").map(|v| v.to_ascii_lowercase()) {
+        None => None,
+        Some(kind) => {
+            let kind = match kind.as_str() {
+                "anthropic" => ProviderKind::Anthropic,
+                "openai" => ProviderKind::OpenAi,
+                other => bail!("LOWMAIL_AI_PROVIDER must be anthropic or openai, not {other}"),
+            };
+            let base_url = env("AI_BASE_URL").unwrap_or_default();
+            if kind == ProviderKind::OpenAi && base_url.is_empty() {
+                bail!("LOWMAIL_AI_BASE_URL is needed with LOWMAIL_AI_PROVIDER=openai");
+            }
+            if !base_url.is_empty() {
+                lowmail_core::ai::check_url(&base_url, true).map_err(|e| anyhow::anyhow!("LOWMAIL_AI_BASE_URL: {}", e.message))?;
+            }
+            let api_key = env("AI_API_KEY").unwrap_or_default();
+            if kind == ProviderKind::Anthropic && api_key.is_empty() {
+                bail!("LOWMAIL_AI_API_KEY is needed with LOWMAIL_AI_PROVIDER=anthropic");
+            }
+            Some(SharedProvider { kind, base_url, model: env("AI_MODEL").unwrap_or_default(), api_key })
+        }
+    };
+    Ok(Policy { available: flag("AI").unwrap_or(true), allow_private: flag("AI_PRIVATE_URLS").unwrap_or(false), shared, keys: None })
+}
+
 impl Config {
     pub fn from_env() -> anyhow::Result<Config> {
         let imap_host = env("IMAP_HOST").unwrap_or_else(|| "localhost".into());
