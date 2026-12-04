@@ -61,6 +61,7 @@ Every [release](https://github.com/LowBloat/LowMail/releases/latest) has:
 - **Server filters (ManageSieve)**: rules on sender, recipients, subject, body, any header or size, with move, copy, mark as read, flag, forward, delete or reject; the **vacation reply** with dates. Filters run on the server, with LowMail closed.
 - **Folders**: create, rename, move, delete, show or hide (subscriptions); Sent, Drafts, Trash, Spam and Archive found through SPECIAL-USE or common names in English and Portuguese, `INBOX.` namespaces (Courier, cPanel) shown as top level.
 - **Command palette** (`Ctrl+K`, `⌘K` on macOS): fuzzy search over every action — write, go to any folder (with unread counts), contacts or a settings page, search the mail, switch theme, density or reading pane, reply, archive, move to a folder, mark, print, view source, switch account — with each command's shortcut, and recently used commands first.
+- **Webmail as an app**: a service worker keeps the interface (never mail or the API) so it opens at once, shows an offline screen without a network and offers "Reload" when a new version is deployed; **notifications with the tab closed** (Web Push, opt-in per browser, with or without sender and subject) while your session lasts.
 - **Interface**: Portuguese (Brazil) and English, light and dark themes, compact or comfortable density, phone layout, LowBloat design built with [@codeatlasdev/ui](https://ui.codeatlas.com.br/).
 
 ## Run the webmail
@@ -111,6 +112,8 @@ docker compose run --rm -it lowmail check user@example.com --send-to user@exampl
 | `LOWMAIL_TRUST_PROXY` | `false` | Use `X-Forwarded-For` for the sign-in rate limit. |
 | `LOWMAIL_IMAP_CONNECTIONS` | `3` | IMAP connections per signed-in user. |
 | `LOWMAIL_PRODUCT_NAME` | `LowMail` | Name on the sign-in page and in the title. |
+| `LOWMAIL_PUSH` | `true` | Notifications with the tab closed (Web Push). Needs HTTPS (or `localhost`) and outgoing HTTPS to the browsers' push services. |
+| `LOWMAIL_PUSH_CONTACT` | `postmaster@` + `LOWMAIL_DOMAIN` | `mailto:` or `https:` contact sent to push services (VAPID `sub`). |
 | `LOWMAIL_LOG` | `info` | Log level (`debug` for protocol problems). |
 
 ### Security
@@ -119,6 +122,7 @@ docker compose run --rm -it lowmail check user@example.com --send-to user@exampl
 - Session cookies are random, `HttpOnly` and `SameSite=Strict`; state-changing requests also need a custom header, so other sites cannot forge requests.
 - Failed sign-ins are rate limited per address and per IP.
 - Message HTML is cleaned with [ammonia](https://crates.io/crates/ammonia) (no scripts, forms, event handlers or remote styles) and then shown in a sandboxed frame without script permission and with a Content-Security-Policy that blocks remote content unless the reader allows it.
+- Web Push only sends while the user has a session (the server needs the password to watch the inbox): closing the tab keeps them coming until the session expires (`LOWMAIL_SESSION_MINUTES` after the last activity); signing out stops them on that browser. Pushes are encrypted for the browser (RFC 8291) and signed with a VAPID key the server creates in `lowmail.db`; subscriptions only reach public HTTPS push services.
 - Downloads are served as attachments with `nosniff` and a sandbox policy; previews are limited to images, PDF, text, audio and video.
 
 ## Desktop and Android apps
