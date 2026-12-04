@@ -47,6 +47,9 @@ pub(crate) struct Message {
     pub data: Arc<MessageData>,
     /// Not yet claimed by a session that selected the mailbox.
     pub recent: bool,
+    /// Mod-sequence of the last change (RFC 7162): set when the message
+    /// arrives and whenever its flags change.
+    pub modseq: u64,
 }
 
 impl Message {
@@ -109,11 +112,63 @@ pub(crate) struct Mailbox {
     pub subscribed: bool,
     pub special_use: Option<SpecialUse>,
     pub messages: Vec<Message>,
+    /// The highest mod-sequence given out in this mailbox (RFC 7162).
+    pub highest_modseq: u64,
+    /// UIDs removed from the mailbox with the mod-sequence of their removal,
+    /// for `VANISHED (EARLIER)`.
+    pub expunged: Vec<(u32, u64)>,
 }
 
 impl Mailbox {
     fn new(name: String, uid_validity: u32, special_use: Option<SpecialUse>) -> Self {
-        Self { name, uid_validity, uid_next: 1, subscribed: true, special_use, messages: Vec::new() }
+        Self {
+            name,
+            uid_validity,
+            uid_next: 1,
+            subscribed: true,
+            special_use,
+            messages: Vec::new(),
+            highest_modseq: 1,
+            expunged: Vec::new(),
+        }
+    }
+
+    /// The next mod-sequence: every change gets a new, higher one.
+    pub(crate) fn next_modseq(&mut self) -> u64 {
+        self.highest_modseq += 1;
+        self.highest_modseq
+    }
+
+    /// Records a flag change of the message at `index`.
+    pub(crate) fn touch(&mut self, index: usize) {
+        let modseq = self.next_modseq();
+        self.messages[index].modseq = modseq;
+    }
+
+    /// Removes the messages `remove` picks, remembering their UIDs for
+    /// `VANISHED (EARLIER)`; returns whether any went.
+    pub(crate) fn remove_where(&mut self, mut remove: impl FnMut(&Message) -> bool) -> bool {
+        let gone: Vec<u32> = self.messages.iter().filter(|m| remove(m)).map(|m| m.uid).collect();
+        if gone.is_empty() {
+            return false;
+        }
+        let modseq = self.next_modseq();
+        self.expunged.extend(gone.iter().map(|&uid| (uid, modseq)));
+        let gone: std::collections::HashSet<u32> = gone.into_iter().collect();
+        self.messages.retain(|m| !gone.contains(&m.uid));
+        true
+    }
+
+    /// Gives the mailbox a new UIDVALIDITY and numbers its messages again
+    /// from 1, as a server that rebuilt its index does.
+    pub(crate) fn renumber(&mut self, uid_validity: u32) {
+        self.uid_validity = uid_validity;
+        self.expunged.clear();
+        self.uid_next = 1;
+        for m in &mut self.messages {
+            m.uid = self.uid_next;
+            self.uid_next += 1;
+        }
     }
 
     pub(crate) fn position(&self, uid: u32) -> Option<usize> {
@@ -122,10 +177,6 @@ impl Mailbox {
 
     pub(crate) fn find(&self, uid: u32) -> Option<&Message> {
         self.position(uid).map(|i| &self.messages[i])
-    }
-
-    pub(crate) fn find_mut(&mut self, uid: u32) -> Option<&mut Message> {
-        self.position(uid).map(|i| &mut self.messages[i])
     }
 
     /// Appends a message (marked recent) and returns its UID.
@@ -138,7 +189,8 @@ impl Mailbox {
                 add_flag(&mut clean, &canonical_flag(&flag));
             }
         }
-        self.messages.push(Message { uid, flags: clean, internal_date, data, recent: true });
+        let modseq = self.next_modseq();
+        self.messages.push(Message { uid, flags: clean, internal_date, data, recent: true, modseq });
         uid
     }
 
@@ -183,6 +235,8 @@ pub(crate) struct Inner {
     pub outbound: Vec<OutboundMail>,
     /// New keywords refused: PERMANENTFLAGS without `\*` (`Server::lock_keywords`).
     pub keywords_locked: bool,
+    /// CONDSTORE and QRESYNC (RFC 7162) offered (`Server::set_condstore`).
+    pub condstore: bool,
     next_validity: u32,
 }
 
@@ -259,7 +313,8 @@ pub(crate) struct Store {
 impl Store {
     pub(crate) fn new(users: &[(String, String)]) -> Self {
         let base = (chrono::Utc::now().timestamp() as u32) & 0x3fff_ffff;
-        let mut inner = Inner { accounts: BTreeMap::new(), outbound: Vec::new(), keywords_locked: false, next_validity: base };
+        let mut inner =
+            Inner { accounts: BTreeMap::new(), outbound: Vec::new(), keywords_locked: false, condstore: true, next_validity: base };
         for (email, password) in users {
             inner.accounts.insert(
                 email.to_ascii_lowercase(),
