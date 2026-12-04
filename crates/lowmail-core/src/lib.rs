@@ -1,6 +1,7 @@
 //! LowMail engine: everything that talks to mail servers or keeps local
 //! data, shared by the desktop app and the web server.
 
+pub mod cache;
 pub mod calendar;
 pub mod compose;
 pub mod discover;

@@ -542,7 +542,22 @@ impl Conn {
                 } else if let Some(sel) = self.selected.as_mut() {
                     // Changes the server reports meanwhile keep the count right.
                     let words: Vec<&str> = line.split(' ').collect();
-                    if let ["*", n, kind, ..] = words.as_slice() {
+                    if let ["*", vanished, set] = words.as_slice()
+                        && vanished.eq_ignore_ascii_case("VANISHED")
+                    {
+                        // QRESYNC reports removals as `* VANISHED 3,5:7`.
+                        let gone: u32 = set
+                            .split(',')
+                            .map(|r| match r.split_once(':') {
+                                Some((a, b)) => {
+                                    let (a, b) = (a.parse::<u32>().unwrap_or(0), b.parse::<u32>().unwrap_or(0));
+                                    a.max(b) - a.min(b) + 1
+                                }
+                                None => 1,
+                            })
+                            .sum();
+                        sel.exists = sel.exists.saturating_sub(gone);
+                    } else if let ["*", n, kind, ..] = words.as_slice() {
                         match kind.to_ascii_uppercase().as_str() {
                             "EXISTS" => sel.exists = n.parse().unwrap_or(sel.exists),
                             "EXPUNGE" => sel.exists = sel.exists.saturating_sub(1),

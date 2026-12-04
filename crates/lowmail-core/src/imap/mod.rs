@@ -60,6 +60,31 @@ pub struct Selected {
     /// New keywords (labels) can be stored: `\*` in PERMANENTFLAGS, or no
     /// PERMANENTFLAGS at all (then every flag is permanent).
     pub new_keywords: bool,
+    /// HIGHESTMODSEQ when the folder was selected with CONDSTORE enabled
+    /// (RFC 7162). Not updated while the folder stays selected.
+    pub highest_modseq: Option<u64>,
+}
+
+/// A message whose flags changed since a mod-sequence (RFC 7162).
+#[derive(Debug, Clone)]
+pub struct Changed {
+    pub uid: u32,
+    pub flags: crate::model::Flags,
+    pub modseq: u64,
+}
+
+/// What a folder's changes since a known state are: flag changes, and the
+/// UIDs removed (QRESYNC's VANISHED); `vanished` is `None` when the server
+/// cannot tell (CONDSTORE without QRESYNC).
+#[derive(Debug, Clone, Default)]
+pub struct Changes {
+    pub changed: Vec<Changed>,
+    pub vanished: Option<Vec<u32>>,
+}
+
+/// The number of UIDs in a VANISHED response's ranges.
+fn vanished_count(uids: &[std::ops::RangeInclusive<u32>]) -> u32 {
+    uids.iter().map(|r| r.end().saturating_sub(*r.start()) + 1).sum()
 }
 
 /// Whether messages have files attached, by folder, UIDVALIDITY and UID (a
@@ -106,6 +131,12 @@ pub struct Conn {
     last_used: Instant,
     /// The account's attachment verdicts (see [`Verdicts`]).
     verdicts: Arc<Mutex<Verdicts>>,
+    /// CONDSTORE is enabled: SELECT reports HIGHESTMODSEQ and FETCH takes
+    /// CHANGEDSINCE (RFC 7162).
+    pub condstore: bool,
+    /// QRESYNC is enabled: SELECT takes the QRESYNC parameter and removals
+    /// come as VANISHED instead of EXPUNGE.
+    pub qresync: bool,
 }
 
 impl Conn {
@@ -143,13 +174,58 @@ impl Conn {
                 return Err(Error::new(ErrorKind::Auth, "Wrong user name or password.").with_detail(detail));
             }
         };
-        let mut conn = Conn { session, caps: Caps::default(), selected: None, last_used: Instant::now(), verdicts: Arc::default() };
+        let mut conn = Conn {
+            session,
+            caps: Caps::default(),
+            selected: None,
+            last_used: Instant::now(),
+            verdicts: Arc::default(),
+            condstore: false,
+            qresync: false,
+        };
         conn.refresh_caps().await?;
         if conn.caps.has("ID") {
             // Some servers (and their logs) like to know the client.
             let _ = conn.raw(&format!("ID (\"name\" \"LowMail\" \"version\" \"{}\")", env!("CARGO_PKG_VERSION"))).await;
         }
         Ok(conn)
+    }
+
+    /// Enables QRESYNC (or CONDSTORE alone) when the server offers it with
+    /// ENABLE, so folders can be synchronized by mod-sequence. Failures are
+    /// ignored: the connection then works as before.
+    pub async fn enable_modseq(&mut self) {
+        if !self.caps.has("ENABLE") {
+            return;
+        }
+        let want = if self.caps.has("QRESYNC") {
+            "QRESYNC"
+        } else if self.caps.has("CONDSTORE") {
+            "CONDSTORE"
+        } else {
+            return;
+        };
+        let mut enabled: Vec<String> = Vec::new();
+        let result = self
+            .raw_each(&format!("ENABLE {want}"), |resp| {
+                if let Response::Capabilities(list) = resp {
+                    for cap in list {
+                        if let async_imap::imap_proto::Capability::Atom(a) = cap {
+                            enabled.push(a.to_ascii_uppercase());
+                        }
+                    }
+                }
+            })
+            .await;
+        if result.is_ok() {
+            self.qresync = enabled.iter().any(|c| c == "QRESYNC");
+            self.condstore = self.qresync || enabled.iter().any(|c| c == "CONDSTORE");
+        }
+    }
+
+    /// Whether `path` is the folder selected on this connection.
+    pub fn is_selected(&self, path: &str) -> bool {
+        self.selected.as_ref().is_some_and(|s| s.path == path)
     }
 
     async fn refresh_caps(&mut self) -> Result<()> {
@@ -199,14 +275,140 @@ impl Conn {
             read_only: false,
             new_keywords: mailbox.permanent_flags.is_empty()
                 || mailbox.permanent_flags.iter().any(|f| matches!(f, async_imap::types::Flag::MayCreate)),
+            highest_modseq: if self.condstore { mailbox.highest_modseq } else { None },
         };
         self.drain_unsolicited();
         self.selected = Some(sel.clone());
         Ok(sel)
     }
 
-    /// Applies the EXISTS/EXPUNGE the server sent on its own to the selected
-    /// folder's message count.
+    /// Selects `path` with QRESYNC (RFC 7162 §3.2.5), handing the server the
+    /// state the client knows (`uid_validity`, `modseq`): the answer carries
+    /// the messages removed since (VANISHED (EARLIER)) and the flags changed
+    /// since, in the same round trip. When the UIDVALIDITY differs the server
+    /// sends no changes and the caller starts over.
+    pub async fn select_qresync(&mut self, path: &str, uid_validity: u32, modseq: u64) -> Result<(Selected, Changes)> {
+        use async_imap::imap_proto::ResponseCode;
+        self.selected = None;
+        let mut sel = Selected {
+            path: path.to_string(),
+            uid_validity: 0,
+            exists: 0,
+            uid_next: 0,
+            read_only: false,
+            new_keywords: true,
+            highest_modseq: None,
+        };
+        let mut permanent: Option<bool> = None;
+        let mut changes = Changes { changed: Vec::new(), vanished: Some(Vec::new()) };
+        let command = format!("SELECT {} (QRESYNC ({uid_validity} {modseq}))", quote(path));
+        let result = self
+            .raw_each(&command, |resp| match resp {
+                Response::MailboxData(async_imap::imap_proto::MailboxDatum::Exists(n)) => sel.exists = *n,
+                Response::Data { outcome, .. } | Response::Done { outcome, .. } => match &outcome.code {
+                    Some(ResponseCode::UidValidity(v)) => sel.uid_validity = *v,
+                    Some(ResponseCode::UidNext(n)) => sel.uid_next = *n,
+                    Some(ResponseCode::HighestModSeq(m)) => sel.highest_modseq = Some(*m),
+                    Some(ResponseCode::ReadOnly) => sel.read_only = true,
+                    Some(ResponseCode::PermanentFlags(list)) => permanent = Some(list.iter().any(|f| f == "\\*")),
+                    _ => {}
+                },
+                Response::Vanished { uids, .. } => {
+                    if let Some(v) = changes.vanished.as_mut() {
+                        for range in uids {
+                            v.extend(range.clone());
+                        }
+                    }
+                }
+                Response::Fetch(_, attrs) => {
+                    if let Some(c) = changed_of(attrs) {
+                        changes.changed.push(c);
+                    }
+                }
+                _ => {}
+            })
+            .await;
+        if let Err(err) = result {
+            return Err(if err.kind == ErrorKind::Server {
+                Error::not_found("The folder does not exist.").with_detail(err.detail.unwrap_or_default())
+            } else {
+                err
+            });
+        }
+        // No PERMANENTFLAGS: every flag is permanent.
+        sel.new_keywords = permanent.unwrap_or(true);
+        self.drain_unsolicited();
+        self.selected = Some(sel.clone());
+        Ok((sel, changes))
+    }
+
+    /// Flags changed in the selected folder since `modseq` (`UID FETCH 1:*
+    /// (UID FLAGS) (CHANGEDSINCE n)`), with the UIDs removed since when
+    /// QRESYNC is enabled (`VANISHED`).
+    pub async fn changed_since(&mut self, modseq: u64) -> Result<Changes> {
+        let mut changes = Changes { changed: Vec::new(), vanished: self.qresync.then(Vec::new) };
+        if self.selected.as_ref().is_some_and(|s| s.exists == 0) && !self.qresync {
+            return Ok(changes);
+        }
+        let vanished = if self.qresync { " VANISHED" } else { "" };
+        self.raw_each(&format!("UID FETCH 1:* (UID FLAGS) (CHANGEDSINCE {modseq}{vanished})"), |resp| match resp {
+            Response::Vanished { earlier: true, uids } => {
+                if let Some(v) = changes.vanished.as_mut() {
+                    for range in uids {
+                        v.extend(range.clone());
+                    }
+                }
+            }
+            Response::Fetch(_, attrs) => {
+                if let Some(c) = changed_of(attrs) {
+                    changes.changed.push(c);
+                }
+            }
+            _ => {}
+        })
+        .await?;
+        self.drain_unsolicited();
+        Ok(changes)
+    }
+
+    /// The flags of every message of the selected folder.
+    pub async fn all_flags(&mut self) -> Result<Vec<(u32, crate::model::Flags)>> {
+        let mut out = Vec::new();
+        if self.selected.as_ref().is_some_and(|s| s.exists == 0) {
+            return Ok(out);
+        }
+        self.raw_each("UID FETCH 1:* (UID FLAGS)", |resp| {
+            if let Response::Fetch(_, attrs) = resp
+                && let Some(c) = changed_of(attrs)
+            {
+                out.push((c.uid, c.flags));
+            }
+        })
+        .await?;
+        self.drain_unsolicited();
+        Ok(out)
+    }
+
+    /// The flags of `uids` in the selected folder; UIDs missing from the
+    /// answer no longer exist.
+    pub async fn fetch_flags(&mut self, uids: &[u32]) -> Result<Vec<(u32, crate::model::Flags)>> {
+        let mut out = Vec::new();
+        for chunk in uids.chunks(500) {
+            self.raw_each(&format!("UID FETCH {} (UID FLAGS)", uid_set(chunk)), |resp| {
+                if let Response::Fetch(_, attrs) = resp
+                    && let Some(c) = changed_of(attrs)
+                {
+                    out.push((c.uid, c.flags));
+                }
+            })
+            .await?;
+        }
+        self.drain_unsolicited();
+        Ok(out)
+    }
+
+    /// Applies the EXISTS/EXPUNGE (or VANISHED) the server sent on its own
+    /// to the selected folder's message count.
     fn apply_unsolicited(&mut self) {
         use async_imap::types::UnsolicitedResponse;
         while let Ok(update) = self.session.unsolicited_responses.try_recv() {
@@ -214,6 +416,11 @@ impl Conn {
                 match update {
                     UnsolicitedResponse::Exists(n) => sel.exists = n,
                     UnsolicitedResponse::Expunge(_) => sel.exists = sel.exists.saturating_sub(1),
+                    UnsolicitedResponse::Other(data) => {
+                        if let Response::Vanished { earlier: false, uids } = data.parsed() {
+                            sel.exists = sel.exists.saturating_sub(vanished_count(uids));
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -251,6 +458,7 @@ impl Conn {
                 match resp.parsed() {
                     Response::MailboxData(async_imap::imap_proto::MailboxDatum::Exists(n)) => sel.exists = *n,
                     Response::Expunge(_) => sel.exists = sel.exists.saturating_sub(1),
+                    Response::Vanished { earlier: false, uids } => sel.exists = sel.exists.saturating_sub(vanished_count(uids)),
                     _ => {}
                 }
             }
@@ -331,6 +539,24 @@ impl Conn {
     }
 }
 
+/// The UID, flags and mod-sequence of a FETCH response (MODSEQ 0 when it
+/// has none); `None` without a UID or flags.
+fn changed_of(attrs: &[async_imap::imap_proto::AttributeValue<'_>]) -> Option<Changed> {
+    use async_imap::imap_proto::AttributeValue;
+    let (mut uid, mut flags, mut modseq) = (None, None, 0);
+    for attr in attrs {
+        match attr {
+            AttributeValue::Uid(u) => uid = Some(*u),
+            AttributeValue::Flags(list) => {
+                flags = Some(messages::flags_of(list.iter().map(|f| async_imap::types::Flag::from(f.as_ref()))));
+            }
+            AttributeValue::ModSeq(m) => modseq = *m,
+            _ => {}
+        }
+    }
+    Some(Changed { uid: uid?, flags: flags?, modseq })
+}
+
 /// Quotes a string for IMAP. Folder names are 7-bit (modified UTF-7), so a
 /// quoted string always works for them; search terms go through
 /// `search::astring`, which can send literals.
@@ -373,6 +599,9 @@ pub struct Pool {
     permits: Arc<Semaphore>,
     caps: Mutex<Option<Caps>>,
     verdicts: Arc<Mutex<Verdicts>>,
+    /// New connections enable QRESYNC/CONDSTORE (only while the local cache
+    /// is on: without it they bring nothing).
+    modseq: std::sync::atomic::AtomicBool,
 }
 
 impl Pool {
@@ -384,7 +613,13 @@ impl Pool {
             permits: Arc::new(Semaphore::new(size.max(1))),
             caps: Mutex::new(None),
             verdicts: Arc::default(),
+            modseq: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    /// Whether connections opened from now on enable QRESYNC/CONDSTORE.
+    pub fn set_modseq(&self, on: bool) {
+        self.modseq.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn account(&self) -> &AccountConfig {
@@ -427,6 +662,9 @@ impl Pool {
         }
         let mut conn = Conn::open(&self.account, &self.password).await?;
         conn.verdicts = self.verdicts.clone();
+        if self.modseq.load(std::sync::atomic::Ordering::Relaxed) {
+            conn.enable_modseq().await;
+        }
         *self.caps.lock() = Some(conn.caps.clone());
         Ok(Pooled { conn: Some(conn), pool: self.clone(), _permit: permit, broken: false })
     }
