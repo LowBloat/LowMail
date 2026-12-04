@@ -8,6 +8,7 @@
 	import { UNDO_SEND_CHOICES } from "../../state/outbox.svelte";
 	import { errorText, t } from "../../i18n/index.svelte";
 	import { requestNotificationPermission } from "../../notify";
+	import { push } from "../../state/push.svelte";
 	import type { DesktopSettings, Settings as S } from "../../types";
 	import IdentitiesSettings from "./IdentitiesSettings.svelte";
 	import FoldersSettings from "./FoldersSettings.svelte";
@@ -32,6 +33,31 @@
 			return;
 		}
 		set("notifications", on);
+	}
+
+	// Notifications with the tab closed (Web Push): the webmail only, when
+	// the server has them on.
+	const pushShown = $derived(push.blocker !== "desktop" && push.blocker !== "server");
+	const pushUsable = $derived(!push.blocker && push.permission !== "denied");
+	const pushHint = $derived(
+		push.blocker === "insecure"
+			? t("push.blocked.insecure")
+			: push.blocker === "browser"
+				? t("push.blocked.browser")
+				: push.permission === "denied"
+					? t("push.blocked.permission")
+					: t("push.closed.hint"),
+	);
+	// The switch follows the browser's subscription, also when turning it on
+	// failed (permission refused) or a command changed it.
+	let pushChecked = $state(push.enabled);
+	$effect(() => {
+		pushChecked = push.enabled;
+	});
+
+	async function togglePush(on: boolean) {
+		await push.toggle(on);
+		pushChecked = push.enabled;
 	}
 
 	// Tray and start with the system belong to the app, not to the account.
@@ -87,6 +113,14 @@
 					<SettingItem label={t("settings.notifications.new")} description={t("settings.notifications.hint")}>
 						<Switch checked={s.notifications} aria-label={t("settings.notifications.new")} onchange={toggleNotifications} />
 					</SettingItem>
+					{#if pushShown}
+						<SettingItem label={t("push.closed")} description={pushHint}>
+							<Switch bind:checked={pushChecked} disabled={!pushUsable || push.busy} aria-label={t("push.closed")} onchange={togglePush} />
+						</SettingItem>
+						<SettingItem label={t("push.preview")} description={t("push.preview.hint")}>
+							<Switch checked={s.pushPreview} disabled={!pushUsable} aria-label={t("push.preview")} onchange={(v) => set("pushPreview", v)} />
+						</SettingItem>
+					{/if}
 				</FormSection>
 				{#if system}
 					<FormSection title={t("settings.system")} layout="list">

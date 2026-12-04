@@ -41,6 +41,8 @@ async fn start() -> Env {
         trust_proxy: false,
         pool_size: 2,
         smtp_auth: true,
+        web_push: true,
+        push_contact: None,
     };
     let (router, state) = lowmail_server::build(config).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -466,6 +466,8 @@ export interface Settings {
 	confirmPermanentDelete: boolean;
 	readReceipts: "ask" | "always" | "never";
 	notifications: boolean;
+	/** Web Push notifications show sender and subject (else just "New message"); read by the server. */
+	pushPreview: boolean;
 	pageSize: number;
 	sort: Sort;
 	/** The message list shows one row per conversation. */

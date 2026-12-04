@@ -38,6 +38,11 @@ pub struct Config {
     pub pool_size: usize,
     /// Sign in to the SMTP server (off for relays that trust the network).
     pub smtp_auth: bool,
+    /// Web Push notifications for browsers with the tab closed.
+    pub web_push: bool,
+    /// Who push services may contact about this server (VAPID `sub`):
+    /// `mailto:` or `https:`.
+    pub push_contact: Option<String>,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -121,7 +126,20 @@ impl Config {
             trust_proxy: flag("TRUST_PROXY").unwrap_or(false),
             pool_size: env("IMAP_CONNECTIONS").and_then(|v| v.parse().ok()).unwrap_or(3usize).clamp(1, 10),
             smtp_auth: flag("SMTP_AUTH").unwrap_or(true),
+            web_push: flag("PUSH").unwrap_or(true),
+            push_contact: env("PUSH_CONTACT"),
         })
+    }
+
+    /// The VAPID `sub` claim: the configured contact, else the postmaster
+    /// of the default domain, else the project's page.
+    pub fn push_subject(&self) -> String {
+        match (&self.push_contact, &self.default_domain) {
+            (Some(c), _) if c.starts_with("mailto:") || c.starts_with("https:") => c.clone(),
+            (Some(c), _) if c.contains('@') => format!("mailto:{c}"),
+            (_, Some(domain)) => format!("mailto:postmaster@{domain}"),
+            _ => env!("CARGO_PKG_REPOSITORY").to_string(),
+        }
     }
 
     /// The full address for a typed user name, or why it cannot sign in.
