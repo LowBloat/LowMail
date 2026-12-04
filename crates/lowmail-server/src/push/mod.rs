@@ -529,6 +529,7 @@ mod tests {
             in_reply_to: None,
             references: Vec::new(),
             list_unsubscribe: false,
+            snooze: None,
         }
     }
 
