@@ -10,6 +10,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::error::{Error, Result};
 use crate::model::{AccountConfig, Address, Contact, Draft, Identity, Label, SavedSearch};
 
+// Follow-up reminders (unified-followup).
+mod followups;
+
 pub struct Store {
     db: Mutex<Connection>,
 }
@@ -203,6 +206,7 @@ impl Store {
         db.pragma_update(None, "foreign_keys", "ON")?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch(SCHEMA)?;
+        db.execute_batch(followups::SCHEMA)?;
         Ok(Store { db: Mutex::new(db) })
     }
 
@@ -929,12 +933,13 @@ impl Store {
         Ok(())
     }
 
-    /// Owners with scheduled messages waiting or snoozed messages, so the
-    /// desktop signs them in at startup.
+    /// Owners with scheduled messages waiting, snoozed messages or follow-up
+    /// reminders waiting, so the desktop signs them in at startup.
     pub fn owners_with_timers(&self) -> Result<Vec<String>> {
         let db = self.db.lock();
         let mut stmt = db.prepare(
-            "SELECT owner FROM scheduled WHERE state = 'waiting' UNION SELECT owner FROM snoozed WHERE state IN ('snoozed', 'waking')",
+            "SELECT owner FROM scheduled WHERE state = 'waiting' UNION SELECT owner FROM snoozed WHERE state IN ('snoozed', 'waking')
+             UNION SELECT owner FROM followups WHERE state IN ('waiting', 'checking')",
         )?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         Ok(rows.filter_map(|r| r.ok()).collect())
@@ -964,7 +969,7 @@ impl Store {
         let mut db = self.db.lock();
         let tx = db.transaction()?;
         tx.execute("DELETE FROM accounts WHERE id = ?1", params![id])?;
-        for table in ["kv", "identities", "contacts", "unsubscribed", "scheduled", "scheduled_files", "snoozed"] {
+        for table in ["kv", "identities", "contacts", "unsubscribed", "scheduled", "scheduled_files", "snoozed", "followups"] {
             tx.execute(&format!("DELETE FROM {table} WHERE owner = ?1"), params![id])?;
         }
         tx.commit()?;

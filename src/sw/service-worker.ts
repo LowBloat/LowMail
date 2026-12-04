@@ -70,6 +70,8 @@ interface PushPayload {
 	account?: string;
 	folder?: string;
 	uid?: number | null;
+	/** A follow-up reminder that came due (its id). */
+	followUp?: string;
 }
 
 const sw = self as unknown as SwScope;
@@ -164,16 +166,20 @@ async function showPush(data: PushPayload) {
 		// The page's own notifications use the same tag: one replaces the other.
 		tag: data.tag || "lowmail-new",
 		icon: new URL("icons/icon-256.png", SCOPE).href,
-		data: { account: data.account ?? "", folder: data.folder ?? "", uid: data.uid ?? null },
+		data: { account: data.account ?? "", folder: data.folder ?? "", uid: data.uid ?? null, followUp: data.followUp ?? "" },
 	});
 }
 
 sw.addEventListener("notificationclick", (event) => {
 	event.notification.close();
-	const target = (event.notification.data ?? {}) as { account?: string; folder?: string; uid?: number | null };
+	const target = (event.notification.data ?? {}) as { account?: string; folder?: string; uid?: number | null; followUp?: string };
 	event.waitUntil(
 		(async () => {
-			const open = target.folder && target.uid ? { type: "lowmail:open", account: target.account, folder: target.folder, uid: target.uid } : null;
+			const open = target.followUp
+				? { type: "lowmail:open", account: target.account, folder: "", uid: 0, followUp: target.followUp }
+				: target.folder && target.uid
+					? { type: "lowmail:open", account: target.account, folder: target.folder, uid: target.uid }
+					: null;
 			const windows = await sw.clients.matchAll({ type: "window", includeUncontrolled: true });
 			const tab = windows.find((w) => inScope(new URL(w.url)) !== null);
 			if (tab) {
@@ -182,7 +188,12 @@ sw.addEventListener("notificationclick", (event) => {
 				return;
 			}
 			const url = new URL("./", SCOPE);
-			if (open) url.hash = "open?" + new URLSearchParams({ account: open.account ?? "", folder: open.folder, uid: String(open.uid) }).toString();
+			if (open)
+				url.hash =
+					"open?" +
+					new URLSearchParams(
+						open.followUp ? { account: open.account ?? "", followUp: open.followUp } : { account: open.account ?? "", folder: open.folder, uid: String(open.uid) },
+					).toString();
 			await sw.clients.openWindow(url.href);
 		})(),
 	);

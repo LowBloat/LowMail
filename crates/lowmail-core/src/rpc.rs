@@ -620,6 +620,7 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
         "calendar.respond" => ok(client.respond_invite(params(p)?).await?),
         m if m.starts_with("screener.") => crate::screener::dispatch(client, m, p).await,
         m if m.starts_with("ai.") => crate::ai::dispatch(client, m, p).await,
+        m if m.starts_with("followups.") => crate::followup::dispatch(client, m, p).await,
         _ => Err(Error::not_found(format!("Unknown method: {method}"))),
     }
 }

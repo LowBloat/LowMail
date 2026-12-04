@@ -29,14 +29,16 @@
 		ShieldAlert,
 		Undo2,
 		AlarmClock,
+		AlarmClockCheck,
 		AlarmClockOff,
 		Tag,
 		Sparkles,
 	} from "@lucide/svelte";
-	import { call, isDesktop, openAttachment, saveAttachment, saveMessage } from "../../api";
+	import { isDesktop, openAttachment, saveAttachment, saveMessage } from "../../api";
 	import { app } from "../../state/app.svelte";
 	import { compose } from "../../state/compose.svelte";
-	import { keyOf, mail } from "../../state/mail.svelte";
+	import { callFor, keyOfMessage, mail } from "../../state/mail.svelte";
+	import { unified } from "../../state/unified.svelte";
 	import { errorText, i18n, t } from "../../i18n/index.svelte";
 	import { displayName, formatAddress, fullDate, initials, listDate, size } from "../../format";
 	import type { Address, AttachmentInfo, MessageSummary, TrustWarning } from "../../types";
@@ -61,7 +63,10 @@
 	let receiptDismissed = $state(false);
 
 	const m = $derived(mail.message);
-	const ref = $derived(m ? { folder: m.folder, uid: m.uid } : null);
+	// A message of the lists of every account carries its account: replies,
+	// files and actions go there (unified-followup).
+	const ref = $derived(m ? { folder: m.folder, uid: m.uid, account: m.account } : null);
+	const accountChip = $derived(mail.merged && m?.account ? unified.chip(m.account) : null);
 	const files = $derived(m?.attachments.filter((a) => !a.inline) ?? []);
 	const inFolder = $derived(m ? mail.folders.find((f) => f.path === m.folder) : undefined);
 	const totalFiles = $derived(files.reduce((s, a) => s + a.size, 0));
@@ -72,7 +77,7 @@
 	let unsubscribeOpen = $state(false);
 	let summary = $state<ReturnType<typeof AiSummary> | null>(null);
 	/** The list row of the open message: its snooze mark (labels-snooze-schedule). */
-	const openRow = $derived(m ? mail.rows.get(keyOf(m.folder, m.uid)) : undefined);
+	const openRow = $derived(m ? mail.rows.get(keyOfMessage(m)) : undefined);
 
 	$effect(() => {
 		void mail.open;
@@ -86,24 +91,24 @@
 	// with the messages the grouped list put in its conversation. Shown open
 	// when the list is grouped by conversation.
 	let found = $state<MessageSummary[]>([]);
-	const thread = $derived(joinConversation(found, m ? mail.conversationOf(keyOf(m.folder, m.uid)) : []));
+	const thread = $derived(joinConversation(found, m ? mail.conversationOf(keyOfMessage(m)) : []));
 	let threadOpen = $state(false);
 	let threadKey = "";
 	$effect(() => {
 		const msg = m;
-		const key = msg ? keyOf(msg.folder, msg.uid) : "";
+		const key = msg ? keyOfMessage(msg) : "";
 		if (!msg || key === threadKey) return;
 		// Still in the conversation shown for the previous message (`thread`
 		// already holds the new message's list conversation).
-		const keepOpen = found.some((t) => keyOf(t.folder, t.uid) === key) || (!!threadKey && mail.conversationOf(threadKey).some((t) => keyOf(t.folder, t.uid) === key));
+		const keepOpen = found.some((t) => keyOfMessage(t) === key) || (!!threadKey && mail.conversationOf(threadKey).some((t) => keyOfMessage(t) === key));
 		threadKey = key;
 		if (!keepOpen) {
 			found = [];
 			threadOpen = mail.conversations.size > 0;
 		}
-		void call<MessageSummary[]>("messages.thread", { folder: msg.folder, uid: msg.uid })
+		void callFor<MessageSummary[]>(msg.account, "messages.thread", { folder: msg.folder, uid: msg.uid })
 			.then((list) => {
-				if (threadKey === key) found = list;
+				if (threadKey === key) found = msg.account ? list.map((s) => ({ ...s, account: msg.account })) : list;
 			})
 			.catch(() => {});
 	});
@@ -117,7 +122,7 @@
 		previews = {};
 		if (!msg) return;
 		for (const a of images) {
-			void call<{ url: string }>("messages.attachmentData", { folder: msg.folder, uid: msg.uid, part: a.part })
+			void callFor<{ url: string }>(msg.account, "messages.attachmentData", { folder: msg.folder, uid: msg.uid, part: a.part })
 				.then((r) => {
 					if (mail.message === msg) previews = { ...previews, [a.part]: r.url };
 				})
@@ -127,7 +132,7 @@
 	const lightboxItems = $derived(images.filter((a) => previews[a.part]).map((a) => ({ src: previews[a.part], alt: a.filename, caption: a.filename })));
 
 	function openFromThread(s: MessageSummary) {
-		void mail.openMessage(keyOf(s.folder, s.uid));
+		void mail.openMessage(keyOfMessage(s));
 	}
 
 	function fileIcon(a: AttachmentInfo) {
@@ -150,7 +155,7 @@
 
 	async function addContact(a: Address) {
 		try {
-			await call("contacts.save", { contact: { name: a.name ?? "", emails: [a.email] } });
+			await callFor(m?.account, "contacts.save", { contact: { name: a.name ?? "", emails: [a.email] } });
 			toast.success(t("contacts.added", { name: displayName(a) }));
 		} catch (e) {
 			toast.error(errorText(e));
@@ -259,20 +264,24 @@
 				{#snippet triggerChild(props)}
 					<button {...props} type="button" class="lm-reader__more" aria-label={t("action.more")} title={t("action.more")}><Ellipsis size={17} /></button>
 				{/snippet}
-				<DropdownMenuItem onclick={() => mail.setFlags([keyOf(m.folder, m.uid)], { seen: !m.flags.seen })}>
+				<DropdownMenuItem onclick={() => mail.setFlags([keyOfMessage(m)], { seen: !m.flags.seen })}>
 					{#snippet icon()}{#if m.flags.seen}<Mail size={14} />{:else}<MailOpen size={14} />{/if}{/snippet}
 					{m.flags.seen ? t("action.markUnread") : t("action.markRead")}
 				</DropdownMenuItem>
-				<DropdownMenuItem onclick={() => mail.setFlags([keyOf(m.folder, m.uid)], { flagged: !m.flags.flagged })}>
+				<DropdownMenuItem onclick={() => mail.setFlags([keyOfMessage(m)], { flagged: !m.flags.flagged })}>
 					{#snippet icon()}<Flag size={14} />{/snippet}
 					{m.flags.flagged ? t("action.unflag") : t("action.flag")}
 				</DropdownMenuItem>
 				<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:move"))}>{t("action.moveTo")}</DropdownMenuItem>
 				<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:move", { detail: { copy: true } }))}>{t("action.copyTo")}</DropdownMenuItem>
+				<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:remind"))}>
+					{#snippet icon()}<AlarmClockCheck size={14} />{/snippet}
+					{t("followup.remind")}
+				</DropdownMenuItem>
 				<DropdownMenuSeparator />
 				<DropdownMenuItem onclick={() => ref && compose.open("editAsNew", ref)}>{t("action.editAsNew")}</DropdownMenuItem>
 				<DropdownMenuItem onclick={() => printMessage(m)}>{t("action.print")}</DropdownMenuItem>
-				<DropdownMenuItem onclick={() => ref && saveMessage(ref.folder, ref.uid)}>{t("action.downloadEml")}</DropdownMenuItem>
+				<DropdownMenuItem onclick={() => ref && saveMessage(ref.folder, ref.uid, ref.account)}>{t("action.downloadEml")}</DropdownMenuItem>
 				<DropdownMenuItem onclick={() => (showHeaders = !showHeaders)}>{showHeaders ? t("action.hideHeaders") : t("action.showHeaders")}</DropdownMenuItem>
 				<DropdownMenuItem onclick={() => mail.viewSource()}>{t("action.viewSource")}</DropdownMenuItem>
 				<DropdownMenuSeparator />
@@ -284,7 +293,7 @@
 			<header class="lm-reader__head">
 				<div class="lm-reader__subject">
 					<h1>{m.subject || t("message.noSubject")}</h1>
-					<button type="button" class="lm-reader__flag" class:lm-reader__flag--on={m.flags.flagged} aria-label={m.flags.flagged ? t("action.unflag") : t("action.flag")} onclick={() => mail.setFlags([keyOf(m.folder, m.uid)], { flagged: !m.flags.flagged })}>
+					<button type="button" class="lm-reader__flag" class:lm-reader__flag--on={m.flags.flagged} aria-label={m.flags.flagged ? t("action.unflag") : t("action.flag")} onclick={() => mail.setFlags([keyOfMessage(m)], { flagged: !m.flags.flagged })}>
 						<Flag size={17} />
 					</button>
 				</div>
@@ -308,6 +317,7 @@
 							{t("message.toLine", { to: people([...m.to, ...m.cc]) || t("list.noRecipients") })} ▾
 						</button>
 					</div>
+					{#if accountChip}<span class="lm-label" data-color={accountChip.color} title={accountChip.title} data-testid="reader-account">{accountChip.text}</span>{/if}
 					<span class="lm-reader__date" title={fullDate(m.date)}>{listDate(m.date)}</span>
 				</div>
 				{#if details}
@@ -414,7 +424,7 @@
 					</button>
 					{#if threadOpen}
 						<ol class="lm-thread__list">
-							{#each thread as s (keyOf(s.folder, s.uid))}
+							{#each thread as s (keyOfMessage(s))}
 								{@const current = s.folder === m.folder && s.uid === m.uid}
 								<li>
 									<button type="button" class="lm-thread__item" class:lm-thread__item--current={current} class:lm-thread__item--unread={!s.flags.seen} aria-current={current ? "true" : undefined} onclick={() => openFromThread(s)}>
@@ -463,10 +473,10 @@
 									<span class="lm-hint">{size(a.size)}</span>
 								</div>
 								<Tooltip content={isDesktop ? t("attachment.open") : t("attachment.preview")}>
-									<IconButton variant="text" size="sm" aria-label={t("attachment.open")} onclick={() => openAttachment(m.folder, m.uid, a.part)}><ExternalLink size={15} /></IconButton>
+									<IconButton variant="text" size="sm" aria-label={t("attachment.open")} onclick={() => openAttachment(m.folder, m.uid, a.part, m.account)}><ExternalLink size={15} /></IconButton>
 								</Tooltip>
 								<Tooltip content={t("attachment.download")}>
-									<IconButton variant="text" size="sm" aria-label={t("attachment.download")} onclick={() => saveAttachment(m.folder, m.uid, a.part)}><Download size={15} /></IconButton>
+									<IconButton variant="text" size="sm" aria-label={t("attachment.download")} onclick={() => saveAttachment(m.folder, m.uid, a.part, m.account)}><Download size={15} /></IconButton>
 								</Tooltip>
 							</li>
 						{/each}

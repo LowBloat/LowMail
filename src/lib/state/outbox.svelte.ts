@@ -91,9 +91,9 @@ class OutboxState {
 	}
 
 	/** Hands a message to the engine to send in `seconds`. Throws when the
-	 * engine refuses it, so the editor stays open. */
-	async hold(draft: Draft, saveCopy: boolean, seconds: number) {
-		const accountId = currentAccountId();
+	 * engine refuses it, so the editor stays open. `accountId`: the account
+	 * it goes out from (a reply from the lists of every account). */
+	async hold(draft: Draft, saveCopy: boolean, seconds: number, accountId: string | null = currentAccountId()) {
 		const item = await callAs<OutboxItem>(accountId, "messages.sendLater", { draft, saveCopy, delaySeconds: seconds });
 		this.track(item.id, accountId, item.subject, item.waitMs, seconds * 1000);
 	}

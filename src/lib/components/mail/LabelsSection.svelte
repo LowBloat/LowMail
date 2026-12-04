@@ -51,6 +51,8 @@
 		if (!data) return;
 		e.preventDefault();
 		const keys: string[] = JSON.parse(data).filter((k: string) => parseKey(k).folder);
+		// These are the open account's labels (unified-followup: not for another account's messages).
+		if (mail.accountOf(keys) !== null) return;
 		void mail.setLabels(keys, [l.keyword], []);
 	}
 </script>

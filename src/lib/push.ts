@@ -30,6 +30,9 @@ export interface OpenTarget {
 	account: string;
 	folder: string;
 	uid: number;
+	/** unified-followup: the follow-up reminder that came due (its message
+	 * is looked up again, it may have moved). */
+	followUp?: string;
 }
 
 /** The message in a `#open?account=…&folder=…&uid=…` address (a notification
@@ -38,16 +41,18 @@ export function parseOpenHash(hash: string): OpenTarget | null {
 	const h = hash.startsWith("#") ? hash.slice(1) : hash;
 	if (!h.startsWith("open?")) return null;
 	const q = new URLSearchParams(h.slice(5));
-	return openTarget({ account: q.get("account"), folder: q.get("folder"), uid: q.get("uid") });
+	return openTarget({ account: q.get("account"), folder: q.get("folder"), uid: q.get("uid"), followUp: q.get("followUp") });
 }
 
 /** A checked target from a service worker message or an address. */
 export function openTarget(data: unknown): OpenTarget | null {
 	if (!data || typeof data !== "object") return null;
-	const d = data as { account?: unknown; folder?: unknown; uid?: unknown };
+	const d = data as { account?: unknown; folder?: unknown; uid?: unknown; followUp?: unknown };
+	const account = typeof d.account === "string" ? d.account : "";
+	if (typeof d.followUp === "string" && /^[\w-]{1,64}$/.test(d.followUp)) return { account, folder: "", uid: 0, followUp: d.followUp };
 	const uid = Number(d.uid);
 	if (typeof d.folder !== "string" || !d.folder || !Number.isInteger(uid) || uid <= 0) return null;
-	return { account: typeof d.account === "string" ? d.account : "", folder: d.folder, uid };
+	return { account, folder: d.folder, uid };
 }
 
 /** Why notifications with the tab closed cannot be turned on here, if not. */

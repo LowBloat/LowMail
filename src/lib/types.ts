@@ -82,6 +82,9 @@ export interface MessageSummary {
 	listUnsubscribe: boolean;
 	/** Snoozed by LowMail until `until`, or `back` from snooze (timers.rs). */
 	snooze?: SnoozeMark;
+	/** Desktop, in the lists of every account: the account the message
+	 * belongs to (set by the interface, not the engine). */
+	account?: string;
 }
 
 export interface SnoozeMark {
@@ -245,6 +248,9 @@ export interface UnsubscribeResult {
 export interface MessageRef {
 	folder: string;
 	uid: number;
+	/** Desktop: the message's account when it is not the open one (the lists
+	 * of every account); never sent to the engine. */
+	account?: string;
 }
 
 export type AttachmentSource =
@@ -281,6 +287,8 @@ export interface Draft {
 	requestReceipt: boolean;
 	draftRef: MessageRef | null;
 	messageId: string | null;
+	/** "Remind me if nobody replies" (followup.rs). */
+	followUp?: FollowUpAsk | null;
 }
 
 export interface Identity {
@@ -335,7 +343,35 @@ export type MailEvent =
 	| { type: "scheduledChanged" }
 	| { type: "scheduledSent"; id: string; subject: string; result: SendResult }
 	| { type: "scheduledFailed"; id: string; subject: string; error: { kind: string; message: string; detail?: string } }
-	| { type: "snoozeWoke"; folder: string; count: number };
+	| { type: "snoozeWoke"; folder: string; count: number }
+	| { type: "followUpsChanged" }
+	| { type: "followUpDue"; id: string; kind: FollowUpKind; subject: string; folder: string; uid: number };
+
+/** unified-followup: "remind me if nobody replies" in the editor: at a time,
+ * or this long after the message goes out (followup.rs `FollowUpAsk`). */
+export interface FollowUpAsk {
+	at?: number;
+	afterMs?: number;
+}
+
+export type FollowUpKind = "noReply" | "remind";
+
+/** A follow-up reminder (followup.rs `FollowUpItem`). */
+export interface FollowUpItem {
+	id: string;
+	kind: FollowUpKind;
+	/** Milliseconds since the epoch. */
+	dueAt: number;
+	/** In the Follow up list now (otherwise waiting for its time). */
+	due: boolean;
+	subject: string;
+	/** Recipients of a sent message, the sender of another. */
+	people: Address[];
+	folder: string;
+	uid: number;
+	messageId: string | null;
+	sentAt: number;
+}
 
 /** Label colours (model.rs `LABEL_COLORS`), shown with `--lm-label-*`. */
 export const LABEL_COLORS = ["slate", "crimson", "amber", "emerald", "cyan", "ocean", "violet", "rose"] as const;

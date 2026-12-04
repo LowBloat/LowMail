@@ -1,5 +1,5 @@
-//! Timed work of a signed-in account: scheduled sending (`scheduled.rs`)
-//! and snooze.
+//! Timed work of a signed-in account: scheduled sending (`scheduled.rs`),
+//! follow-up reminders (`followup.rs`) and snooze.
 //!
 //! Snoozing moves messages to the Snoozed folder (found by name, created on
 //! first use) and records where they came from and when they wake in the
@@ -34,7 +34,8 @@ impl Timers for MailClient {
         Box::pin(async move {
             let sends = self.scheduled.run_due(now).await;
             let wakes = self.wake_snoozed(now).await;
-            [sends, wakes].into_iter().flatten().min()
+            let reminders = self.followups.run_due(now).await;
+            [sends, wakes, reminders].into_iter().flatten().min()
         })
     }
 }

@@ -12,6 +12,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::compose::{self, DraftMeta, QuoteStyle, ResolvedAttachment};
 use crate::error::{Error, ErrorKind, Result};
+use crate::followup::FollowUps;
 use crate::imap::{FolderList, Pool};
 use crate::mime::{self, ReadOptions};
 pub use crate::model::SendResult;
@@ -156,6 +157,8 @@ pub struct MailClient {
     outbox: Outbox,
     /// Messages scheduled for a date and time, kept in the store.
     scheduled: Scheduled,
+    /// Follow-up reminders, kept in the store (followup.rs).
+    followups: FollowUps,
     /// Stops the timer loop (scheduled sending, snooze).
     stop_timers: Mutex<Option<watch::Sender<bool>>>,
     /// Conversations of the folders listed grouped.
@@ -199,8 +202,20 @@ impl MailClient {
                     }
                 }
             });
+            let checking = me.clone();
+            let check_reply = crate::followup::checker(move |record| {
+                let me = checking.clone();
+                async move {
+                    match me.upgrade() {
+                        Some(client) => client.has_reply(&record).await,
+                        None => Err(Error::new(ErrorKind::SessionExpired, "The account was closed.")),
+                    }
+                }
+            });
+            let scheduled = Scheduled::new(store.clone(), owner.clone(), send_scheduled, events.clone());
             MailClient {
-                scheduled: Scheduled::new(store.clone(), owner.clone(), send_scheduled, events.clone()),
+                followups: FollowUps::new(store.clone(), owner.clone(), check_reply, events.clone(), scheduled.wake.clone()),
+                scheduled,
                 owner,
                 pool,
                 store,
@@ -235,6 +250,10 @@ impl MailClient {
 
     pub(crate) fn pool(&self) -> &Arc<Pool> {
         &self.pool
+    }
+
+    pub(crate) fn followups(&self) -> &FollowUps {
+        &self.followups
     }
 
     pub fn password(&self) -> &str {
@@ -944,6 +963,7 @@ impl MailClient {
             mode: draft.mode,
             html: draft.html.is_some(),
             request_receipt: draft.request_receipt,
+            follow_up: draft.follow_up,
         }
     }
 
@@ -1109,12 +1129,14 @@ impl MailClient {
 
         let mut warnings = Vec::new();
         let mut saved = false;
+        let mut sent_copy = None;
         if save_copy {
             let copy = compose::build(&draft, &from, &files, true, None)?;
             match self.ensure_role(FolderRole::Sent).await {
                 Ok(sent) => match self.append_unique(&sent, &["\\Seen"], &copy.raw, &copy.message_id).await {
-                    Ok(_) => {
+                    Ok(uid) => {
                         saved = true;
+                        sent_copy = uid.map(|uid| MessageRef { folder: sent.clone(), uid });
                         self.emit(MailEvent::FolderChanged { folder: sent });
                     }
                     Err(e) => {
@@ -1141,6 +1163,7 @@ impl MailClient {
         if let Some(old) = &draft.draft_ref {
             let _ = self.delete_messages(&old.folder, &[old.uid], true).await;
         }
+        self.record_sent_followup(&draft, &outgoing.message_id, sent_copy);
         let mut people = draft.to.clone();
         people.extend(draft.cc.iter().cloned());
         people.extend(draft.bcc.iter().cloned());

@@ -2,9 +2,10 @@
 	// labels-snooze-schedule: the labels of a message as coloured chips.
 	import { labels } from "../../state/labels.svelte";
 
-	let { keywords, max = Infinity }: { keywords: string[] | undefined; max?: number } = $props();
+	// `account`: a row of another account (unified-followup) shows its labels.
+	let { keywords, max = Infinity, account }: { keywords: string[] | undefined; max?: number; account?: string } = $props();
 
-	const list = $derived(labels.of(keywords));
+	const list = $derived(labels.of(keywords, account));
 </script>
 
 {#if list.length}

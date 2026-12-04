@@ -38,6 +38,15 @@ describe("opening a notification's message", () => {
 		expect(openTarget({ folder: 3, uid: 1 })).toBeNull();
 		expect(openTarget(null)).toBeNull();
 	});
+
+	// unified-followup
+	test("a follow-up reminder", () => {
+		const id = "0f8c1d2e-3b4a-4c5d-8e9f-a0b1c2d3e4f5";
+		expect(openTarget({ followUp: id, folder: "Sent", uid: 4, account: "a@x" })).toEqual({ account: "a@x", folder: "", uid: 0, followUp: id });
+		expect(parseOpenHash(`#open?account=a%40x&followUp=${id}`)).toEqual({ account: "a@x", folder: "", uid: 0, followUp: id });
+		expect(openTarget({ followUp: "../x" })).toBeNull();
+		expect(openTarget({ followUp: "../x", folder: "INBOX", uid: 2 })).toEqual({ account: "", folder: "INBOX", uid: 2 });
+	});
 });
 
 test("why push cannot be turned on", () => {

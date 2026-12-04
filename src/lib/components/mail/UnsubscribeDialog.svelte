@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { AlertDialog, toast } from "@codeatlasdev/ui";
-	import { call, openExternal } from "../../api";
+	import { callAs, currentAccountId, openExternal } from "../../api";
 	import { app } from "../../state/app.svelte";
 	import { errorDetail, errorText, t } from "../../i18n/index.svelte";
 	import type { Message, UnsubscribeInfo, UnsubscribeMethod, UnsubscribeOption, UnsubscribeResult } from "../../types";
@@ -79,7 +79,8 @@
 		}
 		try {
 			// The way the user confirmed, and nothing else.
-			const result = await call<UnsubscribeResult>("messages.unsubscribe", {
+			// The message's own account (the lists of every account).
+			const result = await callAs<UnsubscribeResult>(message.account ?? currentAccountId(), "messages.unsubscribe", {
 				folder: m.folder,
 				uid: m.uid,
 				method: chosen.method,

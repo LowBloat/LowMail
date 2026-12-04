@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { Badge, Button, TextArea, toast } from "@codeatlasdev/ui";
 	import { CalendarDays, Check, CircleQuestionMark, Clock, Download, MapPin, MessageSquareText, Repeat, User, Users, X } from "@lucide/svelte";
-	import { call, saveAttachment } from "../../api";
+	import { callAs, currentAccountId, saveAttachment } from "../../api";
 	import { app } from "../../state/app.svelte";
 	import { errorText, i18n, t } from "../../i18n/index.svelte";
 	import { displayName } from "../../format";
@@ -58,7 +58,8 @@
 		if (sending) return;
 		sending = status;
 		try {
-			answer = await call<MyResponse>("calendar.respond", {
+			// The message's own account (the lists of every account).
+			answer = await callAs<MyResponse>(message.account ?? currentAccountId(), "calendar.respond", {
 				folder: message.folder,
 				uid: message.uid,
 				part: invite.part,
@@ -172,7 +173,7 @@
 			{/if}
 		{/if}
 		<span class="lm-spacer"></span>
-		<Button size="sm" variant="ghost" tone="neutral" onclick={() => saveAttachment(message.folder, message.uid, invite.part)}>
+		<Button size="sm" variant="ghost" tone="neutral" onclick={() => saveAttachment(message.folder, message.uid, invite.part, message.account)}>
 			{#snippet leading()}<Download size={14} />{/snippet}
 			{t("invite.download")}
 		</Button>

@@ -16,6 +16,8 @@
 	import LabelPicker from "./LabelPicker.svelte";
 	import ScheduledView from "./ScheduledView.svelte";
 	import SnoozeDialog from "./SnoozeDialog.svelte";
+	import FollowUpView from "./FollowUpView.svelte";
+	import RemindDialog from "./RemindDialog.svelte";
 
 	const SIDE_KEY = "lowmail.folders.width";
 	const LIST_KEY = "lowmail.list.width";
@@ -106,6 +108,8 @@
 			<ComposeView />
 		{:else if mail.virtual === "scheduled"}
 			<ScheduledView {narrow} onfolders={() => (foldersOpen = true)} />
+		{:else if mail.virtual === "followup"}
+			<FollowUpView {narrow} onfolders={() => (foldersOpen = true)} />
 		{:else if layout === "columns"}
 			<div class="lm-mail__columns">
 				<div class="lm-mail__list" style:width="{listWidth}px">
@@ -141,6 +145,7 @@
 <LabelPicker />
 <LabelEditDialog />
 <SnoozeDialog />
+<RemindDialog />
 
 <style>
 	.lm-mail {

@@ -12,6 +12,8 @@
 	import type { Folder as FolderT, FolderRole, Quota, SavedSearch } from "../../types";
 	import LabelsSection from "./LabelsSection.svelte";
 	import ScheduledFolderRow from "./ScheduledFolderRow.svelte";
+	import FollowUpFolderRow from "./FollowUpFolderRow.svelte";
+	import UnifiedRows from "./UnifiedRows.svelte";
 
 	let { onnavigate }: { onnavigate?: () => void } = $props();
 
@@ -173,6 +175,11 @@
 		e.preventDefault();
 		const keys: string[] = JSON.parse(data);
 		if (keys.every((k) => parseKey(k).folder === f.path)) return;
+		// These are the open account's folders (unified-followup: another account's messages stay out).
+		if (mail.accountOf(keys) !== null) {
+			toast.info(t("unified.otherAccount"));
+			return;
+		}
 		if (e.ctrlKey) void mail.copyTo(f.path, keys);
 		else void mail.moveTo(f.path, keys);
 	}
@@ -204,6 +211,7 @@
 				<span>{t("screener.banner", { n: screener.waiting })}</span>
 			</button>
 		{/if}
+		<UnifiedRows {onnavigate} />
 		<ul class="lm-folders__list" role="tree" aria-label={t("folders.title")}>
 			{#each visible as { folder: f, children } (f.path)}
 				{@const screened = screener.isScreener(f.path)}
@@ -245,6 +253,7 @@
 			{/each}
 		</ul>
 		<ScheduledFolderRow {onnavigate} />
+		<FollowUpFolderRow {onnavigate} />
 		{#if searches.list.length || searches.error}
 			<h2 class="lm-folders__heading" id="lm-saved-searches">{t("savedSearch.group")}</h2>
 			{#if searches.error}
