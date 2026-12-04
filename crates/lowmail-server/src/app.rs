@@ -28,6 +28,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::assets;
 use crate::config::Config;
+use crate::push::{Push, SubscribeRequest};
 use crate::sessions::{LoginLimiter, Session, Sessions};
 
 pub const COOKIE: &str = "lowmail_session";
@@ -41,6 +42,8 @@ pub struct AppState {
     pub store: Arc<Store>,
     pub sessions: Sessions,
     pub limiter: LoginLimiter,
+    /// Web Push, unless turned off (`LOWMAIL_PUSH=off`).
+    pub push: Option<Arc<Push>>,
     /// The server is stopping: sign-ins are refused.
     pub stopping: AtomicBool,
     /// Becomes true once the sessions are closed: event streams end.
@@ -54,6 +57,7 @@ impl AppState {
             store,
             sessions: Sessions::default(),
             limiter: LoginLimiter::default(),
+            push: None,
             stopping: AtomicBool::new(false),
             stopped: tokio::sync::watch::channel(false).0,
         }
@@ -116,6 +120,10 @@ pub fn router(state: Shared) -> Router {
         .route("/download/attachment", get(download_attachment))
         .route("/download/message", get(download_message))
         .route("/download/contacts", get(download_contacts))
+        .route("/push/key", get(push_key))
+        .route("/push/status", post(push_status))
+        .route("/push/subscribe", post(push_subscribe))
+        .route("/push/unsubscribe", post(push_unsubscribe))
         .layer(middleware::from_fn(csrf))
         .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-store")));
 
@@ -180,6 +188,7 @@ async fn config(State(state): State<Shared>) -> Json<Value> {
         "domain": state.config.default_domain,
         "version": env!("CARGO_PKG_VERSION"),
         "filters": state.config.sieve.is_some(),
+        "push": state.push.is_some(),
     }))
 }
 
@@ -226,6 +235,9 @@ async fn login(
     state.limiter.succeeded(&email);
     tracing::info!(user = %email, %ip, "signed in");
     let info = client.info();
+    if let Some(push) = &state.push {
+        push.follow(&client);
+    }
     let id = state.sessions.create(client, email);
     let cookie =
         Cookie::build((COOKIE, id)).http_only(true).same_site(SameSite::Strict).secure(secure_request(&state, &headers)).path("/").build();
@@ -371,4 +383,44 @@ async fn download_contacts(State(state): State<Shared>, jar: CookieJar) -> ApiRe
     let mut resp = file_response("contacts.vcf", "text/vcard", vcf.into_bytes(), false);
     resp.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/vcard; charset=utf-8"));
     Ok(resp)
+}
+
+// ---- Web Push ----
+
+fn push_service(state: &AppState) -> ApiResult<&Arc<Push>> {
+    state
+        .push
+        .as_ref()
+        .ok_or_else(|| Error::new(ErrorKind::Unsupported, "Notifications with the tab closed are off on this server.").into())
+}
+
+async fn push_key(State(state): State<Shared>, jar: CookieJar) -> ApiResult<Json<Value>> {
+    session(&state, &jar)?;
+    Ok(Json(json!({ "publicKey": push_service(&state)?.public_key() })))
+}
+
+#[derive(Deserialize)]
+struct EndpointBody {
+    endpoint: String,
+}
+
+/// Whether this browser's subscription is the signed-in user's.
+async fn push_status(State(state): State<Shared>, jar: CookieJar, Json(body): Json<EndpointBody>) -> ApiResult<Json<Value>> {
+    let (_, s) = session(&state, &jar)?;
+    let push = push_service(&state)?;
+    Ok(Json(json!({ "subscribed": push.is_subscribed(s.client.owner(), &body.endpoint)?, "publicKey": push.public_key() })))
+}
+
+async fn push_subscribe(State(state): State<Shared>, jar: CookieJar, Json(body): Json<SubscribeRequest>) -> ApiResult<Json<Value>> {
+    let (_, s) = session(&state, &jar)?;
+    push_service(&state)?.subscribe(s.client.owner(), body)?;
+    // New mail is watched for from now on, even after the tab closes.
+    s.client.start_watching();
+    Ok(Json(json!({})))
+}
+
+async fn push_unsubscribe(State(state): State<Shared>, jar: CookieJar, Json(body): Json<EndpointBody>) -> ApiResult<Json<Value>> {
+    session(&state, &jar)?;
+    push_service(&state)?.unsubscribe(&body.endpoint)?;
+    Ok(Json(json!({})))
 }

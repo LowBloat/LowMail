@@ -59,8 +59,9 @@ pub fn serve(path: &str) -> Response<Body> {
     let path = path.trim_start_matches('/');
     let (file, name) = match Ui::get(path).filter(|_| !path.is_empty()) {
         Some(f) => (Some(f), path),
-        // Unknown paths get the app, which routes on the client.
-        None if !path.starts_with("assets/") => (Ui::get("index.html"), "index.html"),
+        // Unknown paths get the app, which routes on the client; a missing
+        // service worker is a 404, so browsers drop an old registration.
+        None if !path.starts_with("assets/") && path != SERVICE_WORKER => (Ui::get("index.html"), "index.html"),
         None => (None, path),
     };
     let Some(file) = file else {
@@ -82,8 +83,18 @@ pub fn serve(path: &str) -> Response<Body> {
     if name.ends_with(".html") {
         headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_str(csp()).expect("valid CSP"));
     }
+    if name == SERVICE_WORKER {
+        // Always checked with the server (`no-cache` above), so a new build
+        // is found on the next visit; its scope is the folder it is served
+        // from (the app's), and it only reaches this origin.
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/javascript; charset=utf-8"));
+        headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'self'; object-src 'none'"));
+    }
     resp
 }
+
+/// The service worker the build writes next to index.html.
+pub const SERVICE_WORKER: &str = "sw.js";
 
 #[cfg(test)]
 mod tests {

@@ -4,6 +4,7 @@ pub mod app;
 pub mod assets;
 pub mod check;
 pub mod config;
+pub mod push;
 pub mod sessions;
 
 use std::net::SocketAddr;
@@ -18,8 +19,12 @@ use crate::config::Config;
 
 /// The router and its state for `config`, without listening.
 pub fn build(config: Config) -> anyhow::Result<(axum::Router, Arc<AppState>)> {
-    let store = Arc::new(Store::open(&config.data_dir.join("lowmail.db")).context("opening the database")?);
-    let state = Arc::new(AppState::new(config, store));
+    let db = config.data_dir.join("lowmail.db");
+    let store = Arc::new(Store::open(&db).context("opening the database")?);
+    let push = if config.web_push { Some(Arc::new(push::Push::open(&db, config.push_subject())?)) } else { None };
+    let mut state = AppState::new(config, store);
+    state.push = push;
+    let state = Arc::new(state);
     Ok((app::router(state.clone()), state))
 }
 
