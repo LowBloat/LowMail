@@ -22,6 +22,7 @@ use crate::scheduled::{self, Scheduled};
 use crate::sieve;
 use crate::smtp;
 use crate::store::Store;
+use crate::threads::{self, ThreadCache};
 use crate::trust::{self, TrustContext};
 use crate::unsubscribe;
 
@@ -69,6 +70,8 @@ const MAX_UPLOADS_TOTAL: usize = 200 * 1024 * 1024;
 const UPLOAD_TTL: Duration = Duration::from_secs(24 * 3600);
 /// Results of a search in every folder.
 const SEARCH_ALL_LIMIT: usize = 300;
+/// Messages whose conversation links one command fetches.
+const THREAD_BATCH: usize = 2000;
 
 #[derive(Default)]
 struct RawCache {
@@ -155,6 +158,10 @@ pub struct MailClient {
     scheduled: Scheduled,
     /// Stops the timer loop (scheduled sending, snooze).
     stop_timers: Mutex<Option<watch::Sender<bool>>>,
+    /// Conversations of the folders listed grouped.
+    threads: Mutex<ThreadCache>,
+    /// Use the server's `THREAD=REFERENCES` when offered (engine tests turn it off).
+    server_threads: AtomicBool,
 }
 
 impl MailClient {
@@ -203,6 +210,8 @@ impl MailClient {
                 stop_watch: Mutex::new(None),
                 unsubscribe_local: AtomicBool::new(false),
                 stop_timers: Mutex::new(None),
+                threads: Mutex::new(ThreadCache::default()),
+                server_threads: AtomicBool::new(true),
             }
         });
         client.start_timers();
@@ -435,10 +444,100 @@ impl MailClient {
             }
             let page: Vec<u32> = uids.iter().skip(offset as usize).take(limit as usize).copied().collect();
             let items = conn.fetch_summaries(folder, &page).await?;
-            Ok(MessagePage { folder: folder.to_string(), uid_validity: sel.uid_validity, total: uids.len() as u32, offset, items, uids })
+            Ok(MessagePage {
+                folder: folder.to_string(),
+                uid_validity: sel.uid_validity,
+                total: uids.len() as u32,
+                offset,
+                items,
+                uids,
+                threads: None,
+            })
         })?;
         self.mark_snoozed(&mut page.items);
         Ok(page)
+    }
+
+    /// The list grouped by conversation: each conversation where its first
+    /// message in `sort` order is, its messages after it (see `threads.rs`).
+    pub async fn list_conversations(&self, folder: &str, offset: u32, limit: u32, sort: &Sort, filter: &Filter) -> Result<MessagePage> {
+        let limit = limit.clamp(1, 500);
+        // Conversations with a message back from snooze go on top until read,
+        // as in the flat list.
+        let back = self.back_from_snooze(folder, sort);
+        let mut page = with_conn!(self.pool, true, |conn| {
+            let sel = conn.select(folder).await?;
+            let sorted = conn.sorted_uids(sort, filter).await?;
+            let mut threads = self.conversations_of(conn, folder, sel.uid_validity, &sorted).await?;
+            if !back.is_empty() {
+                let present: Vec<u32> = sorted.iter().filter(|u| back.contains(u)).copied().collect();
+                if !present.is_empty() {
+                    let unread: std::collections::HashSet<u32> =
+                        conn.fetch_summaries(folder, &present).await?.into_iter().filter(|s| !s.flags.seen).map(|s| s.uid).collect();
+                    let (mut top, rest): (Vec<Vec<u32>>, Vec<Vec<u32>>) =
+                        threads.into_iter().partition(|t| t.iter().any(|u| unread.contains(u)));
+                    top.extend(rest);
+                    threads = top;
+                }
+            }
+            let uids: Vec<u32> = threads.iter().flatten().copied().collect();
+            let page: Vec<u32> = uids.iter().skip(offset as usize).take(limit as usize).copied().collect();
+            let items = conn.fetch_summaries(folder, &page).await?;
+            Ok(MessagePage {
+                folder: folder.to_string(),
+                uid_validity: sel.uid_validity,
+                total: uids.len() as u32,
+                offset,
+                items,
+                uids,
+                threads: Some(threads),
+            })
+        })?;
+        self.mark_snoozed(&mut page.items);
+        Ok(page)
+    }
+
+    /// Conversations of `order` (UIDs of the selected folder): from the
+    /// cache, else from the server's `THREAD=REFERENCES`, else grouped here
+    /// from the links of every message of the folder (fetched once per
+    /// UIDVALIDITY, then only for new messages).
+    async fn conversations_of(&self, conn: &mut crate::imap::Conn, folder: &str, validity: u32, order: &[u32]) -> Result<Vec<Vec<u32>>> {
+        if let Some(found) = self.threads.lock().ready(folder, validity, order) {
+            return Ok(found);
+        }
+        let server = conn.caps.has("THREAD=REFERENCES")
+            && self.server_threads.load(Ordering::Relaxed)
+            && self.threads.lock().try_server(folder, validity);
+        if server {
+            match conn.thread_references().await {
+                Ok(threads) => {
+                    let mut cache = self.threads.lock();
+                    cache.set_server(folder, validity, &threads);
+                    // Messages the answer missed (arrived meanwhile) stand alone.
+                    return Ok(cache.known(folder, validity, order));
+                }
+                Err(e) if e.kind == ErrorKind::Server => self.threads.lock().server_refused(folder, validity),
+                Err(e) => return Err(e),
+            }
+        }
+        let all = conn.all_uids().await?;
+        let missing = self.threads.lock().missing(folder, validity, &all);
+        // In batches, kept as they come: a retry after a timeout goes on
+        // where this one stopped.
+        for batch in missing.chunks(THREAD_BATCH) {
+            let links = conn.thread_links(batch).await?;
+            self.threads.lock().add_links(folder, validity, links);
+        }
+        let mut cache = self.threads.lock();
+        cache.regroup(folder, validity, &all);
+        Ok(cache.known(folder, validity, order))
+    }
+
+    /// Engine tests only: group in the engine even when the server offers
+    /// `THREAD=REFERENCES`.
+    #[doc(hidden)]
+    pub fn disable_server_threads_for_tests(&self) {
+        self.server_threads.store(false, Ordering::Relaxed);
     }
 
     /// Summaries for UIDs the UI already knows (rows scrolled into view).
@@ -449,6 +548,13 @@ impl MailClient {
         })?;
         self.mark_snoozed(&mut items);
         Ok(items)
+    }
+
+    /// [`MailClient::search_all`] grouped by conversation.
+    pub async fn search_all_conversations(&self, filter: &Filter) -> Result<GroupedResults> {
+        let items = self.search_all(filter).await?;
+        let threads = threads::group_summaries(&items);
+        Ok(GroupedResults { items, threads })
     }
 
     /// Searches every folder; newest first.

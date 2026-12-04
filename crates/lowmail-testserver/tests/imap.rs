@@ -567,3 +567,53 @@ async fn keywords_store_fetch_search_and_permanentflags() {
     server.lock_keywords(false);
     s.logout().await.unwrap();
 }
+
+/// A message for the THREAD tests: `refs` become References.
+fn thread_mail(id: &str, refs: &[&str], subject: &str, day: u32) -> Vec<u8> {
+    let refs = if refs.is_empty() {
+        String::new()
+    } else {
+        format!("References: {}\r\n", refs.iter().map(|r| format!("<{r}>")).collect::<Vec<_>>().join(" "))
+    };
+    format!(
+        "From: a@example.com\r\nTo: alice@lowmail.test\r\nSubject: {subject}\r\nDate: {day} Oct 2025 10:00:00 +0000\r\nMessage-ID: <{id}>\r\n{refs}\r\nbody\r\n"
+    )
+    .into_bytes()
+}
+
+#[tokio::test]
+async fn thread_references() {
+    let server = server().await;
+    let deliver =
+        |id: &str, refs: &[&str], subject: &str, day: u32| server.deliver(ALICE, "Threads", &thread_mail(id, refs, subject, day), &[]);
+    let a = deliver("a@x", &[], "Plan", 1);
+    let b = deliver("b@x", &["a@x"], "Re: Plan", 3);
+    let c = deliver("c@x", &["a@x", "b@x"], "Re: Plan", 6);
+    // Two replies to a message that is not in the folder.
+    let d = deliver("d@x", &["gone@x"], "Re: Trip", 2);
+    let e = deliver("e@x", &["gone@x"], "Re: Trip", 4);
+    // A reply without references joins by subject.
+    let f = deliver("f@x", &[], "Lunch", 7);
+    let g = deliver("g@x", &[], "Re: Lunch", 8);
+    let h = deliver("h@x", &["a@x"], "Re: Plan", 5);
+
+    let mut c1 = Raw::connect(server.imap_addr()).await;
+    assert!(c1.line().await.contains("THREAD=REFERENCES"));
+    c1.send("t1 LOGIN alice@lowmail.test alice\r\nt2 SELECT Threads\r\n").await;
+    c1.until("t2 ").await;
+    c1.send("t3 UID THREAD REFERENCES UTF-8 ALL\r\n").await;
+    let lines = c1.until("t3 ").await;
+    assert!(lines.last().unwrap().starts_with("t3 OK"), "{lines:?}");
+    assert_eq!(lines[0], format!("* THREAD ({a} ({b} {c})({h}))(({d})({e}))({f} {g})"));
+
+    // Search criteria pick the messages threaded; sequence numbers without UID.
+    c1.send("t4 THREAD REFERENCES US-ASCII SUBJECT lunch\r\n").await;
+    let lines = c1.until("t4 ").await;
+    assert_eq!(lines[0], "* THREAD (6 7)");
+    c1.send("t5 UID THREAD REFERENCES UTF-8 SUBJECT nothing-like-this\r\n").await;
+    assert_eq!(c1.until("t5 ").await[0], "* THREAD");
+    c1.send("t6 UID THREAD ORDEREDSUBJECT UTF-8 ALL\r\n").await;
+    assert!(c1.until("t6 ").await[0].starts_with("t6 BAD"));
+    c1.send("t7 UID THREAD REFERENCES KOI8-R ALL\r\n").await;
+    assert!(c1.until("t7 ").await[0].starts_with("t7 NO [BADCHARSET"));
+}

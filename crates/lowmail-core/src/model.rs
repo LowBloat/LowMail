@@ -383,6 +383,20 @@ pub struct MessagePage {
     /// Every UID matching the filter, in list order, so the UI can select all
     /// and move through the list without loading every row.
     pub uids: Vec<u32>,
+    /// Grouped by conversation (`messages.list` with `group`): the UIDs of
+    /// each conversation, conversations and their messages in list order;
+    /// `uids` is these lists one after another.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Vec<Vec<u32>>>,
+}
+
+/// Search results of every folder grouped by conversation: indexes into
+/// `items`, in the order of each conversation's first message there.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupedResults {
+    pub items: Vec<MessageSummary>,
+    pub threads: Vec<Vec<u32>>,
 }
 
 #[derive(Debug, Clone, Serialize)]

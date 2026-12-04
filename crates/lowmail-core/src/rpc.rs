@@ -130,9 +130,16 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
                 sort: Sort,
                 #[serde(default)]
                 filter: Filter,
+                /// Grouped by conversation (the page carries `threads`).
+                #[serde(default)]
+                group: bool,
             }
             let a: A = params(p)?;
-            ok(client.list(&a.folder, a.offset, a.limit, &a.sort, &a.filter).await?)
+            if a.group {
+                ok(client.list_conversations(&a.folder, a.offset, a.limit, &a.sort, &a.filter).await?)
+            } else {
+                ok(client.list(&a.folder, a.offset, a.limit, &a.sort, &a.filter).await?)
+            }
         }
         "messages.summaries" => {
             let a: MessagesArg = params(p)?;
@@ -142,9 +149,12 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
             #[derive(Deserialize)]
             struct A {
                 filter: Filter,
+                /// Grouped by conversation: `{ items, threads }` instead of the list.
+                #[serde(default)]
+                group: bool,
             }
             let a: A = params(p)?;
-            ok(client.search_all(&a.filter).await?)
+            if a.group { ok(client.search_all_conversations(&a.filter).await?) } else { ok(client.search_all(&a.filter).await?) }
         }
         "messages.get" => {
             #[derive(Deserialize)]

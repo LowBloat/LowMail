@@ -23,6 +23,7 @@ import {
 	Mail,
 	MailOpen,
 	Maximize2,
+	MessagesSquare,
 	Monitor,
 	Moon,
 	OctagonAlert,
@@ -255,6 +256,21 @@ function accountCommands(): Command[] {
 		}));
 }
 
+/** Groups the list by conversation, or ungroups it (the one that changes something). */
+function conversationCommands(): Command[] {
+	return [true, false].map(
+		(on): Command => ({
+			id: on ? "conversations.group" : "conversations.ungroup",
+			group: "view",
+			label: () => t(on ? "conversations.group" : "conversations.ungroup"),
+			keywords: ["conversation", "conversa", "thread", "threads", "group", "agrupar", "list", "lista"],
+			icon: MessagesSquare,
+			when: () => app.settings.groupConversations !== on,
+			run: () => mail.setGrouping(on),
+		}),
+	);
+}
+
 let registered = false;
 
 /** Adds LowMail's commands and groups to the registry, once. */
@@ -272,6 +288,7 @@ export function registerBuiltinCommands() {
 	];
 	groups.forEach(([id, label], order) => registry.defineGroup({ id, label, order: (order + 1) * 10 }));
 	registry.register(staticCommands());
+	registry.register(conversationCommands());
 	registry.registerProvider("folders", folderCommands);
 	registry.registerProvider("move", moveCommands);
 	registry.registerProvider("settings", settingsCommands);

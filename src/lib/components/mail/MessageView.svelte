@@ -48,6 +48,7 @@
 	import { labels } from "../../state/labels.svelte";
 	import LabelChips from "./LabelChips.svelte";
 	import SnoozeHint from "./SnoozeHint.svelte";
+	import { joinConversation } from "../../conversations";
 
 	let { back = false }: { back?: boolean } = $props();
 
@@ -76,23 +77,28 @@
 		unsubscribeOpen = false;
 	});
 
-	// The conversation of the open message, loaded after the message itself.
-	let thread = $state<MessageSummary[]>([]);
+	// The conversation of the open message, loaded after the message itself,
+	// with the messages the grouped list put in its conversation. Shown open
+	// when the list is grouped by conversation.
+	let found = $state<MessageSummary[]>([]);
+	const thread = $derived(joinConversation(found, m ? mail.conversationOf(keyOf(m.folder, m.uid)) : []));
 	let threadOpen = $state(false);
 	let threadKey = "";
 	$effect(() => {
 		const msg = m;
 		const key = msg ? keyOf(msg.folder, msg.uid) : "";
 		if (!msg || key === threadKey) return;
-		const keepOpen = thread.some((t) => keyOf(t.folder, t.uid) === key);
+		// Still in the conversation shown for the previous message (`thread`
+		// already holds the new message's list conversation).
+		const keepOpen = found.some((t) => keyOf(t.folder, t.uid) === key) || (!!threadKey && mail.conversationOf(threadKey).some((t) => keyOf(t.folder, t.uid) === key));
 		threadKey = key;
 		if (!keepOpen) {
-			thread = [];
-			threadOpen = false;
+			found = [];
+			threadOpen = mail.conversations.size > 0;
 		}
 		void call<MessageSummary[]>("messages.thread", { folder: msg.folder, uid: msg.uid })
 			.then((list) => {
-				if (threadKey === key) thread = list;
+				if (threadKey === key) found = list;
 			})
 			.catch(() => {});
 	});

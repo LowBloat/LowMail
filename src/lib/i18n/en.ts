@@ -963,4 +963,13 @@ export const en: Dict = {
 	"scheduled.failed": "A scheduled message could not be sent: {subject}",
 	"scheduled.failedHint": "Sending failed; change the time to try again, or edit it.",
 	"scheduled.sending": "Being sent now.",
+	// conversations
+	"conversations.group": "Group by conversation",
+	"conversations.groupHint": "One row per conversation in the message list; actions on a row apply to all its messages in the folder.",
+	"conversations.ungroup": "Show each message on its own row",
+	"conversations.expand": "Show the conversation's messages",
+	"conversations.collapse": "Hide the conversation's messages",
+	"conversations.count.one": "{n} message",
+	"conversations.count.other": "{n} messages",
+	"shortcuts.conversation": "Show or hide a conversation's messages",
 };
