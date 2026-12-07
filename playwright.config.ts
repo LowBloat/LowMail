@@ -68,6 +68,8 @@ export default defineConfig({
 			LOWMAIL_AI_PRIVATE_URLS: "1",
 			// The local copy of the mail and its index, per session (e2e/cache.spec.ts).
 			LOWMAIL_CACHE: "session",
+			// oauth: a stub provider on a free port, offered on the sign-in page (e2e/oauth.spec.ts).
+			LOWMAIL_DEMO_OAUTH: "1",
 		},
 	},
 });

@@ -179,7 +179,7 @@ impl MailClient {
         let body = MimePart::new("multipart/alternative", vec![MimePart::new("text/plain", text), calendar_part]);
         let raw_reply =
             builder.body(body).write_to_vec().map_err(|e| Error::internal("Could not build the message.").with_detail(e.to_string()))?;
-        smtp::send(self.account(), self.password(), &from.email, std::slice::from_ref(&organizer.email), &raw_reply).await?;
+        smtp::send(self.account(), self.credentials(), &from.email, std::slice::from_ref(&organizer.email), &raw_reply).await?;
 
         if r.save_copy {
             match self.ensure_role(FolderRole::Sent).await {

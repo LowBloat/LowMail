@@ -4,6 +4,7 @@ pub mod app;
 pub mod assets;
 pub mod check;
 pub mod config;
+pub mod oauth;
 pub mod push;
 pub mod sessions;
 
@@ -19,12 +20,19 @@ use crate::config::Config;
 
 /// The router and its state for `config`, without listening.
 pub fn build(config: Config) -> anyhow::Result<(axum::Router, Arc<AppState>)> {
+    build_with(config, oauth::WebOAuth::from_env()?)
+}
+
+/// `build` with the OAuth providers given rather than read from the
+/// environment.
+pub fn build_with(config: Config, oauth: Option<oauth::WebOAuth>) -> anyhow::Result<(axum::Router, Arc<AppState>)> {
     let db = config.data_dir.join("lowmail.db");
     let store = Arc::new(Store::open(&db).context("opening the database")?);
     let push = if config.web_push { Some(Arc::new(push::Push::open(&db, config.push_subject())?)) } else { None };
     let mut state = AppState::new(config, store);
     state.push = push;
     state.ai = Arc::new(config::ai_policy()?);
+    state.oauth = oauth.map(Arc::new);
     let state = Arc::new(state);
     Ok((app::router(state.clone()), state))
 }

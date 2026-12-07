@@ -569,7 +569,8 @@ impl Connection {
         }
         p.sp()?;
         let mechanism = p.atom()?;
-        if !mechanism.eq_ignore_ascii_case("PLAIN") {
+        let token_mechanism = sasl::TokenMechanism::parse(&mechanism);
+        if !mechanism.eq_ignore_ascii_case("PLAIN") && token_mechanism.is_none() {
             return no("Unsupported authentication mechanism");
         }
         let response = if p.opt_sp() && !p.is_end() {
@@ -588,6 +589,29 @@ impl Connection {
         };
         if response == b"*" {
             return bad("AUTHENTICATE cancelled");
+        }
+        if let Some(mechanism) = token_mechanism {
+            let refusal = match mechanism.decode(&response) {
+                None => None,
+                Some((user, token)) => match self.store.authenticate_bearer(&user, &token) {
+                    Ok(login) => {
+                        tracing::debug!(%login, "imap token login");
+                        self.user = Some(login);
+                        return ok("AUTHENTICATE completed");
+                    }
+                    Err(refusal) => Some(refusal),
+                },
+            };
+            if let Some(refusal) = refusal {
+                // The JSON error as a challenge, answered with a dummy
+                // message before the NO (RFC 7628 §3.2.3).
+                let challenge = sasl::encode_base64(refusal.challenge().as_bytes());
+                self.out.extend_from_slice(format!("+ {challenge}\r\n").as_bytes());
+                if self.flush().await.is_err() || !matches!(self.reader.read_line(MAX_LINE).await, Ok(Some(_))) {
+                    return no("Connection lost");
+                }
+            }
+            return no("[AUTHENTICATIONFAILED] Invalid token");
         }
         let login = sasl::decode_plain(&response).and_then(|(user, pass)| self.store.authenticate(&user, &pass));
         match login {

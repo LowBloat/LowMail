@@ -1,8 +1,10 @@
 //! LowMail app (desktop and Android): the shared engine (`lowmail-core`)
 //! behind Tauri commands. Accounts live in the local database, passwords in
-//! the system's credential store (see `secrets`).
+//! the system's credential store (see `secrets`), and accounts can sign in
+//! with Google, Microsoft or an OpenID provider instead (see `oauth`).
 
 mod files;
+mod oauth;
 mod secrets;
 #[cfg(desktop)]
 mod tray;
@@ -15,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use lowmail_core::cache::CachePolicy;
 use lowmail_core::model::{AccountConfig, Upload};
+use lowmail_core::oauth::Credentials;
 use lowmail_core::service::{AccountInfo, MailClient};
 use lowmail_core::store::Store;
 use lowmail_core::{Error, ErrorKind, Result};
@@ -103,16 +106,21 @@ impl AppState {
         }
         let account = self.account(id)?;
         let typed = password.is_some();
-        let password = match password.or_else(|| secrets::stored(id)) {
-            Some(p) => p,
-            None => return Err(Error::new(ErrorKind::Auth, "password-required")),
+        let credentials = match password {
+            Some(p) => Credentials::Password(p),
+            None => match oauth::stored_credentials(&self.store, id)? {
+                Some(c) => c,
+                None => match secrets::stored(id) {
+                    Some(p) => Credentials::Password(p),
+                    None => return Err(Error::new(ErrorKind::Auth, "password-required")),
+                },
+            },
         };
         let policy = self.cache_policy(typed);
-        let client =
-            MailClient::connect_with(account, password.clone(), self.store.clone(), id.to_string(), POOL_SIZE, Some(policy)).await?;
+        let client = MailClient::sign_in(account, credentials.clone(), self.store.clone(), id.to_string(), POOL_SIZE, Some(policy)).await?;
         client.ai().set_policy(ai_policy());
-        if typed {
-            let _ = secrets::remember(id, &password);
+        if let (true, Credentials::Password(p)) = (typed, &credentials) {
+            let _ = secrets::remember(id, p);
         }
         if self.outbox_closed.load(Ordering::SeqCst) {
             client.set_outbox_open(false);
@@ -172,7 +180,13 @@ fn accounts_list(state: State<'_, AppState>) -> Result<Vec<AccountConfig>> {
 }
 
 #[tauri::command]
-async fn account_save(state: State<'_, AppState>, mut account: AccountConfig, password: Option<String>) -> Result<AccountConfig> {
+async fn account_save(
+    state: State<'_, AppState>,
+    signing_in: State<'_, oauth::OAuthState>,
+    mut account: AccountConfig,
+    password: Option<String>,
+    oauth_grant: Option<String>,
+) -> Result<AccountConfig> {
     account.email = account.email.trim().to_string();
     lowmail_core::compose::validate_address(&account.email)?;
     if account.username.trim().is_empty() {
@@ -181,8 +195,20 @@ async fn account_save(state: State<'_, AppState>, mut account: AccountConfig, pa
     if account.id.is_empty() {
         account.id = uuid::Uuid::new_v4().to_string();
     }
-    if let Some(p) = password.filter(|p| !p.is_empty()) {
-        secrets::remember(&account.id, &p)?;
+    let password = password.filter(|p| !p.is_empty());
+    let oauth_grant = oauth_grant.filter(|g| !g.is_empty());
+    if oauth_grant.is_some() {
+        // The provider's user name is the address.
+        account.username = account.email.clone();
+    }
+    // The credentials first: an address that does not match the provider's
+    // sign-in leaves the account as it was.
+    if let Some(grant) = &oauth_grant {
+        signing_in.save(&state.store, grant, &account)?;
+    } else if let Some(p) = &password {
+        secrets::remember(&account.id, p)?;
+        // A password replaces the provider sign-in.
+        oauth::forget(&state.store, &account.id)?;
     }
     state.store.save_account(&account)?;
     // The identity name follows the account name the first time.
@@ -201,16 +227,30 @@ async fn account_save(state: State<'_, AppState>, mut account: AccountConfig, pa
 async fn account_delete(state: State<'_, AppState>, id: String) -> Result<()> {
     state.drop_client(&id).await;
     secrets::forget(&id);
+    let _ = oauth::forget(&state.store, &id);
     secrets::forget(&format!("ai-{id}"));
     lowmail_core::cache::remove_files(&state.cache_dir, &id);
     state.store.delete_account(&id)
 }
 
 #[tauri::command]
-async fn account_test(account: AccountConfig, password: Option<String>) -> Result<()> {
-    let password =
-        password.filter(|p| !p.is_empty()).or_else(|| secrets::stored(&account.id)).ok_or_else(|| Error::invalid("Enter the password."))?;
-    lowmail_core::service::test_account(&account, &password).await
+async fn account_test(
+    state: State<'_, AppState>,
+    signing_in: State<'_, oauth::OAuthState>,
+    account: AccountConfig,
+    password: Option<String>,
+    oauth_grant: Option<String>,
+) -> Result<()> {
+    let credentials = if let Some(grant) = oauth_grant.filter(|g| !g.is_empty()) {
+        signing_in.peek(&grant)?
+    } else if let Some(p) = password.filter(|p| !p.is_empty()) {
+        Credentials::Password(p)
+    } else if let Some(c) = oauth::stored_credentials(&state.store, &account.id)? {
+        c
+    } else {
+        Credentials::Password(secrets::stored(&account.id).ok_or_else(|| Error::invalid("Enter the password."))?)
+    };
+    lowmail_core::service::test_account(&account, &credentials).await
 }
 
 #[tauri::command]
@@ -219,14 +259,30 @@ async fn account_discover(email: String) -> Result<AccountConfig> {
 }
 
 #[tauri::command]
-async fn account_connect(state: State<'_, AppState>, id: String, password: Option<String>) -> Result<AccountInfo> {
+async fn account_connect(
+    state: State<'_, AppState>,
+    signing_in: State<'_, oauth::OAuthState>,
+    id: String,
+    password: Option<String>,
+    oauth_grant: Option<String>,
+) -> Result<AccountInfo> {
+    if let Some(grant) = oauth_grant.filter(|g| !g.is_empty()) {
+        // Signed in again with the provider: the new token replaces the old.
+        let account = state.account(&id)?;
+        signing_in.save(&state.store, &grant, &account)?;
+        state.drop_client(&id).await;
+    }
     let client = state.client(Some(&id), password.filter(|p| !p.is_empty())).await?;
     Ok(client.info())
 }
 
+/// The account can sign in without asking: a saved password or token.
 #[tauri::command]
-fn account_has_password(id: String) -> bool {
-    secrets::stored(&id).is_some()
+fn account_has_password(state: State<'_, AppState>, id: String) -> bool {
+    match oauth::settings(&state.store, &id) {
+        Some(_) => oauth::has_token(&id),
+        None => secrets::stored(&id).is_some(),
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -373,6 +429,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
         .manage(window::FirstShow::default())
+        .manage(oauth::OAuthState::default())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             #[cfg(mobile)]
@@ -398,7 +455,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 let state = timed.state::<AppState>();
                 for id in state.store.owners_with_timers().unwrap_or_default() {
-                    if secrets::stored(&id).is_some() {
+                    if secrets::stored(&id).is_some() || oauth::has_token(&id) {
                         // A failure (offline) is retried when the window signs in.
                         let _ = state.client(Some(&id), None).await;
                     }
@@ -424,6 +481,10 @@ pub fn run() {
             account_discover,
             account_connect,
             account_has_password,
+            oauth::oauth_providers,
+            oauth::oauth_sign_in,
+            oauth::oauth_cancel,
+            oauth::account_oauth,
             watch,
             upload,
             files::upload_pick,

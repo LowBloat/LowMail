@@ -14,6 +14,7 @@ pub mod labels;
 pub mod mime;
 pub mod model;
 pub mod net;
+pub mod oauth;
 pub mod outbox;
 pub mod rpc;
 pub mod sanitize;

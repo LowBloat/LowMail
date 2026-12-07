@@ -227,7 +227,7 @@ pub async fn run(config: Config, email: &str, password: String, send_to: Option<
 
     // SMTP: sign-in always, a real message only when asked.
     let t = Instant::now();
-    match lowmail_core::smtp::test(&account, &password).await {
+    match lowmail_core::smtp::test(&account, client.credentials()).await {
         Ok(()) => r.ok("SMTP sign-in", "accepted", t),
         Err(e) => r.fail("SMTP sign-in", &e),
     }

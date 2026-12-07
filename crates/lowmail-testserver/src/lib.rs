@@ -23,6 +23,7 @@
 mod imap;
 mod io;
 mod message;
+mod oauth;
 mod sasl;
 mod seed;
 mod sieve;
@@ -38,6 +39,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::message::MessageData;
+pub use crate::oauth::{MAIL_SCOPE, OAuthConfig};
 use crate::store::Store;
 
 /// Server configuration. Ports set to `0` select an ephemeral port.
@@ -55,6 +57,9 @@ pub struct Config {
     pub seed_demo_data: bool,
     /// Accounts as `(email, password)`; the email is also the login name.
     pub users: Vec<(String, String)>,
+    /// Also run a stub OAuth 2.0 / OpenID authorization server whose
+    /// access tokens the mail protocols accept (XOAUTH2, OAUTHBEARER).
+    pub oauth: Option<OAuthConfig>,
 }
 
 impl Default for Config {
@@ -66,6 +71,7 @@ impl Default for Config {
             sieve_port: 4190,
             seed_demo_data: true,
             users: vec![("alice@lowmail.test".to_owned(), "alice".to_owned()), ("bob@lowmail.test".to_owned(), "bob".to_owned())],
+            oauth: None,
         }
     }
 }
@@ -90,9 +96,11 @@ pub struct Server {
     sieve_addr: SocketAddr,
     tasks: Vec<JoinHandle<()>>,
     hang_up: tokio::sync::watch::Sender<u64>,
+    oauth: Option<Arc<oauth::Stub>>,
 }
 
-/// Starts the IMAP, SMTP and ManageSieve listeners.
+/// Starts the IMAP, SMTP and ManageSieve listeners (and the OAuth stub when
+/// configured).
 pub async fn start(config: Config) -> anyhow::Result<Server> {
     let store = Arc::new(Store::new(&config.users));
     if config.seed_demo_data {
@@ -107,14 +115,27 @@ pub async fn start(config: Config) -> anyhow::Result<Server> {
     let sieve_addr = sieve.local_addr()?;
 
     let (hang_up, _) = tokio::sync::watch::channel(0);
-    let tasks = vec![
+    let mut tasks = vec![
         tokio::spawn(accept_loop(imap, store.clone(), hang_up.subscribe(), imap::handle)),
         tokio::spawn(accept_loop(smtp, store.clone(), hang_up.subscribe(), smtp::handle)),
         tokio::spawn(accept_loop(sieve, store.clone(), hang_up.subscribe(), sieve::handle)),
     ];
+    let oauth = match config.oauth {
+        Some(oauth_config) => {
+            let listener = bind(config.bind, oauth_config.port, "OAuth").await?;
+            let addr = listener.local_addr()?;
+            let host = if addr.ip().is_unspecified() { IpAddr::V4(Ipv4Addr::LOCALHOST) } else { addr.ip() };
+            let issuer = format!("http://{}", SocketAddr::new(host, addr.port()));
+            tracing::info!(%issuer, "stub OAuth server listening");
+            let stub = Arc::new(oauth::Stub::new(oauth_config, issuer, store.clone()));
+            tasks.push(tokio::spawn(oauth::serve(listener, stub.clone())));
+            Some(stub)
+        }
+        None => None,
+    };
     tracing::info!(%imap_addr, %smtp_addr, %sieve_addr, "lowmail test server listening");
 
-    Ok(Server { store, imap_addr, smtp_addr, sieve_addr, tasks, hang_up })
+    Ok(Server { store, imap_addr, smtp_addr, sieve_addr, tasks, hang_up, oauth })
 }
 
 async fn bind(ip: IpAddr, port: u16, what: &str) -> anyhow::Result<TcpListener> {
@@ -235,6 +256,50 @@ impl Server {
             .account(user)
             .map(|account| account.scripts.iter().map(|s| (s.name.clone(), s.content.clone(), s.active)).collect())
             .unwrap_or_default()
+    }
+
+    /// The stub OAuth server's issuer URL (`http://127.0.0.1:<port>`), when
+    /// it runs; its OpenID configuration is at
+    /// `<issuer>/.well-known/openid-configuration`.
+    pub fn oauth_issuer(&self) -> Option<String> {
+        self.oauth.as_ref().map(|s| s.issuer().to_string())
+    }
+
+    fn stub(&self) -> &oauth::Stub {
+        self.oauth.as_deref().expect("the OAuth stub runs (Config::oauth)")
+    }
+
+    /// An access token for `user` that the mail protocols accept for
+    /// `lifetime`, as if the stub had issued it (with the mail scope).
+    ///
+    /// # Panics
+    ///
+    /// Panics if the OAuth stub is not running.
+    pub fn issue_token(&self, user: &str, lifetime: std::time::Duration) -> String {
+        self.stub().issue_access(user, lifetime, true)
+    }
+
+    /// Lifetime of the access tokens the stub issues from now on.
+    pub fn set_token_lifetime(&self, lifetime: std::time::Duration) {
+        self.stub().set_lifetime(lifetime);
+    }
+
+    /// Revokes every token of `user`, as a user who withdrew consent.
+    pub fn revoke_tokens(&self, user: &str) {
+        self.stub().revoke(user);
+    }
+
+    /// Requests the stub's token endpoint has answered.
+    pub fn token_requests(&self) -> usize {
+        self.stub().token_requests()
+    }
+
+    /// Approves the authorization request `authorize_url` as `user` the
+    /// way its sign-in page would (`mail`: grant the mail scope), and
+    /// returns the redirect URI with the code (or `Err` with the page's
+    /// error for an invalid request).
+    pub fn approve_authorization(&self, authorize_url: &str, user: &str, mail: bool) -> Result<String, String> {
+        self.stub().approve(authorize_url, user, mail)
     }
 
     /// Closes every open connection without a goodbye, as a server that

@@ -1,14 +1,25 @@
 <script lang="ts">
-	import { Alert, AuthCard, AuthLayout, Button, Stack, TextField } from "@codeatlasdev/ui";
+	import { Alert, AuthCard, AuthLayout, Button, Divider, Stack, TextField } from "@codeatlasdev/ui";
+	import { LogIn } from "@lucide/svelte";
+	import { web } from "../api";
 	import { app } from "../state/app.svelte";
 	import { errorText, t } from "../i18n/index.svelte";
+
+	/** A sign-in with a provider that failed comes back as `#oauth-error=<code>`. */
+	function providerError(): string {
+		const m = /^#oauth-error=(\w+)$/.exec(location.hash);
+		if (!m) return "";
+		history.replaceState(null, "", location.pathname + location.search);
+		return errorText({ kind: "auth", message: t("oauth.failed"), code: m[1] });
+	}
 
 	let email = $state("");
 	let password = $state("");
 	let busy = $state(false);
-	let error = $state("");
+	let error = $state(providerError());
 
 	const domain = $derived(app.webConfig?.domain);
+	const providers = $derived(app.webConfig?.oauth ?? []);
 
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
@@ -54,6 +65,15 @@
 					<Alert severity="error">{error}</Alert>
 				{/if}
 				<Button variant="filled" type="submit" fullWidth loading={busy}>{t("login.submit")}</Button>
+				{#if providers.length}
+					<Divider />
+					{#each providers as p (p.id)}
+						<Button variant="outlined" fullWidth href={web.oauthStart(p.id, email.trim() || undefined)} data-provider={p.id}>
+							{#snippet leading()}<LogIn size={15} />{/snippet}
+							{t("oauth.signInWith", { name: p.name })}
+						</Button>
+					{/each}
+				{/if}
 			</Stack>
 		</form>
 		{#snippet footer()}

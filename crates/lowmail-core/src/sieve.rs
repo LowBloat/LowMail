@@ -9,6 +9,8 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use crate::error::{Error, ErrorKind, Result};
 use crate::model::{AccountConfig, Endpoint, Security};
 use crate::net::{self, MailStream};
+use crate::oauth::sasl::{Mechanism, SaslError};
+use crate::oauth::{self, Credentials, Secret};
 use crate::utf7;
 
 pub const SCRIPT_NAME: &str = "lowmail";
@@ -336,7 +338,11 @@ enum Line {
 }
 
 impl Client {
-    pub async fn connect(endpoint: &Endpoint, username: &str, password: &str) -> Result<Client> {
+    pub async fn connect(endpoint: &Endpoint, username: &str, credentials: &Credentials) -> Result<Client> {
+        credentials.sign_in(|secret| Self::connect_once(endpoint, username, secret)).await
+    }
+
+    async fn connect_once(endpoint: &Endpoint, username: &str, secret: Secret) -> Result<Client> {
         let tcp = net::connect_tcp(&endpoint.host, endpoint.port).await?;
         let stream = match endpoint.security {
             Security::Tls => net::upgrade(tcp, &endpoint.host, endpoint.accept_invalid_certs).await?,
@@ -354,22 +360,60 @@ impl Client {
             client = Client { stream: BufReader::new(tls), extensions: Vec::new() };
             caps = client.read_response().await?;
         }
+        let mut sasl: Vec<String> = Vec::new();
         for line in &caps {
             let parts = parse_strings(line);
             if parts.first().is_some_and(|k| k.eq_ignore_ascii_case("SIEVE")) {
                 client.extensions = parts.get(1).map(|v| v.split_whitespace().map(str::to_string).collect()).unwrap_or_default();
             }
-        }
-        let auth = base64::engine::general_purpose::STANDARD.encode(format!("\0{username}\0{password}"));
-        client.send(&format!("AUTHENTICATE \"PLAIN\" \"{auth}\"")).await?;
-        client.read_response().await.map_err(|e| {
-            if e.kind == ErrorKind::Server {
-                Error::new(ErrorKind::Auth, "The filter server rejected the sign-in.").with_detail(e.detail.unwrap_or_default())
-            } else {
-                e
+            if parts.first().is_some_and(|k| k.eq_ignore_ascii_case("SASL")) {
+                sasl = parts.get(1).map(|v| v.split_whitespace().map(str::to_string).collect()).unwrap_or_default();
             }
+        }
+        let token = match secret {
+            Secret::Password(password) => {
+                let auth = base64::engine::general_purpose::STANDARD.encode(format!("\0{username}\0{password}"));
+                client.send(&format!("AUTHENTICATE \"PLAIN\" \"{auth}\"")).await?;
+                client.read_response().await.map_err(|e| {
+                    if e.kind == ErrorKind::Server {
+                        Error::new(ErrorKind::Auth, "The filter server rejected the sign-in.").with_detail(e.detail.unwrap_or_default())
+                    } else {
+                        e
+                    }
+                })?;
+                return Ok(client);
+            }
+            Secret::Bearer(token) => token,
+        };
+        let mechanism = Mechanism::pick(sasl.iter().map(String::as_str)).ok_or_else(|| {
+            Error::new(ErrorKind::Auth, "The filter server does not offer OAuth sign-in (XOAUTH2 or OAUTHBEARER).")
+                .with_code(oauth::codes::UNSUPPORTED)
         })?;
-        Ok(client)
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let first = b64.encode(mechanism.initial_response(username, &token, &endpoint.host, endpoint.port));
+        client.send(&format!("AUTHENTICATE \"{}\" \"{first}\"", mechanism.name())).await?;
+        // A refusal comes as a challenge (a string with the JSON error) that
+        // takes a dummy answer before the NO (RFC 7628 §3.2.3).
+        let mut challenge = None;
+        loop {
+            match client.read_line().await? {
+                Line::Ok => return Ok(client),
+                Line::No(reason) => {
+                    let reason = parse_strings(&reason).into_iter().last().unwrap_or(reason);
+                    let parsed = challenge.as_deref().and_then(SaslError::parse);
+                    return Err(oauth::refused("filter server", parsed.as_ref(), &reason));
+                }
+                Line::Bye(reason) => {
+                    return Err(Error::new(ErrorKind::Network, "The filter server closed the connection.").with_detail(reason));
+                }
+                Line::Data(data) if challenge.is_none() => {
+                    let text = parse_strings(&data).into_iter().next().unwrap_or_default();
+                    challenge = Some(b64.decode(text.trim()).unwrap_or_default());
+                    client.send(&format!("\"{}\"", b64.encode(mechanism.after_error()))).await?;
+                }
+                Line::Data(_) => return Err(Error::server("Unexpected answer from the filter server.")),
+            }
+        }
     }
 
     async fn send(&mut self, line: &str) -> Result<()> {
@@ -509,8 +553,8 @@ fn endpoint(account: &AccountConfig) -> Result<&Endpoint> {
     account.sieve.as_ref().ok_or_else(|| Error::unsupported("Filters are not available for this account."))
 }
 
-pub async fn load(account: &AccountConfig, password: &str) -> Result<FilterState> {
-    let mut client = Client::connect(endpoint(account)?, &account.username, password).await?;
+pub async fn load(account: &AccountConfig, credentials: &Credentials) -> Result<FilterState> {
+    let mut client = Client::connect(endpoint(account)?, &account.username, credentials).await?;
     let scripts = client.list().await?;
     let active = scripts.iter().find(|(_, a)| *a).map(|(n, _)| n.clone());
     let mut state =
@@ -530,9 +574,9 @@ pub async fn load(account: &AccountConfig, password: &str) -> Result<FilterState
 }
 
 /// Writes and activates the LowMail script.
-pub async fn save(account: &AccountConfig, password: &str, filters: &Filters) -> Result<()> {
+pub async fn save(account: &AccountConfig, credentials: &Credentials, filters: &Filters) -> Result<()> {
     let script = generate(filters)?;
-    let mut client = Client::connect(endpoint(account)?, &account.username, password).await?;
+    let mut client = Client::connect(endpoint(account)?, &account.username, credentials).await?;
     client.put(SCRIPT_NAME, &script).await?;
     client.activate(SCRIPT_NAME).await?;
     client.logout().await;

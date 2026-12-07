@@ -15,7 +15,7 @@ use tokio::net::TcpStream;
 use crate::store::Store;
 
 /// Advertised in the greeting and in CAPABILITY responses.
-pub(crate) const CAPABILITIES: &str = "IMAP4rev1 LITERAL+ SASL-IR AUTH=PLAIN IDLE UIDPLUS MOVE \
+pub(crate) const CAPABILITIES: &str = "IMAP4rev1 LITERAL+ SASL-IR AUTH=PLAIN AUTH=XOAUTH2 AUTH=OAUTHBEARER IDLE UIDPLUS MOVE \
      SPECIAL-USE SORT THREAD=REFERENCES QUOTA ID NAMESPACE UNSELECT CHILDREN";
 
 /// The capabilities a connection announces: [`CAPABILITIES`], plus
