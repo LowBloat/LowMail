@@ -6,10 +6,11 @@
 <script lang="ts">
 	import { onDestroy } from "svelte";
 	import { Avatar, DropdownMenu, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, Tooltip } from "@codeatlasdev/ui";
-	import { ArrowUpCircle, Check, Command, LogOut, Mail, Plus, Settings, SquarePen, UserRound, WifiOff } from "@lucide/svelte";
+	import { ArrowUpCircle, CalendarDays, Check, Command, LogOut, Mail, Plus, Settings, SquarePen, UserRound, WifiOff } from "@lucide/svelte";
 	import { isDesktop } from "../api";
 	import { app, type View } from "../state/app.svelte";
 	import { compose } from "../state/compose.svelte";
+	import { dav } from "../state/dav.svelte";
 	import { updates } from "../state/updates.svelte";
 	import { mail } from "../state/mail.svelte";
 	import { palette } from "../state/palette.svelte";
@@ -20,6 +21,7 @@
 	import { handleShortcut, isPaletteKey, keepsCtrlK, modalOpen } from "../shortcuts";
 	import MailView from "./mail/MailView.svelte";
 	import ContactsView from "./contacts/ContactsView.svelte";
+	import AgendaView from "./agenda/AgendaView.svelte";
 	import SettingsView from "./settings/SettingsView.svelte";
 	import ShortcutsDialog from "./ShortcutsDialog.svelte";
 	import Palette from "./palette/Palette.svelte";
@@ -29,6 +31,8 @@
 
 	const items: { view: View; label: string; icon: typeof Mail }[] = $derived([
 		{ view: "mail", label: t("nav.mail"), icon: Mail },
+		// dav: the calendars, when this server offers them
+		...(dav.available ? [{ view: "agenda" as const, label: t("agenda.title"), icon: CalendarDays }] : []),
 		{ view: "contacts", label: t("nav.contacts"), icon: UserRound },
 		{ view: "settings", label: t("nav.settings"), icon: Settings },
 	]);
@@ -167,6 +171,8 @@
 	<div class="lm-view">
 		{#if app.view === "mail"}
 			<MailView />
+		{:else if app.view === "agenda"}
+			<AgendaView />
 		{:else if app.view === "contacts"}
 			<ContactsView />
 		{:else}

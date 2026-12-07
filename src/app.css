@@ -91,6 +91,10 @@
 	--lm-suggest-max-h: min(50vh, 340px);
 	/* Undo send */
 	--lm-snackbar-w: 380px;
+	/* dav: the Agenda's month grid and list */
+	--lm-agenda-cell-min-h: 96px;
+	--lm-agenda-time-w: 132px;
+	--lm-agenda-day-w: 48px;
 }
 
 :root.dark {

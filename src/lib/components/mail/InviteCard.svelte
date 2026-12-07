@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { Badge, Button, TextArea, toast } from "@codeatlasdev/ui";
-	import { CalendarDays, Check, CircleQuestionMark, Clock, Download, MapPin, MessageSquareText, Repeat, User, Users, X } from "@lucide/svelte";
+	import { CalendarCheck, CalendarDays, CalendarPlus, CalendarX, Check, CircleQuestionMark, Clock, Download, MapPin, MessageSquareText, Repeat, User, Users, X } from "@lucide/svelte";
 	import { callAs, currentAccountId, saveAttachment } from "../../api";
 	import { app } from "../../state/app.svelte";
+	import { dav } from "../../state/dav.svelte";
+	import type { CalendarOutcome } from "../../dav";
 	import { errorText, i18n, t } from "../../i18n/index.svelte";
 	import { displayName } from "../../format";
 	import { describeRecurrence, describeWhen } from "../../invite-time";
@@ -18,6 +20,9 @@
 	let noteOpen = $state(false);
 	let note = $state("");
 	let allAttendees = $state(false);
+	/** dav: what this card just did to the calendar (`null`: as the message says). */
+	let filed = $state<boolean | null>(null);
+	let filing = $state(false);
 
 	const response = $derived(answer ?? invite.response);
 	const cancelled = $derived(invite.method === "cancel" || invite.status === "cancelled");
@@ -27,6 +32,39 @@
 	const shown = $derived(allAttendees ? invite.attendees : invite.attendees.slice(0, FEW));
 	const hidden = $derived(invite.attendees.length - shown.length + invite.moreAttendees);
 	const replier = $derived(invite.method === "reply" ? (invite.attendees[0] ?? null) : null);
+	const inCalendar = $derived(filed ?? invite.inCalendar);
+	const account = $derived(message.account ?? currentAccountId());
+
+	/** dav: says what became of the event in the calendar. */
+	function outcomeText(o: CalendarOutcome | undefined): string | undefined {
+		if (!o) return undefined;
+		if (o.type === "saved") {
+			filed = true;
+			return t("dav.invite.saved", { calendar: o.calendar });
+		}
+		if (o.type === "removed") {
+			filed = false;
+			return t("dav.invite.removed");
+		}
+		if (o.type === "failed") toast.error(t("dav.invite.failed"), { description: o.message });
+		return undefined;
+	}
+
+	/** dav: adds an event sent to add, or takes a cancelled one out. */
+	async function file(method: "calendar.addEvent" | "calendar.removeEvent") {
+		if (filing) return;
+		filing = true;
+		try {
+			const o = await callAs<CalendarOutcome>(account, method, { folder: message.folder, uid: message.uid, part: invite.part, eventUid: invite.uid });
+			const text = outcomeText(o);
+			if (o.type === "unchanged") filed = false;
+			if (text) toast.success(text);
+		} catch (e) {
+			toast.error(errorText(e));
+		} finally {
+			filing = false;
+		}
+	}
 
 	function kind(): string {
 		switch (invite.method) {
@@ -59,7 +97,7 @@
 		sending = status;
 		try {
 			// The message's own account (the lists of every account).
-			answer = await callAs<MyResponse>(message.account ?? currentAccountId(), "calendar.respond", {
+			const answered = await callAs<MyResponse & { calendar?: CalendarOutcome }>(account, "calendar.respond", {
 				folder: message.folder,
 				uid: message.uid,
 				part: invite.part,
@@ -69,9 +107,10 @@
 				subject: t(`invite.subject.${status}`, { summary: invite.summary || t("invite.untitled") }),
 				saveCopy: app.settings.saveSent,
 			});
+			answer = { status: answered.status, at: answered.at, current: answered.current };
 			noteOpen = false;
 			note = "";
-			toast.success(t("invite.sent", { who: invite.organizer ? displayName(invite.organizer) : "" }));
+			toast.success(t("invite.sent", { who: invite.organizer ? displayName(invite.organizer) : "" }), { description: outcomeText(answered.calendar) });
 		} catch (e) {
 			toast.error(errorText(e));
 		} finally {
@@ -85,6 +124,9 @@
 		<CalendarDays size={15} aria-hidden="true" />
 		<span>{kind()}</span>
 		{#if cancelled}<Badge tone="danger" subtle size="sm">{t("invite.cancelled")}</Badge>{/if}
+		{#if inCalendar && !cancelled}
+			<span class="lm-invite__filed" data-testid="invite-in-calendar"><CalendarCheck size={13} aria-hidden="true" />{t("dav.invite.inCalendar")}</span>
+		{/if}
 	</div>
 	<h2 class="lm-invite__title" class:lm-invite__title--struck={cancelled}>{invite.summary || t("invite.untitled")}</h2>
 
@@ -172,6 +214,18 @@
 				</Button>
 			{/if}
 		{/if}
+		{#if dav.enabled && invite.method === "publish" && !inCalendar}
+			<Button size="sm" variant="outlined" loading={filing} onclick={() => file("calendar.addEvent")}>
+				{#snippet leading()}<CalendarPlus size={14} />{/snippet}
+				{t("dav.invite.add")}
+			</Button>
+		{/if}
+		{#if dav.enabled && invite.method === "cancel" && inCalendar}
+			<Button size="sm" variant="outlined" tone="neutral" loading={filing} onclick={() => file("calendar.removeEvent")}>
+				{#snippet leading()}<CalendarX size={14} />{/snippet}
+				{t("dav.invite.remove")}
+			</Button>
+		{/if}
 		<span class="lm-spacer"></span>
 		<Button size="sm" variant="ghost" tone="neutral" onclick={() => saveAttachment(message.folder, message.uid, invite.part, message.account)}>
 			{#snippet leading()}<Download size={14} />{/snippet}
@@ -204,6 +258,15 @@
 		font-weight: 600;
 		text-transform: uppercase;
 		letter-spacing: 0.04em;
+	}
+	.lm-invite__filed {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--ca-space-1);
+		margin-left: auto;
+		color: var(--ca-brand-text);
+		text-transform: none;
+		letter-spacing: 0;
 	}
 	.lm-invite__title {
 		margin: 0;

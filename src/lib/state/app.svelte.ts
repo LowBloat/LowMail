@@ -7,8 +7,8 @@ import { ApiError, call, desktop, isDesktop, setAccount, setSessionExpiredHandle
 import { errorText, i18n, t } from "../i18n/index.svelte";
 import type { AccountConfig, AccountInfo, Identity, Settings } from "../types";
 
-export type View = "mail" | "contacts" | "settings";
-export type SettingsSection = "general" | "reading" | "composing" | "identities" | "folders" | "filters" | "vacation" | "accounts" | "ai" | "about";
+export type View = "mail" | "agenda" | "contacts" | "settings";
+export type SettingsSection = "general" | "reading" | "composing" | "identities" | "folders" | "filters" | "vacation" | "accounts" | "ai" | "calendars" | "about";
 
 export const DEFAULT_SETTINGS: Settings = {
 	language: "auto",

@@ -18,6 +18,7 @@
 	import ScreenerSettings from "./ScreenerSettings.svelte";
 	import AiSettings from "./AiSettings.svelte";
 	import CacheSettings from "./CacheSettings.svelte";
+	import DavSettings from "./DavSettings.svelte";
 
 	const sections = $derived(settingsSections().map((id) => ({ id, label: settingsSectionLabel(id), icon: SETTINGS_ICONS[id] })));
 	// The section a command chose may not exist for this account (no filters).
@@ -208,6 +209,8 @@
 				<AccountsSettings />
 			{:else if section === "ai"}
 				<AiSettings />
+			{:else if section === "calendars"}
+				<DavSettings />
 			{:else}
 				<h2>{t("settings.about")}</h2>
 				<div class="lm-about">
