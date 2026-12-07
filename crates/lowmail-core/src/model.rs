@@ -835,6 +835,9 @@ pub enum MailEvent {
     FollowUpsChanged,
     /// A follow-up reminder is due: its message is in the Follow up list.
     FollowUpDue { id: String, kind: crate::followup::FollowUpKind, subject: String, folder: String, uid: u32 },
+    /// A calendar and contacts sync or write finished; `contacts` and
+    /// `calendar` tell what changed.
+    DavChanged { contacts: bool, calendar: bool },
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -5,6 +5,7 @@ pub mod ai;
 pub mod cache;
 pub mod calendar;
 pub mod compose;
+pub mod dav;
 pub mod discover;
 pub mod error;
 pub mod followup;
