@@ -89,6 +89,11 @@
 		color: var(--ca-text-secondary);
 		font: inherit;
 		cursor: pointer;
+		/* A narrow reader: the label shortens (the title has it all) instead
+		   of running over the date. */
+		max-width: 100%;
+		min-width: 0;
+		overflow: hidden;
 	}
 	.lm-pgp-badge:hover {
 		background: var(--lm-row-hover);

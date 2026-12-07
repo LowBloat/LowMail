@@ -42,8 +42,10 @@
 	const timeFmt = $derived(new Intl.DateTimeFormat(i18n.dateLocale, { hour: "2-digit", minute: "2-digit" }));
 	const shortFmt = $derived(new Intl.DateTimeFormat(i18n.dateLocale, { day: "numeric", month: "short" }));
 
+	// Only the first letter: CSS `capitalize` would also turn "de" into "De".
+	const firstUpper = (s: string) => s.charAt(0).toLocaleUpperCase(i18n.dateLocale) + s.slice(1);
 	const title = $derived(
-		mode === "month" ? monthFmt.format(cursor) : `${shortFmt.format(cursor)} – ${shortFmt.format(addDays(cursor, LIST_DAYS - 1))}`,
+		firstUpper(mode === "month" ? monthFmt.format(cursor) : `${shortFmt.format(cursor)} – ${shortFmt.format(addDays(cursor, LIST_DAYS - 1))}`),
 	);
 
 	async function load(start: Date, n: number) {
@@ -235,7 +237,6 @@
 	.lm-agenda__period {
 		margin-left: var(--ca-space-1-5);
 		font-weight: 600;
-		text-transform: capitalize;
 	}
 	.lm-agenda__center {
 		flex: 1;
