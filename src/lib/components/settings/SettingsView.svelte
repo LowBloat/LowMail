@@ -19,6 +19,7 @@
 	import AiSettings from "./AiSettings.svelte";
 	import CacheSettings from "./CacheSettings.svelte";
 	import DavSettings from "./DavSettings.svelte";
+	import PgpSettings from "./PgpSettings.svelte";
 
 	const sections = $derived(settingsSections().map((id) => ({ id, label: settingsSectionLabel(id), icon: SETTINGS_ICONS[id] })));
 	// The section a command chose may not exist for this account (no filters).
@@ -199,6 +200,8 @@
 				</FormSection>
 			{:else if section === "identities"}
 				<IdentitiesSettings />
+			{:else if section === "openpgp"}
+				<PgpSettings />
 			{:else if section === "folders"}
 				<FoldersSettings />
 			{:else if section === "filters"}

@@ -26,6 +26,7 @@ mod imap;
 mod io;
 mod message;
 mod oauth;
+pub mod pgp_demo;
 mod sasl;
 mod seed;
 mod sieve;

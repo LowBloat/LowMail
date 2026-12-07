@@ -26,6 +26,7 @@
 	import ShortcutsDialog from "./ShortcutsDialog.svelte";
 	import Palette from "./palette/Palette.svelte";
 	import OutboxSnackbar from "./compose/OutboxSnackbar.svelte";
+	import PgpUnlockDialog from "./PgpUnlockDialog.svelte";
 
 	let showShortcuts = $state(false);
 
@@ -184,6 +185,7 @@
 <ShortcutsDialog bind:open={showShortcuts} />
 <Palette />
 <OutboxSnackbar />
+<PgpUnlockDialog />
 
 <style>
 	.lm-shell {

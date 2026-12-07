@@ -450,6 +450,9 @@ pub struct Message {
     /// Calendar invitations, cancellations and answers in the message (see `calendar.rs`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub invites: Vec<crate::calendar::Invite>,
+    /// OpenPGP: encrypted, decrypted, signed (see `pgp/`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pgp: Option<crate::pgp::PgpInfo>,
 }
 
 /// Trust signals of a message, computed by the engine (`trust.rs`).
@@ -697,6 +700,9 @@ pub struct Draft {
     /// "Remind me if nobody replies" (followup.rs), recorded once sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_up: Option<crate::followup::FollowUpAsk>,
+    /// Sign and/or encrypt with OpenPGP (`pgp/`).
+    #[serde(default)]
+    pub pgp: crate::pgp::DraftPgp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -52,6 +52,7 @@ import { folderCommandApplies, moveDestinations, ruleFor, switchableAccounts, ty
 import { printMessage } from "./print";
 import { screenerCommands } from "./screener-commands";
 import { aiCommands } from "./ai-commands";
+import { pgpCommands } from "./pgp-commands";
 import { source } from "./shortcuts";
 import { app } from "./state/app.svelte";
 import { compose } from "./state/compose.svelte";
@@ -297,4 +298,5 @@ export function registerBuiltinCommands() {
 	registry.registerProvider("screener", screenerCommands);
 	registry.registerProvider("labels-snooze-schedule", labelSnoozeScheduleCommands);
 	registry.registerProvider("ai", aiCommands);
+	registry.registerProvider("pgp", pgpCommands);
 }

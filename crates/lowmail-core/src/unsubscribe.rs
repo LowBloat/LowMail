@@ -456,6 +456,47 @@ async fn post_one_click_untimed(url: &Url, guard: Guard) -> Result<()> {
     }
 }
 
+/// A GET under the same guard (OpenPGP Web Key Directory lookups): `None`
+/// for 404 and 410, at most `limit` bytes, everything within `TIMEOUT`.
+pub(crate) async fn get_public(url: &Url, guard: Guard, limit: usize) -> Result<Option<Vec<u8>>> {
+    let refused = |r: Refusal| Error::invalid("Keys are only looked up at public HTTPS addresses.").with_detail(r.to_string());
+    let network = |detail: String| Error::new(ErrorKind::Network, "The key directory could not be reached.").with_detail(detail);
+    let run = async {
+        check_url(url, guard).map_err(refused)?;
+        if let Some(host) = url.host_str().filter(|h| !h.starts_with('[') && h.parse::<IpAddr>().is_err())
+            && let Err(e) = allowed_addresses(host, guard.allow_private).await
+        {
+            return Err(match find_refusal(e.as_ref()) {
+                Some(r) => refused(r),
+                None => network(e.to_string()),
+            });
+        }
+        let mut response = client(guard)?.get(url.clone()).send().await.map_err(|e| match find_refusal(&e) {
+            Some(r) => refused(r),
+            None => network(chain(&e)),
+        })?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::GONE {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            return Err(Error::server("The key directory refused the request.").with_detail(format!("HTTP {status}")));
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|e| network(chain(&e)))? {
+            if body.len() + chunk.len() > limit {
+                return Err(Error::new(ErrorKind::TooLarge, "The key directory sent too much data."));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(Some(body))
+    };
+    match tokio::time::timeout(TIMEOUT, run).await {
+        Ok(result) => result,
+        Err(_) => Err(network(format!("no answer within {} s", TIMEOUT.as_secs()))),
+    }
+}
+
 /// The HTTP client for one request: rustls with LowMail's roots, no proxy,
 /// no cookies, no referrer, redirects re-checked and names resolved
 /// through the guard.

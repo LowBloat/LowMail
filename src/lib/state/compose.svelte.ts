@@ -12,6 +12,7 @@ import { app } from "./app.svelte";
 import { choose, confirm } from "./dialogs.svelte";
 import { keyOfMessage, mail } from "./mail.svelte";
 import { announceSent, outbox } from "./outbox.svelte";
+import { pgp } from "./pgp.svelte";
 
 const TEXT_SIGNATURE = "\n-- \n";
 
@@ -43,6 +44,7 @@ function emptyDraft(): Draft {
 		requestReceipt: false,
 		draftRef: null,
 		messageId: null,
+		pgp: { sign: false, encrypt: false },
 	};
 }
 
@@ -104,6 +106,11 @@ class ComposeState {
 	get identity(): Identity | undefined {
 		const d = this.draft;
 		return this.identities.find((i) => i.id === d?.identityId) ?? this.defaultIdentity;
+	}
+
+	/** The address the message goes out from. */
+	get fromEmail(): string {
+		return this.draft?.from?.email ?? this.identity?.email ?? app.account?.email ?? "";
 	}
 
 	/** Calls the engine for the message's account. */
@@ -353,7 +360,30 @@ class ComposeState {
 			toast.info(t("compose.waitUploads"));
 			return false;
 		}
-		return true;
+		return this.readyToProtect(d);
+	}
+
+	/** OpenPGP: a key for the sender (unlocked to sign) and one for every
+	 * recipient to encrypt. The engine checks again when it sends. */
+	private async readyToProtect(d: Draft): Promise<boolean> {
+		if (!d.pgp?.sign && !d.pgp?.encrypt) return true;
+		const emails = [...d.to, ...d.cc, ...d.bcc].map((a) => a.email);
+		try {
+			const ready = await pgp.readiness(this.account, this.fromEmail, emails);
+			if (!ready.ownKey) {
+				toast.error(t("pgp.compose.noOwnKey", { email: this.fromEmail }), { duration: 10_000 });
+				return false;
+			}
+			if (d.pgp.encrypt && ready.missing.length) {
+				toast.error(t("pgp.compose.missing", { list: ready.missing.join(", ") }), { duration: 10_000 });
+				return false;
+			}
+			if (d.pgp.sign && !ready.unlocked) return await pgp.askUnlock(this.account, ready.fingerprint);
+			return true;
+		} catch (e) {
+			toast.error(errorText(e));
+			return false;
+		}
 	}
 
 	/** Schedules the message for `sendAt` (ms since the epoch): the engine
@@ -361,6 +391,11 @@ class ComposeState {
 	async schedule(sendAt: number) {
 		this.flush();
 		const d = this.draft;
+		if (d?.pgp?.sign || d?.pgp?.encrypt) {
+			// The key may be locked when the time comes (scheduled.rs).
+			toast.error(t("pgp.compose.noSchedule"), { duration: 10_000 });
+			return;
+		}
 		if (!d || this.sending || !(await this.readyToSend(d))) return;
 		this.sending = true;
 		clearInterval(this.autosaveTimer);

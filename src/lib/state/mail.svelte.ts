@@ -203,6 +203,8 @@ class MailState {
 		this.reset();
 		this.sort = { ...app.settings.sort };
 		await Promise.all([this.loadFolders(), cache.load()]);
+		// The OpenPGP keys of the account (the palette's lock and unlock).
+		void import("./pgp.svelte").then(({ pgp }) => pgp.load());
 		await this.openFolder("INBOX");
 		try {
 			this.stopEvents = await listen(

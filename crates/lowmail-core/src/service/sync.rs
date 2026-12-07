@@ -415,6 +415,16 @@ impl MailClient {
     pub(super) fn keep_text(&self, message: &Message) {
         let Some(local) = self.local() else { return };
         let folder = &message.summary.folder;
+        // Encrypted mail is never indexed: its text would be the plaintext
+        // the encryption protects (and whatever was kept before goes).
+        if message.pgp.as_ref().is_some_and(|p| p.encrypted) {
+            if local.has_text(folder, message.summary.uid)
+                && let Some(state) = local.folder_state(folder).ok().flatten()
+            {
+                keep(local.set_text(folder, state.uid_validity, message.summary.uid, ""));
+            }
+            return;
+        }
         if local.has_text(folder, message.summary.uid) {
             return;
         }

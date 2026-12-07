@@ -184,6 +184,8 @@ pub struct MailClient {
     offline: AtomicBool,
     /// Until when requests answer from the copy without trying the server.
     offline_until: Mutex<Option<Instant>>,
+    /// Unlocked OpenPGP keys, in memory only (`pgp/`).
+    pgp_keys: Arc<crate::pgp::Keyring>,
 }
 
 impl MailClient {
@@ -303,6 +305,7 @@ impl MailClient {
                 sync_lock: tokio::sync::Mutex::new(()),
                 offline: AtomicBool::new(offline),
                 offline_until: Mutex::new(offline.then(|| Instant::now() + sync::OFFLINE_FOR)),
+                pgp_keys: Arc::new(crate::pgp::Keyring::default()),
             }
         });
         client.start_timers();
@@ -362,6 +365,11 @@ impl MailClient {
         &self.dav
     }
 
+    /// The account's unlocked OpenPGP keys.
+    pub fn keyring(&self) -> &Arc<crate::pgp::Keyring> {
+        &self.pgp_keys
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<MailEvent> {
         self.events.subscribe()
     }
@@ -391,6 +399,8 @@ impl MailClient {
         self.ai.close();
         self.dav.close();
         self.outbox.close().await;
+        // Held messages went out above, signed with the keys still unlocked.
+        self.pgp_keys.lock(None);
         if let Some(tx) = self.stop_watch.lock().take() {
             let _ = tx.send(true);
         }
@@ -823,10 +833,27 @@ impl MailClient {
         TrustContext { account_domains, known_domains }
     }
 
+    /// A message as the engine reads it for itself (receipts, the AI
+    /// assistant): never decrypted; an encrypted message has no body.
     pub async fn message(&self, folder: &str, uid: u32, allow_remote: bool, mark_seen: bool) -> Result<Message> {
+        self.message_with(folder, uid, allow_remote, mark_seen, false).await
+    }
+
+    /// A message for the reading pane, with OpenPGP applied: decrypted with
+    /// the unlocked keys, signatures checked (`pgp/`).
+    pub async fn open_message(&self, folder: &str, uid: u32, allow_remote: bool, mark_seen: bool) -> Result<Message> {
+        self.message_with(folder, uid, allow_remote, mark_seen, true).await
+    }
+
+    async fn message_with(&self, folder: &str, uid: u32, allow_remote: bool, mark_seen: bool, decrypt: bool) -> Result<Message> {
         let (raw, flags) = self.raw_and_flags(folder, uid).await?;
         let opts = ReadOptions { allow_remote, trust: self.trust_context() };
         let mut message = mime::parse_message(&raw, folder, uid, flags, &opts)?;
+        if decrypt {
+            message = self.read_protected(&raw, message, &opts)?;
+        } else {
+            crate::pgp::hide_encrypted(&raw, &mut message);
+        }
         if let Some(info) = message.unsubscribe_info.as_mut() {
             info.unsubscribed_at = self.store.unsubscribed_at(&self.owner, &info.list)?;
         }
@@ -900,8 +927,10 @@ impl MailClient {
         Ok(format!("data:{ct};base64,{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)))
     }
 
+    /// One part of a message; the parts of an encrypted message are those
+    /// of its decrypted content (the key must be unlocked).
     pub async fn attachment(&self, folder: &str, uid: u32, part: &str) -> Result<(String, String, Vec<u8>)> {
-        let raw = self.raw(folder, uid).await?;
+        let raw = self.readable_raw(folder, uid).await?;
         mime::extract_part(&raw, part)
     }
 
@@ -1064,15 +1093,21 @@ impl MailClient {
         let identities = self.identities()?;
         let Some(source) = source.filter(|_| mode != ComposeMode::New) else {
             let identity = identities.iter().find(|i| i.is_default).or(identities.first());
-            return Ok(Draft {
+            let mut draft = Draft {
                 mode: ComposeMode::New,
                 identity_id: identity.map(|i| i.id.clone()),
                 from: identity.map(|i| Address::new(Some(i.name.clone()), i.email.clone())),
                 html: html.then(String::new),
                 ..Default::default()
-            });
+            };
+            draft.pgp = self.pgp_defaults(&draft, false);
+            return Ok(draft);
         };
-        let raw = self.raw(&source.folder, source.uid).await?;
+        // The original as stored (forwarded as a file as it is) and as read:
+        // an encrypted message is quoted from its decrypted content.
+        let stored = self.raw(&source.folder, source.uid).await?;
+        let encrypted = crate::pgp::mime::is_encrypted(&stored);
+        let raw = self.readable_raw(&source.folder, source.uid).await?;
         let mut original = mime::parse_message(
             &raw,
             &source.folder,
@@ -1080,9 +1115,17 @@ impl MailClient {
             Flags::default(),
             &ReadOptions { allow_remote: style.remote_images, ..Default::default() },
         )?;
+        self.open_inline(&raw, &mut original);
+        if original.pgp.as_ref().is_some_and(|p| p.encrypted && p.decryption != Some(crate::pgp::Decryption::Decrypted)) {
+            return Err(Error::invalid("Unlock your OpenPGP key to open this message.").with_detail("pgp-locked"));
+        }
         // The engine's link marks are for the reading pane only.
         original.html = original.html.map(|h| sanitize::strip_link_marks(&sanitize::strip_style_blocks(&h)));
         let mut draft = compose::prepare(mode, &original, source.clone(), &identities, style, html);
+        if mode != ComposeMode::Draft {
+            // A reply to an encrypted message starts encrypted.
+            draft.pgp = self.pgp_defaults(&draft, encrypted && matches!(mode, ComposeMode::Reply | ComposeMode::ReplyAll));
+        }
 
         let keep_files = matches!(mode, ComposeMode::Forward | ComposeMode::EditAsNew | ComposeMode::Draft);
         if keep_files {
@@ -1100,8 +1143,9 @@ impl MailClient {
             }
         }
         if mode == ComposeMode::ForwardAttachment {
-            let name = Self::eml_name(&raw);
-            let up = self.add_upload(&name, "message/rfc822", raw.as_ref().clone())?;
+            // As stored: an encrypted original stays encrypted.
+            let name = Self::eml_name(&stored);
+            let up = self.add_upload(&name, "message/rfc822", stored.as_ref().clone())?;
             draft.attachments.push(DraftAttachment {
                 source: AttachmentSource::Upload { id: up.id },
                 filename: up.filename,
@@ -1142,6 +1186,7 @@ impl MailClient {
             html: draft.html.is_some(),
             request_receipt: draft.request_receipt,
             follow_up: draft.follow_up,
+            pgp: draft.pgp,
         }
     }
 
@@ -1181,7 +1226,9 @@ impl MailClient {
         let meta = Self::meta(&draft, &identity);
         let built = compose::build(&draft, &from, &files, true, Some(&meta))?;
         let drafts = self.ensure_role(FolderRole::Drafts).await?;
-        let (raw, message_id) = (built.raw, built.message_id.clone());
+        // A message to be encrypted is kept encrypted to the sender.
+        let raw = self.pgp_outgoing(&draft, &from, built.raw, crate::pgp::Purpose::Draft)?;
+        let message_id = built.message_id.clone();
         let uid = self.append_unique(&drafts, &["\\Draft", "\\Seen"], &raw, &message_id).await?;
         if let Some(old) = draft.draft_ref.take()
             && !(old.folder == drafts && Some(old.uid) == uid)
@@ -1230,7 +1277,8 @@ impl MailClient {
     /// epoch), then sends it like `send`. Checked now, so a message that
     /// cannot go out is refused at once rather than when the timer fires.
     pub fn send_later(&self, draft: Draft, save_copy: bool, send_at: i64) -> Result<OutboxItem> {
-        self.envelope(&mut draft.clone())?;
+        let (from, _) = self.envelope(&mut draft.clone())?;
+        self.pgp_check(&draft, &from)?;
         for a in &draft.attachments {
             if let AttachmentSource::Upload { id } = &a.source
                 && self.upload_bytes(id).is_none()
@@ -1301,7 +1349,8 @@ impl MailClient {
     /// attachments (scheduled messages keep their bytes in the store).
     pub(crate) async fn send_resolved(&self, mut draft: Draft, files: Vec<ResolvedAttachment>, save_copy: bool) -> Result<SendResult> {
         let (from, recipients) = self.envelope(&mut draft)?;
-        let outgoing = compose::build(&draft, &from, &files, false, None)?;
+        let mut outgoing = compose::build(&draft, &from, &files, false, None)?;
+        outgoing.raw = self.pgp_outgoing(&draft, &from, outgoing.raw, crate::pgp::Purpose::Send)?;
         draft.message_id = Some(outgoing.message_id.clone());
         smtp::send(self.account(), self.credentials(), &from.email, &recipients, &outgoing.raw).await?;
 
@@ -1309,7 +1358,8 @@ impl MailClient {
         let mut saved = false;
         let mut sent_copy = None;
         if save_copy {
-            let copy = compose::build(&draft, &from, &files, true, None)?;
+            let mut copy = compose::build(&draft, &from, &files, true, None)?;
+            copy.raw = self.pgp_outgoing(&draft, &from, copy.raw, crate::pgp::Purpose::SentCopy)?;
             match self.ensure_role(FolderRole::Sent).await {
                 Ok(sent) => match self.append_unique(&sent, &["\\Seen"], &copy.raw, &copy.message_id).await {
                     Ok(uid) => {

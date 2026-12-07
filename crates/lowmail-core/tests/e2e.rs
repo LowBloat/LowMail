@@ -72,10 +72,11 @@ async fn folders_list_read_and_flags() {
     }
     assert!(page.items.iter().all(|m| !m.from.is_empty()));
 
-    // Every message parses.
+    // Every message parses (encrypted ones show no body until decrypted).
     for uid in page.uids.iter().take(60) {
         let m = c.message("INBOX", *uid, false, false).await.unwrap();
-        assert!(m.html.is_some() || m.text.is_some(), "uid {uid} has a body");
+        let encrypted = m.pgp.as_ref().is_some_and(|p| p.encrypted);
+        assert!(m.html.is_some() || m.text.is_some() || encrypted, "uid {uid} has a body");
     }
 
     let first = page.items.iter().find(|m| !m.flags.seen).expect("an unread message");

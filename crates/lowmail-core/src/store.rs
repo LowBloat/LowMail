@@ -15,6 +15,9 @@ mod followups;
 // CalDAV and CardDAV (dav).
 mod dav;
 pub use dav::{CardRow, CollectionRow, EventRow};
+// OpenPGP keys (pgp).
+mod pgp;
+pub use pgp::{PublicKeyRecord, SecretKeyRecord};
 
 pub struct Store {
     db: Mutex<Connection>,
@@ -211,6 +214,7 @@ impl Store {
         db.execute_batch(SCHEMA)?;
         db.execute_batch(followups::SCHEMA)?;
         db.execute_batch(dav::SCHEMA)?;
+        db.execute_batch(pgp::SCHEMA)?;
         Ok(Store { db: Mutex::new(db) })
     }
 
@@ -973,9 +977,20 @@ impl Store {
         let mut db = self.db.lock();
         let tx = db.transaction()?;
         tx.execute("DELETE FROM accounts WHERE id = ?1", params![id])?;
-        for table in ["kv", "identities", "contacts", "unsubscribed", "scheduled", "scheduled_files", "snoozed", "followups"]
-            .into_iter()
-            .chain(dav::TABLES)
+        for table in [
+            "kv",
+            "identities",
+            "contacts",
+            "unsubscribed",
+            "scheduled",
+            "scheduled_files",
+            "snoozed",
+            "followups",
+            "pgp_secret",
+            "pgp_public",
+        ]
+        .into_iter()
+        .chain(dav::TABLES)
         {
             tx.execute(&format!("DELETE FROM {table} WHERE owner = ?1"), params![id])?;
         }

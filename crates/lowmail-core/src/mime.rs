@@ -328,6 +328,7 @@ pub fn parse_message(raw: &[u8], folder: &str, uid: u32, flags: Flags, opts: &Re
         headers: all_headers,
         trust,
         invites: crate::calendar::invites_in(&msg),
+        pgp: None,
     })
     .map(|mut m| {
         if !has_html && m.html.is_none() && m.text.is_some() {

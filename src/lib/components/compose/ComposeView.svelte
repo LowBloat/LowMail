@@ -15,6 +15,7 @@
 	import { toast } from "@codeatlasdev/ui";
 	import { ai } from "../../state/ai.svelte";
 	import ComposeAi from "./ComposeAi.svelte";
+	import ComposePgp from "./ComposePgp.svelte";
 
 	let fileInput: HTMLInputElement | undefined = $state();
 	let laterChoices = $state(presets(SCHEDULE_PRESETS));
@@ -161,6 +162,7 @@
 				<input id="lm-subject" class="lm-compose__subject" bind:value={d.subject} autocomplete="off" />
 			</div>
 		</div>
+		<ComposePgp />
 
 		{#if d.attachments.length || compose.uploading.length}
 			<ul class="lm-compose__files" aria-label={t("message.attachments")}>

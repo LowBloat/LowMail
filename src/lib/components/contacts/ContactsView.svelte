@@ -9,6 +9,7 @@
 	import { initials, listDate } from "../../format";
 	import { dav } from "../../state/dav.svelte";
 	import type { Contact } from "../../types";
+	import ContactPgpKeys from "./ContactPgpKeys.svelte";
 
 	let contacts = $state<Contact[]>([]);
 	let groups = $state<string[]>([]);
@@ -205,6 +206,7 @@
 						</div>
 					{/each}
 					<button type="button" class="lm-link-btn" onclick={() => editing?.emails.push("")}>+ {t("contacts.addEmail")}</button>
+					{#if editing.id}<ContactPgpKeys emails={editing.emails} />{/if}
 					{#each editing.phones as _, i (i)}
 						<div class="lm-contacts__multi">
 							<TextField label={t("contacts.phone")} hideLabel={i > 0} type="tel" bind:value={editing.phones[i]} />

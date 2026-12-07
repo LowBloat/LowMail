@@ -180,6 +180,8 @@ export interface Message extends MessageSummary {
 	trust: Trust;
 	/** Calendar invitations found in the message (calendar.rs). */
 	invites?: Invite[];
+	/** OpenPGP: encrypted and/or signed (pgp/). */
+	pgp?: PgpInfo;
 }
 
 export type AuthResult = "pass" | "fail" | "softfail" | "neutral" | "none" | "temperror" | "permerror" | "policy";
@@ -293,6 +295,8 @@ export interface Draft {
 	messageId: string | null;
 	/** "Remind me if nobody replies" (followup.rs). */
 	followUp?: FollowUpAsk | null;
+	/** Sign and/or encrypt with OpenPGP (pgp/). */
+	pgp?: DraftPgp;
 }
 
 export interface Identity {
@@ -623,4 +627,83 @@ export interface CacheStatus {
 	wipedOnClose: boolean;
 	/** The server could not be reached the last time it was asked. */
 	offline: boolean;
+}
+
+// ---- OpenPGP (crates/lowmail-core/src/pgp) ----
+
+export type PgpDecryption = "decrypted" | "locked" | "noKey" | "failed";
+export type PgpSignatureState = "verified" | "mismatch" | "unknownKey" | "bad";
+
+export interface PgpSignature {
+	state: PgpSignatureState;
+	/** The signing key's user id. */
+	signer: string | null;
+	fingerprint: string | null;
+	keyId: string | null;
+	/** Where the key came from: own, import, attachment, wkd, autocrypt. */
+	source: string | null;
+	created: number | null;
+}
+
+/** The OpenPGP state of a message in the reading pane. */
+export interface PgpInfo {
+	encrypted: boolean;
+	inline: boolean;
+	/** `null` when the message was not decrypted (not encrypted, or read for its headers). */
+	decryption: PgpDecryption | null;
+	/** The account's keys that can open it, when they are all locked. */
+	keys: string[];
+	signature: PgpSignature | null;
+	error?: string;
+}
+
+export interface DraftPgp {
+	sign: boolean;
+	encrypt: boolean;
+}
+
+export interface PgpSettings {
+	signAll: boolean;
+	autocrypt: boolean;
+	preferEncrypt: boolean;
+	/** 0: until sign-out. */
+	autoLockMinutes: number;
+}
+
+export interface PgpOwnKey {
+	fingerprint: string;
+	userId: string;
+	emails: string[];
+	created: number;
+	expires: number | null;
+	algorithm: string;
+	canEncrypt: boolean;
+	/** The address it is bound to. */
+	email: string;
+	unlocked: boolean;
+}
+
+export interface PgpStatus {
+	keys: PgpOwnKey[];
+	settings: PgpSettings;
+}
+
+export interface PgpPublicKey {
+	email: string;
+	fingerprint: string;
+	userId: string;
+	source: string;
+	preferEncrypt: boolean;
+	seenAt: number;
+	canEncrypt: boolean;
+}
+
+/** Whether the recipients of a message can get it encrypted (`pgp.recipients`). */
+export interface PgpReadiness {
+	ownKey: boolean;
+	unlocked: boolean;
+	fingerprint: string | null;
+	missing: string[];
+	recommend: boolean;
+	signDefault: boolean;
 }

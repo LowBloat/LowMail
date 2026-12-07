@@ -46,6 +46,9 @@ pub struct DraftMeta {
     /// "Remind me if nobody replies", kept with the draft.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_up: Option<crate::followup::FollowUpAsk>,
+    /// Sign and/or encrypt (OpenPGP), kept with the draft.
+    #[serde(default, skip_serializing_if = "crate::pgp::DraftPgp::is_off")]
+    pub pgp: crate::pgp::DraftPgp,
 }
 
 /// How quotes are introduced, in the reader's language and time zone.
@@ -303,6 +306,7 @@ pub fn prepare(
                     }
                     draft.request_receipt = meta.request_receipt;
                     draft.follow_up = meta.follow_up;
+                    draft.pgp = meta.pgp;
                 }
                 // The sender saved in the draft wins over the guessed identity.
                 if let Some(f) = s.from.first() {

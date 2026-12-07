@@ -38,6 +38,10 @@ hickory-resolver.workspace = true
 reqwest.workspace = true
 sha2 = "0.10"
 quick-xml.workspace = true
+pgp.workspace = true
+rand08.workspace = true
+sha1.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 lowmail-testserver = { path = "../lowmail-testserver" }
