@@ -72,6 +72,7 @@ Every [release](https://github.com/LowBloat/LowMail/releases/latest) has:
 - **Command palette** (`Ctrl+K`, `⌘K` on macOS): fuzzy search over every action — write, go to any folder (with unread counts), contacts or a settings page, search the mail, switch theme, density or reading pane, reply, archive, move to a folder, mark, print, view source, switch account — with each command's shortcut, and recently used commands first.
 - **Webmail as an app**: a service worker keeps the interface (never mail or the API) so it opens at once, shows an offline screen without a network and offers "Reload" when a new version is deployed; **notifications with the tab closed** (Web Push, opt-in per browser, with or without sender and subject) while your session lasts.
 - **AI assistant** (optional, off until turned on in Settings › AI assistant): summarize a message or a whole conversation (bullets, action items, dates), draft a reply or a new message from a short instruction, rewrite a selection (shorter, more formal, friendlier, fixed grammar) and turn a description into search operators. Each answer is shown for review — inserted in the editor or put in the search box, never sent or run by itself. Anthropic (Claude) by default, or any OpenAI-compatible endpoint (a local model on the desktop); mail leaves LowMail only when you press an AI action. Also in the palette.
+- **Sign in with Google, Microsoft or an OpenID provider** (OAuth 2.0 with PKCE; the mail servers get the token through SASL XOAUTH2 or OAUTHBEARER): on the web when the administrator turns providers on, in the apps for any account (Gmail and Outlook addresses are recognised by domain or MX and get their servers filled in). Password sign-in stays as it was.
 - **Interface**: Portuguese (Brazil) and English, light and dark themes, compact or comfortable density, phone layout, LowBloat design built with [@codeatlasdev/ui](https://ui.codeatlas.com.br/).
 
 ## Run the webmail
@@ -129,12 +130,30 @@ docker compose run --rm -it lowmail check user@example.com --send-to user@exampl
 | `LOWMAIL_AI_PRIVATE_URLS` | `false` | Let users point the assistant at private addresses and plain `http:` (a model on the server's network). |
 | `LOWMAIL_CACHE` | `off` | A local copy of each user's mail for instant lists and search: `on` (kept in `<data dir>/cache` between sessions) or `session` (deleted at sign-out and when the session ends). See Security. |
 | `LOWMAIL_LOG` | `info` | Log level (`debug` for protocol problems). |
+| `LOWMAIL_OAUTH` | — | Sign-in providers shown on the sign-in page: `google`, `microsoft` and/or `generic`, comma-separated. Needs `LOWMAIL_PUBLIC_URL`. See below. |
+| `LOWMAIL_PUBLIC_URL` | — | The address users open (`https://mail.example.com`); the providers send them back to `<it>/api/oauth/callback`. |
+| `LOWMAIL_OAUTH_<P>_CLIENT_ID` / `_CLIENT_SECRET` | — | The app registration of provider `<P>` (`GOOGLE`, `MICROSOFT`, `GENERIC`). Keep the secret in the environment or a secrets file, never in the repository. |
+| `LOWMAIL_OAUTH_<P>_NAME` / `_SCOPES` | provider's | Button text and scopes (space-separated) to override. |
+| `LOWMAIL_OAUTH_MICROSOFT_TENANT` | `common` | A tenant ID or `organizations` to limit Microsoft sign-ins. |
+| `LOWMAIL_OAUTH_GENERIC_ISSUER` | — | OpenID issuer of the generic provider (endpoints from its discovery document), or `LOWMAIL_OAUTH_GENERIC_AUTH_URL` and `_TOKEN_URL`. `LOWMAIL_OAUTH_GENERIC_MAIL_SCOPES` lists the scopes the mail server needs (checked at sign-in). |
+
+### Sign in with Google or Microsoft
+
+Users of Gmail / Google Workspace and Outlook.com / Microsoft 365 sign in at their provider; LowMail then signs in to `imap.gmail.com` and `smtp.gmail.com`, or `outlook.office365.com` and `smtp.office365.com`, with the token. Accounts of a generic provider use the `LOWMAIL_IMAP_*` / `LOWMAIL_SMTP_*` servers, which must accept XOAUTH2 or OAUTHBEARER (Dovecot `oauth2`, Stalwart…). The address comes from the provider's ID token and must pass `LOWMAIL_ALLOWED_DOMAINS`.
+
+- **Google**: in Google Cloud console, create an OAuth client of type *Web application* with the redirect URI `https://<your host>/api/oauth/callback`, add the scope `https://mail.google.com/` to the consent screen, and set `LOWMAIL_OAUTH=google`, `LOWMAIL_OAUTH_GOOGLE_CLIENT_ID` and `LOWMAIL_OAUTH_GOOGLE_CLIENT_SECRET`. While the app is in testing, only listed test users can sign in.
+- **Microsoft**: in Microsoft Entra, register an app with a *Web* redirect URI `https://<your host>/api/oauth/callback`, add the delegated permissions `IMAP.AccessAsUser.All`, `SMTP.Send`, `offline_access`, `openid`, `email`, create a client secret and set `LOWMAIL_OAUTH=microsoft` with its client ID and secret. Mailboxes need IMAP and authenticated SMTP turned on.
+
+The sign-in is the authorization-code flow with PKCE (S256), a random `state` and an OpenID `nonce`, all bound to a pre-session cookie (`HttpOnly`, `SameSite=Lax` so it comes back with the provider's redirect) that works once, within ten minutes. **The refresh token lives only in the memory of the user's session**, like a password: it is never written to disk, put in a cookie or a URL, or logged, and it is gone when the session ends or the server restarts (the user then signs in at the provider again). The session itself is the same as with a password (`SameSite=Strict` cookie, CSRF header, idle timeout). SMTP uses XOAUTH2 only (the mail library offers no OAUTHBEARER); IMAP and ManageSieve prefer OAUTHBEARER.
+
+`lowmail demo` with `LOWMAIL_DEMO_OAUTH=1` adds a stub provider for the demo accounts.
 
 ### Security
 
 - Passwords are never written to disk on the server: they stay in the memory of the signed-in session and are gone when it ends or the server restarts.
 - Session cookies are random, `HttpOnly` and `SameSite=Strict`; state-changing requests also need a custom header, so other sites cannot forge requests.
 - Failed sign-ins are rate limited per address and per IP.
+- Sign-in with a provider (`LOWMAIL_OAUTH`) uses PKCE, `state` and `nonce`; the refresh token is kept in the session's memory only, never in a cookie, URL, log or on disk. Client secrets come from the environment.
 - Message HTML is cleaned with [ammonia](https://crates.io/crates/ammonia) (no scripts, forms, event handlers or remote styles) and then shown in a sandboxed frame without script permission and with a Content-Security-Policy that blocks remote content unless the reader allows it.
 - Web Push only sends while the user has a session (the server needs the password to watch the inbox): closing the tab keeps them coming until the session expires (`LOWMAIL_SESSION_MINUTES` after the last activity); signing out stops them on that browser. Pushes are encrypted for the browser (RFC 8291) and signed with a VAPID key the server creates in `lowmail.db`; subscriptions only reach public HTTPS push services.
 - The AI assistant sends mail to the provider only when the user presses an AI action. Users' API keys are kept in `lowmail.db` (the desktop: the system credential store), never returned to the page or logged, and only sent to the provider and address they were saved for; by default only public HTTPS addresses are reached, without proxies or redirects. Mail is given to the model as fenced, untrusted data, and its answers are shown as text for the user to review.
@@ -152,6 +171,8 @@ bun run tauri android build --apk   # Android (needs the Android SDK and NDK)
 ```
 
 The first start asks for the e-mail address and password; LowMail tries the usual host names (`imap.`, `mail.`, `smtp.`, the domain and its MX hosts) and ports, keeps the first server whose certificate is valid, checks the sign-in on IMAP and SMTP, and lets you adjust everything under **Server settings**. Passwords go to the Windows Credential Manager, the macOS Keychain or the Secret Service on Linux; on Android, to the app's private storage.
+
+Instead of a password, an account can **sign in with Google, Microsoft or an OpenID provider**: the system browser opens the provider's page and comes back to LowMail on `http://127.0.0.1:<random port>/callback` (PKCE and `state` checked). The refresh token is kept where the password would be; access tokens stay in memory and are renewed before they expire. The Google and Microsoft buttons appear in builds given an app registration through the environment at build or run time: `LOWMAIL_GOOGLE_CLIENT_ID` and `LOWMAIL_GOOGLE_CLIENT_SECRET` (a Google *Desktop app* client, whose secret Google does not treat as confidential), `LOWMAIL_MICROSOFT_CLIENT_ID` (an Entra app with the *Mobile and desktop* redirect URI `http://127.0.0.1`, any port; optionally `LOWMAIL_MICROSOFT_TENANT`). A generic provider is entered per account (issuer, client ID of a public client, scopes).
 
 Installed desktop copies (Windows installers, the macOS app, AppImage, .deb and .rpm) update themselves from signed GitHub releases: the update downloads in the background and a restart installs it (.deb and .rpm ask for the administrator password). The Arch package and portable copies show when a new version exists.
 
