@@ -67,6 +67,7 @@ Every [release](https://github.com/LowBloat/LowMail/releases/latest) has:
 - **All inboxes** (desktop, two or more accounts): the inboxes of every account in one list by date, each row marked with its account, plus **All flagged**; replies, moves and other actions go to the message's own account, and the rail badge and tray show the unread mail of every account.
 - **Identities**: several From addresses with their own HTML signature, reply-to and automatic Bcc; replies use the identity the message was sent to.
 - **Contacts**: address book with groups, collected addresses, vCard import and export, CSV import (Roundcube, Gmail, Outlook).
+- **Calendars and contact sync (CalDAV / CardDAV)**: Settings › Calendars finds the server's calendars and address books (the address you give, the server's `/.well-known` addresses or DNS SRV records) with your mail password. Contacts sync both ways in the background (incremental with `sync-collection`, else by ETag; when both sides changed a contact the server's copy wins and yours is kept as a second contact). The **Agenda** shows the calendars by month or as a list, with events to add, edit and delete (recurring events: title, place and notes). Accepting an invitation puts it in your default calendar, declining takes it out, and a card shows when an invitation is already in your agenda.
 - **Server filters (ManageSieve)**: rules on sender, recipients, subject, body, any header or size, with move, copy, mark as read, flag, forward, delete or reject; the **vacation reply** with dates. Filters run on the server, with LowMail closed.
 - **Folders**: create, rename, move, delete, show or hide (subscriptions); Sent, Drafts, Trash, Spam and Archive found through SPECIAL-USE or common names in English and Portuguese, `INBOX.` namespaces (Courier, cPanel) shown as top level.
 - **Command palette** (`Ctrl+K`, `⌘K` on macOS): fuzzy search over every action — write, go to any folder (with unread counts), contacts or a settings page, search the mail, switch theme, density or reading pane, reply, archive, move to a folder, mark, print, view source, switch account — with each command's shortcut, and recently used commands first.
@@ -128,6 +129,9 @@ docker compose run --rm -it lowmail check user@example.com --send-to user@exampl
 | `LOWMAIL_AI_PROVIDER` | — | `anthropic` or `openai`: a provider of the server's that users may choose without a key of their own, with `LOWMAIL_AI_API_KEY`, `LOWMAIL_AI_MODEL` and `LOWMAIL_AI_BASE_URL` (required for `openai`). |
 | `LOWMAIL_AI_PRIVATE_URLS` | `false` | Let users point the assistant at private addresses and plain `http:` (a model on the server's network). |
 | `LOWMAIL_CACHE` | `off` | A local copy of each user's mail for instant lists and search: `on` (kept in `<data dir>/cache` between sessions) or `session` (deleted at sign-out and when the session ends). See Security. |
+| `LOWMAIL_DAV` | `true` | Offer calendars and contact sync (CalDAV / CardDAV) in Settings › Calendars. `false` hides it. |
+| `LOWMAIL_DAV_URL` | — | The CalDAV / CardDAV server for every user (may be a private address); sync is then on by default. Without it, users give an address or LowMail looks for one from their mail domain. |
+| `LOWMAIL_DAV_PRIVATE_URLS` | `false` | Let users point sync at private addresses and plain `http:`. |
 | `LOWMAIL_LOG` | `info` | Log level (`debug` for protocol problems). |
 
 ### Security
@@ -139,6 +143,7 @@ docker compose run --rm -it lowmail check user@example.com --send-to user@exampl
 - Web Push only sends while the user has a session (the server needs the password to watch the inbox): closing the tab keeps them coming until the session expires (`LOWMAIL_SESSION_MINUTES` after the last activity); signing out stops them on that browser. Pushes are encrypted for the browser (RFC 8291) and signed with a VAPID key the server creates in `lowmail.db`; subscriptions only reach public HTTPS push services.
 - The AI assistant sends mail to the provider only when the user presses an AI action. Users' API keys are kept in `lowmail.db` (the desktop: the system credential store), never returned to the page or logged, and only sent to the provider and address they were saved for; by default only public HTTPS addresses are reached, without proxies or redirects. Mail is given to the model as fenced, untrusted data, and its answers are shown as text for the user to review.
 - With `LOWMAIL_CACHE` off (the default) no mail is written to the server's disk. With it on, message summaries, the messages users opened and an index of their text are stored unencrypted in the data folder: protect it like the mail server's own storage, or use `session` so copies only exist while users are signed in. Users can turn their copy off or clear it.
+- Calendar and contact sync uses the signed-in mail password and only talks to the server found for the account, on the same site as the address it started from (no redirects elsewhere). Users can only name public addresses unless `LOWMAIL_DAV_PRIVATE_URLS` is on; the admin's `LOWMAIL_DAV_URL` may be private. Synced events and contacts are kept in `lowmail.db`.
 - Downloads are served as attachments with `nosniff` and a sandbox policy; previews are limited to images, PDF, text, audio and video.
 
 ## Desktop and Android apps
@@ -162,7 +167,7 @@ crates/lowmail-core        IMAP (async-imap: pool, SORT/SEARCH, IDLE), MIME (mai
                            sanitizing (ammonia), composing (mail-builder), SMTP (lettre),
                            ManageSieve, SQLite store, vCard, discovery and the RPC dispatcher
 crates/lowmail-server      axum web server: sessions, CSRF, uploads, downloads, SSE, embedded UI
-crates/lowmail-testserver  in-memory IMAP/SMTP/ManageSieve server for tests and demos
+crates/lowmail-testserver  in-memory IMAP/SMTP/ManageSieve/CalDAV/CardDAV server for tests and demos
 src-tauri                  desktop shell: Tauri commands, credential store, native dialogs
 src                        Svelte 5 interface (both shells)
 ```
@@ -180,7 +185,7 @@ bun run dev        # interface with hot reload on http://127.0.0.1:1430 (proxies
 bun run tauri dev  # desktop app
 ```
 
-Demo accounts: `alice@lowmail.test` / `alice` and `bob@lowmail.test` / `bob` (the demo server listens on IMAP 1143, SMTP 1025 and ManageSieve 4190 without TLS, so the desktop app can use it too; `LOWMAIL_DEMO_IMAP_PORT`, `LOWMAIL_DEMO_SMTP_PORT` and `LOWMAIL_DEMO_SIEVE_PORT` change them, `0` picks a free port).
+Demo accounts: `alice@lowmail.test` / `alice` and `bob@lowmail.test` / `bob` (the demo server listens on IMAP 1143, SMTP 1025 and ManageSieve 4190 without TLS, plus CalDAV / CardDAV on `http://127.0.0.1:5232/`, so the desktop app can use it too; `LOWMAIL_DEMO_IMAP_PORT`, `LOWMAIL_DEMO_SMTP_PORT`, `LOWMAIL_DEMO_SIEVE_PORT` and `LOWMAIL_DEMO_DAV_PORT` change them, `0` picks a free port).
 
 Checks:
 
@@ -192,7 +197,7 @@ bun run lint:ui            # design system guard (@codeatlasdev/ui tokens, no ra
 bun test src               # translations complete in both languages
 ```
 
-Browser tests (Playwright, in `e2e/`) sign in, read, reply, send with attachments, search, move, flag, change settings, add contacts and filter rules in the webmail, against a fresh `lowmail demo` on port 18480 (mail server on 11143, 11025 and 14190):
+Browser tests (Playwright, in `e2e/`) sign in, read, reply, send with attachments, search, move, flag, change settings, add contacts and filter rules in the webmail, against a fresh `lowmail demo` on port 18480 (mail server on 11143, 11025 and 14190, CalDAV / CardDAV on 15232):
 
 ```sh
 bun run build
