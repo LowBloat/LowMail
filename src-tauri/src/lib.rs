@@ -111,6 +111,8 @@ impl AppState {
         let client =
             MailClient::connect_with(account, password.clone(), self.store.clone(), id.to_string(), POOL_SIZE, Some(policy)).await?;
         client.ai().set_policy(ai_policy());
+        // Calendar and contacts servers on this computer or network are fine here.
+        client.set_dav_policy(lowmail_core::dav::Policy { allow_private: true, ..Default::default() });
         if typed {
             let _ = secrets::remember(id, &password);
         }

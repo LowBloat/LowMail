@@ -46,6 +46,8 @@ pub struct AppState {
     pub push: Option<Arc<Push>>,
     /// What the AI assistant may do here (`LOWMAIL_AI*`, see `config::ai_policy`).
     pub ai: Arc<lowmail_core::ai::Policy>,
+    /// Calendars and contacts (`LOWMAIL_DAV*`, see `config::dav_policy`).
+    pub dav: lowmail_core::dav::Policy,
     /// The server is stopping: sign-ins are refused.
     pub stopping: AtomicBool,
     /// Becomes true once the sessions are closed: event streams end.
@@ -61,6 +63,7 @@ impl AppState {
             limiter: LoginLimiter::default(),
             push: None,
             ai: Arc::default(),
+            dav: lowmail_core::dav::Policy::default(),
             stopping: AtomicBool::new(false),
             stopped: tokio::sync::watch::channel(false).0,
         }
@@ -248,6 +251,7 @@ async fn login(
     tracing::info!(user = %email, %ip, "signed in");
     let info = client.info();
     client.ai().set_policy(state.ai.clone());
+    client.set_dav_policy(state.dav.clone());
     if let Some(push) = &state.push {
         push.follow(&client);
     }
