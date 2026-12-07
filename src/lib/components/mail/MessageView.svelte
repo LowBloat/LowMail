@@ -33,6 +33,7 @@
 		AlarmClockOff,
 		Tag,
 		Sparkles,
+		KeyRound,
 	} from "@lucide/svelte";
 	import { isDesktop, openAttachment, saveAttachment, saveMessage } from "../../api";
 	import { app } from "../../state/app.svelte";
@@ -46,6 +47,9 @@
 	import UnsubscribeDialog from "./UnsubscribeDialog.svelte";
 	import TrustBadge from "./TrustBadge.svelte";
 	import InviteCard from "./InviteCard.svelte";
+	import PgpBadge from "./PgpBadge.svelte";
+	import PgpNotice from "./PgpNotice.svelte";
+	import { isKeyFile, pgp } from "../../state/pgp.svelte";
 	import { printMessage } from "../../print";
 	import { quoteValue } from "../../search-query";
 	import { labels } from "../../state/labels.svelte";
@@ -312,6 +316,7 @@
 								<span class="lm-hint lm-ellipsis">&lt;{a.email}&gt;</span>
 							{/each}
 							{#if m.trust.auth}<TrustBadge auth={m.trust.auth} />{/if}
+							{#if m.pgp}<PgpBadge info={m.pgp} />{/if}
 						</div>
 						<button type="button" class="lm-reader__to lm-ellipsis" onclick={() => (details = !details)} aria-expanded={details}>
 							{t("message.toLine", { to: people([...m.to, ...m.cc]) || t("list.noRecipients") })} ▾
@@ -399,6 +404,7 @@
 					{/if}
 				</div>
 			{/if}
+			{#if m.pgp}<PgpNotice message={m} />{/if}
 			{#each m.invites ?? [] as inv, i (`${m.folder}:${m.uid}:${i}`)}
 				<InviteCard message={m} invite={inv} />
 			{/each}
@@ -443,7 +449,7 @@
 				{#key `${m.folder}:${m.uid}:${mail.allowRemote}`}
 					<MessageFrame html={m.html} remote={mail.allowRemote} title={m.subject || t("message.noSubject")} dark={colorScheme.isDark} />
 				{/key}
-			{:else}
+			{:else if !(m.pgp?.encrypted && m.pgp.decryption !== "decrypted")}
 				<p class="lm-hint lm-reader__nobody">{t("message.noBody")}</p>
 			{/if}
 
@@ -472,6 +478,11 @@
 									<span class="lm-file__name lm-ellipsis" title={a.filename}>{a.filename}</span>
 									<span class="lm-hint">{size(a.size)}</span>
 								</div>
+								{#if isKeyFile(a)}
+									<Tooltip content={t("pgp.importKey")}>
+										<IconButton variant="text" size="sm" aria-label={t("pgp.importKey")} onclick={() => pgp.importAttachment(m, a)}><KeyRound size={15} /></IconButton>
+									</Tooltip>
+								{/if}
 								<Tooltip content={isDesktop ? t("attachment.open") : t("attachment.preview")}>
 									<IconButton variant="text" size="sm" aria-label={t("attachment.open")} onclick={() => openAttachment(m.folder, m.uid, a.part, m.account)}><ExternalLink size={15} /></IconButton>
 								</Tooltip>

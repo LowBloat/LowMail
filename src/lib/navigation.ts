@@ -3,7 +3,7 @@
  * command palette.
  */
 import { toast } from "@codeatlasdev/ui";
-import { BookOpen, Filter, Folder, Info, PenLine, Plane, Settings, Sparkles, UserRound, Users } from "@lucide/svelte";
+import { BookOpen, Filter, Folder, Info, KeyRound, PenLine, Plane, Settings, Sparkles, UserRound, Users } from "@lucide/svelte";
 import { isDesktop } from "./api";
 import { errorText, t } from "./i18n/index.svelte";
 import { ai } from "./state/ai.svelte";
@@ -29,6 +29,7 @@ export function settingsSections(): SettingsSection[] {
 		"reading",
 		"composing",
 		"identities",
+		"openpgp",
 		"folders",
 		...(app.account?.filters ? (["filters", "vacation"] as const) : []),
 		...(isDesktop ? (["accounts"] as const) : []),
@@ -43,6 +44,7 @@ export function settingsSectionLabel(section: SettingsSection): string {
 		reading: t("settings.reading"),
 		composing: t("settings.composing"),
 		identities: t("settings.identities"),
+		openpgp: t("pgp.title"),
 		folders: t("settings.folders"),
 		filters: t("settings.filters"),
 		vacation: t("settings.vacation"),
@@ -58,6 +60,7 @@ export const SETTINGS_ICONS: Record<SettingsSection, typeof Settings> = {
 	reading: BookOpen,
 	composing: PenLine,
 	identities: UserRound,
+	openpgp: KeyRound,
 	folders: Folder,
 	filters: Filter,
 	vacation: Plane,

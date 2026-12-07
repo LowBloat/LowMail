@@ -8,7 +8,7 @@ import { errorText, i18n, t } from "../i18n/index.svelte";
 import type { AccountConfig, AccountInfo, Identity, Settings } from "../types";
 
 export type View = "mail" | "contacts" | "settings";
-export type SettingsSection = "general" | "reading" | "composing" | "identities" | "folders" | "filters" | "vacation" | "accounts" | "ai" | "about";
+export type SettingsSection = "general" | "reading" | "composing" | "identities" | "openpgp" | "folders" | "filters" | "vacation" | "accounts" | "ai" | "about";
 
 export const DEFAULT_SETTINGS: Settings = {
 	language: "auto",
