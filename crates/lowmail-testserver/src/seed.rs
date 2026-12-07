@@ -383,6 +383,7 @@ impl Gen {
         mails.extend(self.other_folders());
         mails.extend(self.trust_signals());
         mails.extend(self.invitations());
+        mails.extend(self.pgp());
         mails
     }
 
@@ -1501,6 +1502,45 @@ impl Gen {
         );
         let body = multipart("mixed", "invite-tz", &[alternative, attachment("application/ics", "invite.ics", ics.as_bytes())]);
         mails.push(self.mail("INBOX", date, UNREAD, head + &body));
+        mails
+    }
+
+    /// OpenPGP from Bob (`pgp_demo`): encrypted, signed, tampered with,
+    /// inline, and his public key as an attachment. Alice reads them after
+    /// importing her demo key (passphrase `lowmail-demo`).
+    fn pgp(&self) -> Vec<Mail> {
+        use crate::pgp_demo;
+        let me = self.me_addr();
+        let bob = addr("Bob", "bob@lowmail.test");
+        let autocrypt = crlf(pgp_demo::BOB_AUTOCRYPT);
+        let mut mails = Vec::new();
+        let messages: [(i64, &str, &str, String); 4] = [
+            (190, "Plano do projeto Aurora (criptografado)", "pgp-encrypted", crlf(pgp_demo::ENCRYPTED)),
+            (200, "Notas da reunião (assinada)", "pgp-signed", crlf(pgp_demo::SIGNED)),
+            (210, "Notas da reunião (alterada)", "pgp-tampered", crlf(pgp_demo::TAMPERED)),
+            (
+                220,
+                "Senha do Wi-Fi (PGP inline)",
+                "pgp-inline",
+                crlf(&format!("Content-Type: text/plain; charset=us-ascii\nContent-Transfer-Encoding: 7bit\n\n{}\n", pgp_demo::INLINE)),
+            ),
+        ];
+        for (mins, subject, id, entity) in messages {
+            let date = self.at(2, mins);
+            let head = self.head(date, &bob, &me, subject, &format!("{id}.seed@lowmail.test"), &autocrypt);
+            mails.push(self.mail("INBOX", date, SEEN, head + &entity));
+        }
+        let date = self.at(2, 230);
+        let head = self.head(date, &bob, &me, "Minha chave pública OpenPGP", "pgp-key.seed@lowmail.test", "");
+        let body = multipart(
+            "mixed",
+            "pgp-key",
+            &[
+                qp_text_part("Oi Alice,\n\nSegue em anexo a minha chave pública OpenPGP.\n\nBob\n"),
+                attachment("application/pgp-keys", "OpenPGP_bob.asc", pgp_demo::BOB_PUBLIC_KEY.as_bytes()),
+            ],
+        );
+        mails.push(self.mail("INBOX", date, SEEN, head + &body));
         mails
     }
 }
