@@ -19,6 +19,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use crate::error::{Error, ErrorKind, Result};
 use crate::model::{AccountConfig, Security};
 use crate::net::{self, MailStream};
+use crate::oauth::sasl::{Mechanism, SaslError};
+use crate::oauth::{self, Credentials, Secret};
 
 pub use folders::{FolderList, child_path};
 pub use search::{build_criteria, validate as validate_query};
@@ -140,7 +142,14 @@ pub struct Conn {
 }
 
 impl Conn {
-    pub async fn open(account: &AccountConfig, password: &str) -> Result<Conn> {
+    /// Connects and signs in: LOGIN with a password, AUTHENTICATE with an
+    /// OAuth access token (once more with a new token when the first is
+    /// refused).
+    pub async fn open(account: &AccountConfig, credentials: &Credentials) -> Result<Conn> {
+        credentials.sign_in(|secret| Self::open_once(account, secret)).await
+    }
+
+    async fn open_once(account: &AccountConfig, secret: Secret) -> Result<Conn> {
         let ep = &account.imap;
         let tcp = net::connect_tcp(&ep.host, ep.port).await?;
         let stream = match ep.security {
@@ -167,12 +176,15 @@ impl Conn {
             client = async_imap::Client::new(stream);
         }
 
-        let session = match client.login(&account.username, password).await {
-            Ok(session) => session,
-            Err((e, _)) => {
-                let detail = Error::from(e).detail.unwrap_or_default();
-                return Err(Error::new(ErrorKind::Auth, "Wrong user name or password.").with_detail(detail));
-            }
+        let session = match secret {
+            Secret::Password(password) => match client.login(&account.username, &password).await {
+                Ok(session) => session,
+                Err((e, _)) => {
+                    let detail = Error::from(e).detail.unwrap_or_default();
+                    return Err(Error::new(ErrorKind::Auth, "Wrong user name or password.").with_detail(detail));
+                }
+            },
+            Secret::Bearer(token) => authenticate_oauth(client, account, &token).await?,
         };
         let mut conn = Conn {
             session,
@@ -539,6 +551,81 @@ impl Conn {
     }
 }
 
+/// Answers AUTHENTICATE with a token message; a challenge after it is the
+/// server's JSON error, kept for the error shown.
+struct TokenAuth {
+    first: Option<Vec<u8>>,
+    mechanism: Mechanism,
+    refusal: Arc<Mutex<Option<Vec<u8>>>>,
+}
+
+impl async_imap::Authenticator for TokenAuth {
+    type Response = Vec<u8>;
+
+    fn process(&mut self, challenge: &[u8]) -> Vec<u8> {
+        match self.first.take() {
+            Some(first) => first,
+            None => {
+                *self.refusal.lock() = Some(challenge.to_vec());
+                self.mechanism.after_error().to_vec()
+            }
+        }
+    }
+}
+
+/// Signs in with an OAuth access token: OAUTHBEARER when the server offers
+/// it, else XOAUTH2.
+async fn authenticate_oauth(mut client: async_imap::Client<MailStream>, account: &AccountConfig, token: &str) -> Result<Session> {
+    let offered = mechanisms(&mut client).await?;
+    let mechanism = Mechanism::pick(offered.iter().map(String::as_str)).ok_or_else(|| {
+        Error::new(ErrorKind::Auth, "The mail server does not offer OAuth sign-in (XOAUTH2 or OAUTHBEARER).")
+            .with_code(oauth::codes::UNSUPPORTED)
+    })?;
+    let refusal = Arc::new(Mutex::new(None));
+    let auth = TokenAuth {
+        first: Some(mechanism.initial_response(&account.username, token, &account.imap.host, account.imap.port)),
+        mechanism,
+        refusal: refusal.clone(),
+    };
+    match client.authenticate(mechanism.name(), auth).await {
+        Ok(session) => Ok(session),
+        Err((e, _)) => {
+            let err = Error::from(e);
+            if err.is_connection_error() {
+                return Err(err);
+            }
+            let sasl = refusal.lock().take().and_then(|c| SaslError::parse(&c));
+            Err(oauth::refused("mail server", sasl.as_ref(), err.detail.as_deref().unwrap_or(&err.message)))
+        }
+    }
+}
+
+/// The SASL mechanisms the server offers before sign-in.
+async fn mechanisms(client: &mut async_imap::Client<MailStream>) -> Result<Vec<String>> {
+    use async_imap::imap_proto::Capability;
+    // async-imap runs no command before sign-in but LOGIN and AUTHENTICATE,
+    // so this one is written by hand with a tag of its own.
+    const TAG: &str = "lmcap";
+    let stream = client.get_mut();
+    stream.write_all(format!("{TAG} CAPABILITY\r\n").as_bytes()).await?;
+    stream.flush().await?;
+    let mut out = Vec::new();
+    loop {
+        let Some(resp) = client.read_response().await? else {
+            return Err(Error::new(ErrorKind::Network, "The server closed the connection."));
+        };
+        match resp.parsed() {
+            Response::Capabilities(list) => {
+                out.extend(list.iter().filter_map(|c| if let Capability::Auth(a) = c { Some(a.to_string()) } else { None }));
+            }
+            Response::Done { tag: done, status, .. } if done.0 == TAG => {
+                return if *status == Status::Ok { Ok(out) } else { Err(Error::server("The server refused CAPABILITY.")) };
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The UID, flags and mod-sequence of a FETCH response (MODSEQ 0 when it
 /// has none); `None` without a UID or flags.
 fn changed_of(attrs: &[async_imap::imap_proto::AttributeValue<'_>]) -> Option<Changed> {
@@ -594,7 +681,7 @@ pub fn uid_set(uids: &[u32]) -> String {
 /// A few signed-in connections for one account.
 pub struct Pool {
     account: AccountConfig,
-    password: String,
+    credentials: Credentials,
     idle: Mutex<Vec<Conn>>,
     permits: Arc<Semaphore>,
     caps: Mutex<Option<Caps>>,
@@ -605,10 +692,10 @@ pub struct Pool {
 }
 
 impl Pool {
-    pub fn new(account: AccountConfig, password: String, size: usize) -> Arc<Pool> {
+    pub fn new(account: AccountConfig, credentials: impl Into<Credentials>, size: usize) -> Arc<Pool> {
         Arc::new(Pool {
             account,
-            password,
+            credentials: credentials.into(),
             idle: Mutex::new(Vec::new()),
             permits: Arc::new(Semaphore::new(size.max(1))),
             caps: Mutex::new(None),
@@ -626,8 +713,13 @@ impl Pool {
         &self.account
     }
 
+    /// The password; empty for OAuth accounts.
     pub fn password(&self) -> &str {
-        &self.password
+        self.credentials.password()
+    }
+
+    pub fn credentials(&self) -> &Credentials {
+        &self.credentials
     }
 
     /// Capabilities of the server, known after the first connection.
@@ -660,7 +752,7 @@ impl Pool {
             }
             return Ok(Pooled { conn: Some(conn), pool: self.clone(), _permit: permit, broken: false });
         }
-        let mut conn = Conn::open(&self.account, &self.password).await?;
+        let mut conn = Conn::open(&self.account, &self.credentials).await?;
         conn.verdicts = self.verdicts.clone();
         if self.modseq.load(std::sync::atomic::Ordering::Relaxed) {
             conn.enable_modseq().await;

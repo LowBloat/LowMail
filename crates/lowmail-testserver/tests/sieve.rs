@@ -12,7 +12,7 @@ async fn manage_scripts() {
     let mut c = Raw::connect(server.sieve_addr()).await;
     let greeting = c.until("OK").await;
     assert!(greeting.contains(&"\"IMPLEMENTATION\" \"LowMail Test\"".to_owned()));
-    assert!(greeting.contains(&"\"SASL\" \"PLAIN\"".to_owned()));
+    assert!(greeting.contains(&"\"SASL\" \"PLAIN XOAUTH2 OAUTHBEARER\"".to_owned()));
     assert!(greeting.contains(&"\"VERSION\" \"1.0\"".to_owned()));
     assert!(greeting.iter().any(|l| l.starts_with("\"SIEVE\" \"fileinto reject envelope vacation")));
 

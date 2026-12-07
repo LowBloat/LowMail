@@ -27,9 +27,9 @@ pub async fn run(client: Weak<MailClient>, mut stop: watch::Receiver<bool>) {
             return;
         }
         let Some(c) = client.upgrade() else { return };
-        let (account, password) = (c.account().clone(), c.password().to_string());
+        let (account, credentials) = (c.account().clone(), c.credentials().clone());
         drop(c);
-        match Conn::open(&account, &password).await {
+        match Conn::open(&account, &credentials).await {
             Ok(conn) => {
                 // The account's reachability (it also answers from the local
                 // cache while the server cannot be reached).

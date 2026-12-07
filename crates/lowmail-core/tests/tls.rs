@@ -172,7 +172,7 @@ async fn implicit_tls_and_starttls() {
     }
 
     // SMTP over TLS and the full test of an account.
-    lowmail_core::service::test_account(&account(endpoint(imaps, Security::Tls, true), true), "alice").await.unwrap();
+    lowmail_core::service::test_account(&account(endpoint(imaps, Security::Tls, true), true), &"alice".into()).await.unwrap();
     let c = MailClient::connect(
         account(endpoint(imaps, Security::Tls, true), true),
         "alice".into(),
@@ -201,6 +201,6 @@ async fn implicit_tls_and_starttls() {
 
     // Wrong certificate on SMTP: a TLS error, not a hang.
     let strict_smtp = AccountConfig { smtp: endpoint(smtps, Security::Tls, false), ..account(endpoint(imaps, Security::Tls, true), true) };
-    let err = lowmail_core::smtp::test(&strict_smtp, "alice").await.unwrap_err();
+    let err = lowmail_core::smtp::test(&strict_smtp, &"alice".into()).await.unwrap_err();
     assert!(matches!(err.kind, ErrorKind::Tls | ErrorKind::Network), "{err:?}");
 }

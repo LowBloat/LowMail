@@ -18,6 +18,7 @@ use crate::imap::{FolderList, Pool};
 use crate::mime::{self, ReadOptions};
 pub use crate::model::SendResult;
 use crate::model::*;
+pub use crate::oauth::Credentials;
 use crate::outbox::{self, Failure, Outbox};
 use crate::sanitize;
 use crate::scheduled::{self, Scheduled};
@@ -206,7 +207,20 @@ impl MailClient {
         pool_size: usize,
         cache: Option<CachePolicy>,
     ) -> Result<Arc<MailClient>> {
-        let pool = Pool::new(account, password, pool_size);
+        Self::sign_in(account, Credentials::Password(password), store, owner, pool_size, cache).await
+    }
+
+    /// [`MailClient::connect_with`] for any credentials: a password or an
+    /// OAuth token source (the first connection checks them).
+    pub async fn sign_in(
+        account: AccountConfig,
+        credentials: Credentials,
+        store: Arc<Store>,
+        owner: String,
+        pool_size: usize,
+        cache: Option<CachePolicy>,
+    ) -> Result<Arc<MailClient>> {
+        let pool = Pool::new(account, credentials, pool_size);
         // Connections enable mod-sequences from the first one on; the copy
         // itself is only opened once the password was accepted (or, offline,
         // for an account allowed to open without it), so no file is made
@@ -312,8 +326,15 @@ impl MailClient {
         &self.followups
     }
 
+    /// The account's password; empty when it signs in with OAuth (see
+    /// [`MailClient::credentials`]).
     pub fn password(&self) -> &str {
         self.pool.password()
+    }
+
+    /// How the account signs in (password or OAuth tokens).
+    pub fn credentials(&self) -> &Credentials {
+        self.pool.credentials()
     }
 
     pub fn info(&self) -> AccountInfo {
@@ -1272,7 +1293,7 @@ impl MailClient {
         let (from, recipients) = self.envelope(&mut draft)?;
         let outgoing = compose::build(&draft, &from, &files, false, None)?;
         draft.message_id = Some(outgoing.message_id.clone());
-        smtp::send(self.account(), self.password(), &from.email, &recipients, &outgoing.raw).await?;
+        smtp::send(self.account(), self.credentials(), &from.email, &recipients, &outgoing.raw).await?;
 
         let mut warnings = Vec::new();
         let mut saved = false;
@@ -1333,7 +1354,7 @@ impl MailClient {
             .map(|i| Address::new(Some(i.name), i.email))
             .unwrap_or_else(|| Address::new(Some(self.account().name.clone()), self.account().email.clone()));
         let raw = build_receipt(&message, &from, &to)?;
-        smtp::send(self.account(), self.password(), &from.email, std::slice::from_ref(&to.email), &raw).await?;
+        smtp::send(self.account(), self.credentials(), &from.email, std::slice::from_ref(&to.email), &raw).await?;
         with_conn!(self.pool, true, |conn| {
             conn.select(folder).await?;
             conn.store_flags(&[uid], &["$MDNSent"], &[]).await
@@ -1406,7 +1427,7 @@ impl MailClient {
             ..Default::default()
         };
         let built = compose::build(&draft, &from, &[], false, None)?;
-        smtp::send(self.account(), self.password(), &from.email, &[to.to_string()], &built.raw).await?;
+        smtp::send(self.account(), self.credentials(), &from.email, &[to.to_string()], &built.raw).await?;
         if !save_copy {
             return Ok(());
         }
@@ -1426,15 +1447,15 @@ impl MailClient {
     // the same script twice is harmless, so a dropped connection is retried.
 
     pub async fn filters(&self) -> Result<sieve::FilterState> {
-        match sieve::load(self.account(), self.password()).await {
-            Err(e) if e.is_connection_error() => sieve::load(self.account(), self.password()).await,
+        match sieve::load(self.account(), self.credentials()).await {
+            Err(e) if e.is_connection_error() => sieve::load(self.account(), self.credentials()).await,
             other => other,
         }
     }
 
     pub async fn save_filters(&self, filters: &sieve::Filters) -> Result<()> {
-        match sieve::save(self.account(), self.password(), filters).await {
-            Err(e) if e.is_connection_error() => sieve::save(self.account(), self.password(), filters).await,
+        match sieve::save(self.account(), self.credentials(), filters).await {
+            Err(e) if e.is_connection_error() => sieve::save(self.account(), self.credentials(), filters).await,
             other => other,
         }
     }
@@ -1502,10 +1523,10 @@ pub fn guess_type(filename: &str) -> &'static str {
 }
 
 /// Checks that the IMAP and SMTP servers accept the account's sign-in.
-pub async fn test_account(account: &AccountConfig, password: &str) -> Result<()> {
-    let conn = crate::imap::Conn::open(account, password).await?;
+pub async fn test_account(account: &AccountConfig, credentials: &Credentials) -> Result<()> {
+    let conn = crate::imap::Conn::open(account, credentials).await?;
     conn.logout().await;
-    smtp::test(account, password).await.map_err(|e| {
+    smtp::test(account, credentials).await.map_err(|e| {
         let mut e = e;
         e.message = format!("Incoming mail works, but the outgoing server failed: {}", e.message);
         e

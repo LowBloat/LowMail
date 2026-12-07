@@ -36,6 +36,7 @@ rand.workspace = true
 tracing.workspace = true
 hickory-resolver.workspace = true
 reqwest.workspace = true
+sha2 = "0.10"
 
 [dev-dependencies]
 lowmail-testserver = { path = "../lowmail-testserver" }

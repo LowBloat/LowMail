@@ -17,7 +17,7 @@ const MAX_LINE: usize = 64 * 1024;
 const MAX_SCRIPT: usize = 1 << 20;
 
 const CAPABILITIES: &str = "\"IMPLEMENTATION\" \"LowMail Test\"\r\n\
-\"SASL\" \"PLAIN\"\r\n\
+\"SASL\" \"PLAIN XOAUTH2 OAUTHBEARER\"\r\n\
 \"SIEVE\" \"fileinto reject envelope vacation imap4flags copy body variables date relational regex\"\r\n\
 \"VERSION\" \"1.0\"\r\n\
 \"MAXREDIRECTS\" \"5\"\r\n";
@@ -142,7 +142,8 @@ impl Session {
         let Ok(mechanism) = string_arg(p) else {
             return Ok(no(None, "Syntax: AUTHENTICATE \"PLAIN\" [initial-response]"));
         };
-        if !mechanism.eq_ignore_ascii_case("PLAIN") {
+        let token_mechanism = sasl::TokenMechanism::parse(&mechanism);
+        if !mechanism.eq_ignore_ascii_case("PLAIN") && token_mechanism.is_none() {
             return Ok(no(None, "Unsupported SASL mechanism"));
         }
         let response = if p.opt_sp() && !p.is_end() {
@@ -159,6 +160,27 @@ impl Session {
         };
         if response == b"*" {
             return Ok(no(None, "Authentication aborted"));
+        }
+        if let Some(mechanism) = token_mechanism {
+            let refusal = match mechanism.decode(&response) {
+                None => None,
+                Some((user, token)) => match self.store.authenticate_bearer(&user, &token) {
+                    Ok(login) => {
+                        self.user = Some(login);
+                        return Ok(ok("Authenticated"));
+                    }
+                    Err(refusal) => Some(refusal),
+                },
+            };
+            if let Some(refusal) = refusal {
+                // The JSON error as a challenge string, answered with a
+                // dummy message before the NO.
+                self.send(&format!("{}\r\n", quote(&sasl::encode_base64(refusal.challenge().as_bytes())))).await?;
+                if self.read_command().await?.is_none() {
+                    return Err(io::ErrorKind::UnexpectedEof.into());
+                }
+            }
+            return Ok(no(None, "Authentication failed"));
         }
         match sasl::decode_plain(&response).and_then(|(u, pw)| self.store.authenticate(&u, &pw)) {
             Some(login) => {

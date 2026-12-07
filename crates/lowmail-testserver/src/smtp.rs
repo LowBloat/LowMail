@@ -1,4 +1,5 @@
-//! SMTP submission server (RFC 5321) with AUTH PLAIN/LOGIN and local delivery.
+//! SMTP submission server (RFC 5321) with AUTH PLAIN/LOGIN (and XOAUTH2 and
+//! OAUTHBEARER for OAuth tokens) and local delivery.
 
 use std::io;
 use std::sync::Arc;
@@ -104,7 +105,7 @@ impl Session {
                     self.helo = Some(arg.clone());
                     self.reset();
                     let reply = format!(
-                        "250-{HOSTNAME} Hello {arg}\r\n250-AUTH PLAIN LOGIN\r\n250-SIZE {MAX_SIZE}\r\n250-8BITMIME\r\n250-SMTPUTF8\r\n250 ENHANCEDSTATUSCODES"
+                        "250-{HOSTNAME} Hello {arg}\r\n250-AUTH PLAIN LOGIN XOAUTH2 OAUTHBEARER\r\n250-SIZE {MAX_SIZE}\r\n250-8BITMIME\r\n250-SMTPUTF8\r\n250 ENHANCEDSTATUSCODES"
                     );
                     self.reply(&reply).await?;
                 }
@@ -175,8 +176,38 @@ impl Session {
                 let decode = |s: &str| sasl::decode_base64(s.as_bytes()).and_then(|b| String::from_utf8(b).ok());
                 decode(&user).zip(decode(&pass))
             }
-            _ => {
-                return self.reply("504 5.5.4 Unrecognized authentication type").await;
+            name => {
+                let Some(mechanism) = sasl::TokenMechanism::parse(name) else {
+                    return self.reply("504 5.5.4 Unrecognized authentication type").await;
+                };
+                let response = match initial {
+                    Some(ir) => ir,
+                    None => {
+                        self.reply("334 ").await?;
+                        self.read_line().await?
+                    }
+                };
+                if response == "*" {
+                    return self.reply("501 5.7.0 Authentication cancelled").await;
+                }
+                let refusal = match mechanism.decode(response.as_bytes()) {
+                    None => None,
+                    Some((user, token)) => match self.store.authenticate_bearer(&user, &token) {
+                        Ok(login) => {
+                            tracing::debug!(%login, "smtp token auth");
+                            self.user = Some(login);
+                            return self.reply("235 2.7.0 Authentication successful").await;
+                        }
+                        Err(refusal) => Some(refusal),
+                    },
+                };
+                if let Some(refusal) = refusal {
+                    // The JSON error as a challenge; the client answers with
+                    // a dummy message before the final refusal.
+                    self.reply(&format!("334 {}", sasl::encode_base64(refusal.challenge().as_bytes()))).await?;
+                    self.read_line().await?;
+                }
+                return self.reply("535 5.7.8 Authentication credentials invalid").await;
             }
         };
         match credentials.and_then(|(u, p)| self.store.authenticate(&u, &p)) {

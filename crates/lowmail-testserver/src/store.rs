@@ -237,6 +237,8 @@ pub(crate) struct Inner {
     pub keywords_locked: bool,
     /// CONDSTORE and QRESYNC (RFC 7162) offered (`Server::set_condstore`).
     pub condstore: bool,
+    /// OAuth access tokens accepted by XOAUTH2 and OAUTHBEARER (`oauth`).
+    pub bearer: std::collections::HashMap<String, Bearer>,
     next_validity: u32,
 }
 
@@ -313,8 +315,14 @@ pub(crate) struct Store {
 impl Store {
     pub(crate) fn new(users: &[(String, String)]) -> Self {
         let base = (chrono::Utc::now().timestamp() as u32) & 0x3fff_ffff;
-        let mut inner =
-            Inner { accounts: BTreeMap::new(), outbound: Vec::new(), keywords_locked: false, condstore: true, next_validity: base };
+        let mut inner = Inner {
+            accounts: BTreeMap::new(),
+            outbound: Vec::new(),
+            keywords_locked: false,
+            condstore: true,
+            bearer: std::collections::HashMap::new(),
+            next_validity: base,
+        };
         for (email, password) in users {
             inner.accounts.insert(
                 email.to_ascii_lowercase(),
@@ -354,6 +362,49 @@ impl Store {
         let inner = self.lock();
         let account = inner.account(user)?;
         (account.password == password).then(|| user.to_ascii_lowercase())
+    }
+
+    /// Checks an OAuth access token presented for `user` (XOAUTH2,
+    /// OAUTHBEARER) and returns the canonical login.
+    pub(crate) fn authenticate_bearer(&self, user: &str, token: &str) -> Result<String, BearerRefusal> {
+        let inner = self.lock();
+        let bearer = inner.bearer.get(token).ok_or(BearerRefusal::Invalid)?;
+        if !bearer.user.eq_ignore_ascii_case(user) || bearer.expires <= std::time::Instant::now() || inner.account(user).is_none() {
+            return Err(BearerRefusal::Invalid);
+        }
+        if !bearer.mail {
+            return Err(BearerRefusal::Scope);
+        }
+        Ok(user.to_ascii_lowercase())
+    }
+}
+
+/// An access token the mail protocols accept.
+#[derive(Debug, Clone)]
+pub(crate) struct Bearer {
+    pub user: String,
+    pub expires: std::time::Instant,
+    /// Granted the mail scope.
+    pub mail: bool,
+}
+
+/// Why a token was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BearerRefusal {
+    /// Unknown, expired, revoked or for another user (HTTP 401).
+    Invalid,
+    /// Without the mail scope (HTTP 403, `insufficient_scope`).
+    Scope,
+}
+
+impl BearerRefusal {
+    /// The JSON error a server sends as the challenge (RFC 7628 §3.2.2).
+    pub(crate) fn challenge(self) -> String {
+        let status = match self {
+            BearerRefusal::Invalid => "invalid_token",
+            BearerRefusal::Scope => "insufficient_scope",
+        };
+        format!(r#"{{"status":"{status}","schemes":"bearer","scope":"mail"}}"#)
     }
 }
 
