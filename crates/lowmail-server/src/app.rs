@@ -16,6 +16,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use futures::Stream;
+use lowmail_core::oauth::{self, AuthRequest, Credentials, ProviderKind, TokenSource, codes};
 use lowmail_core::service::MailClient;
 use lowmail_core::store::Store;
 use lowmail_core::{Error, ErrorKind};
@@ -28,6 +29,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::assets;
 use crate::config::Config;
+use crate::oauth::WebOAuth;
 use crate::push::{Push, SubscribeRequest};
 use crate::sessions::{LoginLimiter, Session, Sessions};
 
@@ -46,6 +48,8 @@ pub struct AppState {
     pub push: Option<Arc<Push>>,
     /// What the AI assistant may do here (`LOWMAIL_AI*`, see `config::ai_policy`).
     pub ai: Arc<lowmail_core::ai::Policy>,
+    /// Sign-in with OAuth providers (`LOWMAIL_OAUTH*`, see `oauth`).
+    pub oauth: Option<Arc<WebOAuth>>,
     /// The server is stopping: sign-ins are refused.
     pub stopping: AtomicBool,
     /// Becomes true once the sessions are closed: event streams end.
@@ -61,6 +65,7 @@ impl AppState {
             limiter: LoginLimiter::default(),
             push: None,
             ai: Arc::default(),
+            oauth: None,
             stopping: AtomicBool::new(false),
             stopped: tokio::sync::watch::channel(false).0,
         }
@@ -115,6 +120,8 @@ pub fn router(state: Shared) -> Router {
         .route("/config", get(config))
         .route("/login", post(login))
         .route("/logout", post(logout))
+        .route("/oauth/start", get(oauth_start))
+        .route("/oauth/callback", get(oauth_callback))
         .route("/session", get(session_info))
         // Drafts carry pasted images inline, so messages can be large.
         .route("/rpc/{method}", post(rpc).layer(DefaultBodyLimit::max(48 * 1024 * 1024)))
@@ -192,6 +199,7 @@ async fn config(State(state): State<Shared>) -> Json<Value> {
         "version": env!("CARGO_PKG_VERSION"),
         "filters": state.config.sieve.is_some(),
         "push": state.push.is_some(),
+        "oauth": state.oauth.as_ref().map(|o| o.info()).unwrap_or_default(),
     }))
 }
 
@@ -247,14 +255,181 @@ async fn login(
     state.limiter.succeeded(&email);
     tracing::info!(user = %email, %ip, "signed in");
     let info = client.info();
+    let jar = start_session(&state, client, email, &headers, jar);
+    Ok((jar, Json(json!({ "account": info }))))
+}
+
+/// Makes the session of a signed-in client and sets its cookie.
+fn start_session(state: &AppState, client: Arc<MailClient>, email: String, headers: &HeaderMap, jar: CookieJar) -> CookieJar {
     client.ai().set_policy(state.ai.clone());
     if let Some(push) = &state.push {
         push.follow(&client);
     }
     let id = state.sessions.create(client, email);
     let cookie =
-        Cookie::build((COOKIE, id)).http_only(true).same_site(SameSite::Strict).secure(secure_request(&state, &headers)).path("/").build();
-    Ok((jar.add(cookie), Json(json!({ "account": info }))))
+        Cookie::build((COOKIE, id)).http_only(true).same_site(SameSite::Strict).secure(secure_request(state, headers)).path("/").build();
+    jar.add(cookie)
+}
+
+// ---- OAuth sign-in (see `oauth`) ----
+
+fn redirect(to: &str) -> Response {
+    (StatusCode::FOUND, [(header::LOCATION, HeaderValue::from_str(to).unwrap_or(HeaderValue::from_static("/")))]).into_response()
+}
+
+#[derive(Deserialize)]
+struct StartQuery {
+    provider: String,
+    #[serde(default)]
+    hint: Option<String>,
+}
+
+/// Starts a sign-in with a provider: a pre-session cookie, then off to the
+/// provider's page.
+async fn oauth_start(State(state): State<Shared>, headers: HeaderMap, jar: CookieJar, Query(q): Query<StartQuery>) -> Response {
+    let Some(web) = state.oauth.clone() else {
+        return (StatusCode::NOT_FOUND, Json(Error::not_found("OAuth sign-in is off on this server."))).into_response();
+    };
+    let Some(entry) = web.find(&q.provider) else {
+        return (StatusCode::NOT_FOUND, Json(Error::not_found("Unknown sign-in provider."))).into_response();
+    };
+    if state.stopping.load(Ordering::SeqCst) {
+        return redirect(&web.back(Some("network")));
+    }
+    let provider = match entry.provider().await {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!(provider = entry.id, detail = ?e.detail, "OAuth provider unavailable: {}", e.message);
+            return redirect(&web.back(Some(&crate::oauth::error_code(&e))));
+        }
+    };
+    let hint = q.hint.as_deref().and_then(|h| state.config.normalize_login(h).ok());
+    let request = match AuthRequest::new(&provider, &web.redirect_uri(), hint.as_deref()) {
+        Ok(r) => r,
+        Err(e) => return redirect(&web.back(Some(&crate::oauth::error_code(&e)))),
+    };
+    let url = request.url.clone();
+    let id = web.begin(entry.id, request);
+    let cookie = Cookie::build((crate::oauth::COOKIE, id))
+        .http_only(true)
+        // Lax: the provider's redirect back is a cross-site navigation.
+        .same_site(SameSite::Lax)
+        .secure(secure_request(&state, &headers))
+        .path("/")
+        // A browser-session cookie; the flow behind it expires here after
+        // `FLOW_TTL` and is taken at the callback.
+        .build();
+    (jar.add(cookie), redirect(&url)).into_response()
+}
+
+#[derive(Deserialize)]
+struct CallbackQuery {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+    error_description: Option<String>,
+}
+
+/// The provider sends the browser back here with a code (or an error).
+async fn oauth_callback(
+    State(state): State<Shared>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    jar: CookieJar,
+    Query(q): Query<CallbackQuery>,
+) -> Response {
+    let Some(web) = state.oauth.clone() else {
+        return (StatusCode::NOT_FOUND, Json(Error::not_found("OAuth sign-in is off on this server."))).into_response();
+    };
+    let started = jar.get(crate::oauth::COOKIE).and_then(|c| web.take(c.value()));
+    // The pre-session cookie goes in any case.
+    let jar = jar.remove(Cookie::build(crate::oauth::COOKIE).path("/"));
+    let fail = |jar: CookieJar, code: &str| (jar, redirect(&web.back(Some(code)))).into_response();
+    let Some((provider_id, request)) = started else {
+        return fail(jar, codes::STATE);
+    };
+    if let Some(error) = &q.error {
+        let e = oauth::authorization_error(error, q.error_description.as_deref());
+        tracing::info!(provider = provider_id, detail = ?e.detail, "OAuth sign-in not allowed at the provider");
+        return fail(jar, &crate::oauth::error_code(&e));
+    }
+    if request.check_state(q.state.as_deref()).is_err() {
+        return fail(jar, codes::STATE);
+    }
+    let Some(code) = q.code.as_deref().filter(|c| !c.is_empty()) else {
+        return fail(jar, codes::STATE);
+    };
+    if state.stopping.load(Ordering::SeqCst) {
+        return fail(jar, "network");
+    }
+    let ip = client_ip(&state, addr, &headers);
+    match oauth_sign_in(&state, &web, provider_id, &request, code, ip).await {
+        Ok((client, email)) => {
+            let jar = start_session(&state, client, email, &headers, jar);
+            (jar, redirect(&web.back(None))).into_response()
+        }
+        Err(code) => fail(jar, &code),
+    }
+}
+
+/// Exchanges the code and signs in to the mail server with the token.
+async fn oauth_sign_in(
+    state: &AppState,
+    web: &WebOAuth,
+    provider_id: &str,
+    request: &AuthRequest,
+    code: &str,
+    ip: IpAddr,
+) -> Result<(Arc<MailClient>, String), String> {
+    use crate::oauth::error_code;
+    let entry = web.find(provider_id).ok_or_else(|| codes::STATE.to_string())?;
+    let provider = entry.provider().await.map_err(|e| error_code(&e))?;
+    if state.limiter.blocked(ip, "") {
+        return Err("tooMany".into());
+    }
+    let grant = oauth::exchange_code(&provider, request, code).await.map_err(|e| {
+        tracing::info!(provider = provider_id, %ip, detail = ?e.detail, "OAuth code exchange failed: {}", e.message);
+        error_code(&e)
+    })?;
+    grant.check_scopes(&provider).map_err(|e| error_code(&e))?;
+    let id_token = grant.id_token.as_deref().ok_or_else(|| codes::NO_EMAIL.to_string())?;
+    let who = oauth::signed_in(&provider, id_token, Some(&request.nonce)).map_err(|e| {
+        tracing::info!(provider = provider_id, %ip, detail = ?e.detail, "OAuth ID token refused: {}", e.message);
+        error_code(&e)
+    })?;
+    let email = state.config.normalize_login(&who.email).map_err(|_| crate::oauth::DOMAIN.to_string())?;
+    if state.limiter.blocked(ip, &email) {
+        return Err("tooMany".into());
+    }
+    let account = match entry.kind() {
+        ProviderKind::Google | ProviderKind::Microsoft => {
+            let mut a = oauth::mail_servers(entry.kind(), &email).ok_or_else(|| codes::FAILED.to_string())?;
+            a.id = email.clone();
+            a
+        }
+        ProviderKind::Generic => state.config.account_for(&email),
+    };
+    // The refresh token stays inside the session's client, in memory.
+    let source = TokenSource::new(provider, grant.refresh_token.clone().unwrap_or_default(), Some(&grant));
+    let credentials = Credentials::OAuth(Arc::new(source));
+    match MailClient::sign_in(account, credentials, state.store.clone(), email.clone(), state.config.pool_size, state.config.cache_policy())
+        .await
+    {
+        Ok(client) => {
+            state.limiter.succeeded(&email);
+            tracing::info!(user = %email, %ip, provider = provider_id, "signed in with OAuth");
+            Ok((client, email))
+        }
+        Err(e) => {
+            if e.kind == ErrorKind::Auth {
+                state.limiter.failed(ip, &email);
+                tracing::info!(user = %email, %ip, provider = provider_id, code = ?e.code, "OAuth sign-in refused by the mail server");
+            } else {
+                tracing::warn!(user = %email, detail = ?e.detail, "could not reach the mail server: {}", e.message);
+            }
+            Err(error_code(&e))
+        }
+    }
 }
 
 async fn logout(State(state): State<Shared>, jar: CookieJar) -> (CookieJar, Json<Value>) {
