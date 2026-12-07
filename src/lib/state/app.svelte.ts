@@ -135,11 +135,12 @@ class AppState {
 		}
 	}
 
-	/** Desktop: opens an account, asking for its password when none is saved. */
-	async openAccount(id: string, password: string | null = null) {
+	/** Desktop: opens an account, asking for its password when none is saved
+	 * (or to sign in with its provider again, `oauthGrant`). */
+	async openAccount(id: string, password: string | null = null, oauthGrant: string | null = null) {
 		const config = this.accounts.find((a) => a.id === id);
 		try {
-			this.account = await desktop.connect(id, password);
+			this.account = await desktop.connect(id, password, oauthGrant);
 			this.passwordFor = null;
 			setAccount(id);
 			localStorage.setItem(LAST_ACCOUNT_KEY, id);
@@ -147,7 +148,7 @@ class AppState {
 		} catch (e) {
 			if (e instanceof ApiError && (e.kind === "auth" || e.message === "password-required")) {
 				this.passwordFor = config ?? null;
-				if (password !== null || e.kind === "auth") throw e;
+				if (password !== null || oauthGrant !== null || e.kind === "auth") throw e;
 				return;
 			}
 			throw e;

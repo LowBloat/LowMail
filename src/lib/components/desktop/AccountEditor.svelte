@@ -2,10 +2,12 @@
 	/**
 	 * Adds or edits a desktop account. A new account needs only the address
 	 * and password: the servers are guessed and checked, and can be adjusted
-	 * under "Server settings".
+	 * under "Server settings". Or it signs in with Google, Microsoft or an
+	 * OpenID provider in the browser instead of a password (oauth).
 	 */
-	import { Alert, Button, Checkbox, Dialog, FormSection, NumberField, Row, Select, Stack, Switch, TextField, toast } from "@codeatlasdev/ui";
-	import { desktop, isMobile } from "../../api";
+	import { Alert, Button, Checkbox, Dialog, Divider, FormSection, NumberField, Row, Select, Stack, Switch, TextField, toast } from "@codeatlasdev/ui";
+	import { LogIn } from "@lucide/svelte";
+	import { desktop, isMobile, type AccountOAuth, type OAuthKind, type OAuthProvider, type OAuthSignIn } from "../../api";
 	import { app } from "../../state/app.svelte";
 	import { errorDetail, errorText, t } from "../../i18n/index.svelte";
 	import { isEmail } from "../../format";
@@ -30,6 +32,77 @@
 	/** The address the servers were last discovered for. */
 	let discoveredFor = $state("");
 	const editing = !!initial;
+
+	// oauth
+	/** Providers this build can sign in with, and the one for the address. */
+	let providers = $state<OAuthProvider[]>([]);
+	let suggested = $state<OAuthKind | null>(null);
+	/** A finished sign-in in the browser, saved with the account. */
+	let signedIn = $state<OAuthSignIn | null>(null);
+	/** How the account being edited signs in now. */
+	let current = $state<AccountOAuth | null>(null);
+	let generic = $state({ issuer: "", clientId: "", scopes: "" });
+	let showGeneric = $state(false);
+	let waiting = $state(false);
+
+	$effect(() => {
+		desktop
+			.oauthProviders(null)
+			.then((p) => (providers = p.available))
+			.catch(() => {});
+		if (initial)
+			desktop
+				.accountOAuth(initial.id)
+				.then((o) => (current = o))
+				.catch(() => {});
+	});
+
+	/** Suggests the provider of the address typed (domain or MX). */
+	async function suggest() {
+		const email = form.email.trim();
+		if (!isEmail(email) || signedIn) return;
+		suggested = (await desktop.oauthProviders(email).catch(() => null))?.suggested ?? null;
+	}
+
+	async function signInWith(provider: string) {
+		error = "";
+		detail = "";
+		if (provider === "generic" && !showGeneric) {
+			showGeneric = true;
+			return;
+		}
+		waiting = true;
+		try {
+			const res = await desktop.oauthSignIn({
+				provider,
+				email: form.email.trim() || undefined,
+				issuer: provider === "generic" ? generic.issuer.trim() : undefined,
+				clientId: provider === "generic" ? generic.clientId.trim() : undefined,
+				scopes: provider === "generic" ? generic.scopes.trim() : undefined,
+				doneText: t("oauth.browserDone"),
+				failedText: t("oauth.browserFailed"),
+			});
+			signedIn = res;
+			form.email = res.email;
+			form.username = res.email;
+			if (!form.name.trim() && res.name) form.name = res.name;
+			if (res.account) {
+				form.imap = res.account.imap;
+				form.smtp = res.account.smtp;
+				sieveOn = res.account.sieve !== null;
+				if (res.account.sieve) form.sieve = res.account.sieve;
+				discoveredFor = res.email;
+			}
+			password = "";
+		} catch (err) {
+			if (!(err instanceof Error && err.message === "cancelled")) {
+				error = errorText(err);
+				detail = errorDetail(err) ?? "";
+			}
+		} finally {
+			waiting = false;
+		}
+	}
 
 	const securityOptions = $derived([
 		{ value: "tls", label: t("account.security.tls") },
@@ -73,19 +146,20 @@
 			error = t("account.invalidEmail");
 			return;
 		}
-		if (!editing && !password) {
+		if (!editing && !password && !signedIn) {
 			error = t("account.passwordRequired");
 			return;
 		}
 		busy = true;
 		try {
 			form.email = email;
-			if (!form.username.trim()) form.username = email;
+			if (!form.username.trim() || signedIn) form.username = email;
 			if (!form.imap.host || (!advanced && discoveredFor !== email)) await discover();
 			const toSave: AccountConfig = { ...$state.snapshot(form), sieve: sieveOn ? $state.snapshot(form.sieve) : null };
 			if (toSave.sieve && !toSave.sieve.host) toSave.sieve.host = toSave.imap.host;
-			await desktop.testAccount(toSave, password || null);
-			const saved = await desktop.saveAccount(toSave, password || null);
+			const grant = signedIn?.grant ?? null;
+			await desktop.testAccount(toSave, grant ? null : password || null, grant);
+			const saved = await desktop.saveAccount(toSave, grant ? null : password || null, grant);
 			await app.reloadAccounts();
 			toast.success(editing ? t("account.saved") : t("account.added", { email: saved.email }));
 			close();
@@ -104,15 +178,56 @@
 	<form id="lm-account-form" onsubmit={submit}>
 		<Stack gap={12}>
 			<TextField label={t("account.name")} description={t("account.nameHint")} bind:value={form.name} autocomplete="name" />
-			<TextField label={t("account.email")} type="email" bind:value={form.email} autocomplete="email" required />
-			<TextField
-				label={t("account.password")}
-				type="password"
-				revealable
-				bind:value={password}
-				autocomplete="current-password"
-				description={editing ? t("account.passwordKeep") : t(isMobile ? "account.passwordStoredApp" : "account.passwordStored")}
-			/>
+			<TextField label={t("account.email")} type="email" bind:value={form.email} autocomplete="email" required onblur={() => void suggest()} />
+			{#if signedIn}
+				<Alert severity="success" title={t("oauth.signedInAs", { name: signedIn.providerName, email: signedIn.email })}>
+					{t(isMobile ? "oauth.storedApp" : "oauth.stored")}
+				</Alert>
+				<Button variant="ghost" size="sm" onclick={() => (signedIn = null)}>{t("oauth.usePassword")}</Button>
+			{:else}
+				<TextField
+					label={t("account.password")}
+					type="password"
+					revealable
+					bind:value={password}
+					autocomplete="current-password"
+					description={current
+						? t("oauth.passwordReplaces", { name: current.name })
+						: editing
+							? t("account.passwordKeep")
+							: t(isMobile ? "account.passwordStoredApp" : "account.passwordStored")}
+				/>
+				{#if providers.length}
+					<Divider />
+					{#if current}<p class="lm-muted lm-oauth-note">{t("oauth.current", { name: current.name })}</p>{/if}
+					<Row gap={8} wrap>
+						{#each providers as p (p.id)}
+							<Button
+								variant={suggested === p.id ? "filled" : "outlined"}
+								size="sm"
+								loading={waiting}
+								data-provider={p.id}
+								onclick={() => void signInWith(p.id)}
+							>
+								{#snippet leading()}<LogIn size={15} />{/snippet}
+								{p.id === "generic" ? t("oauth.otherProvider") : t("oauth.signInWith", { name: p.name })}
+							</Button>
+						{/each}
+					</Row>
+					{#if showGeneric}
+						<FormSection title={t("oauth.genericTitle")} description={t("oauth.genericHint")} layout="stack">
+							<TextField label={t("oauth.issuer")} bind:value={generic.issuer} placeholder={t("oauth.issuerExample")} />
+							<TextField label={t("oauth.clientId")} bind:value={generic.clientId} />
+							<TextField label={t("oauth.scopes")} description={t("oauth.scopesHint")} bind:value={generic.scopes} />
+							<Button variant="outlined" size="sm" loading={waiting} onclick={() => void signInWith("generic")}>{t("oauth.signIn")}</Button>
+						</FormSection>
+					{/if}
+					{#if waiting}
+						<Alert severity="info">{t("oauth.waiting")}</Alert>
+						<Button variant="ghost" size="sm" onclick={() => void desktop.oauthCancel()}>{t("action.cancel")}</Button>
+					{/if}
+				{/if}
+			{/if}
 			<Checkbox label={t("account.serverSettings")} bind:checked={advanced} />
 			{#if advanced}
 				<FormSection title={t("account.incoming")} layout="stack">
@@ -212,5 +327,8 @@
 	}
 	.lm-port {
 		width: var(--lm-port-w);
+	}
+	.lm-oauth-note {
+		margin: 0;
 	}
 </style>

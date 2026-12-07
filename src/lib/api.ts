@@ -25,19 +25,22 @@ export type ErrorKind =
 export class ApiError extends Error {
 	kind: ErrorKind;
 	detail?: string;
+	/** A more specific cause, for its own text (e.g. `oauthRevoked`). */
+	code?: string;
 
-	constructor(kind: ErrorKind, message: string, detail?: string) {
+	constructor(kind: ErrorKind, message: string, detail?: string, code?: string) {
 		super(message);
 		this.kind = kind;
 		this.detail = detail;
+		this.code = code;
 	}
 }
 
 function toApiError(e: unknown): ApiError {
 	if (e instanceof ApiError) return e;
 	if (e && typeof e === "object" && "kind" in e && "message" in e) {
-		const o = e as { kind: ErrorKind; message: string; detail?: string };
-		return new ApiError(o.kind, o.message, o.detail);
+		const o = e as { kind: ErrorKind; message: string; detail?: string; code?: string };
+		return new ApiError(o.kind, o.message, o.detail, o.code);
 	}
 	return new ApiError("internal", typeof e === "string" ? e : e instanceof Error ? e.message : "Unexpected error.");
 }
@@ -120,6 +123,45 @@ export interface WebConfig {
 	filters: boolean;
 	/** Web Push is on for this server (`LOWMAIL_PUSH`). */
 	push?: boolean;
+	/** Sign-in providers the administrator turned on (`LOWMAIL_OAUTH`). */
+	oauth?: OAuthProvider[];
+}
+
+// oauth
+export interface OAuthProvider {
+	id: string;
+	name: string;
+}
+
+export type OAuthKind = "google" | "microsoft" | "generic";
+
+/** A finished sign-in with a provider (desktop), kept by the app until the
+ * account is saved; it carries no token. */
+export interface OAuthSignIn {
+	grant: string;
+	email: string;
+	name: string | null;
+	provider: OAuthKind;
+	providerName: string;
+	account: AccountConfig | null;
+}
+
+export interface OAuthSignInRequest {
+	provider: string;
+	/** Signing in again for this saved account. */
+	account?: string;
+	email?: string;
+	issuer?: string;
+	clientId?: string;
+	scopes?: string;
+	doneText?: string;
+	failedText?: string;
+}
+
+export interface AccountOAuth {
+	provider: OAuthKind;
+	name: string;
+	signedIn: boolean;
 }
 
 const postJson = <T>(path: string, body: unknown) =>
@@ -135,6 +177,9 @@ export const web = {
 			body: JSON.stringify({ email, password }),
 		}),
 	logout: () => http<unknown>("api/logout", { method: "POST" }),
+	/** Where the browser goes to sign in with a provider (a full page load). */
+	oauthStart: (provider: string, hint?: string) =>
+		`api/oauth/start?provider=${encodeURIComponent(provider)}${hint ? `&hint=${encodeURIComponent(hint)}` : ""}`,
 	// Web Push (crates/lowmail-server/src/push)
 	pushKey: () => http<{ publicKey: string }>("api/push/key"),
 	pushStatus: (endpoint: string) => postJson<{ subscribed: boolean; publicKey: string }>("api/push/status", { endpoint }),
@@ -155,12 +200,21 @@ export const desktop = {
 		}
 	},
 	accounts: () => desktop.invoke<AccountConfig[]>("accounts_list"),
-	saveAccount: (account: AccountConfig, password: string | null) => desktop.invoke<AccountConfig>("account_save", { account, password }),
+	saveAccount: (account: AccountConfig, password: string | null, oauthGrant: string | null = null) =>
+		desktop.invoke<AccountConfig>("account_save", { account, password, oauthGrant }),
 	deleteAccount: (id: string) => desktop.invoke<void>("account_delete", { id }),
-	testAccount: (account: AccountConfig, password: string | null) => desktop.invoke<void>("account_test", { account, password }),
+	testAccount: (account: AccountConfig, password: string | null, oauthGrant: string | null = null) =>
+		desktop.invoke<void>("account_test", { account, password, oauthGrant }),
 	discover: (email: string) => desktop.invoke<AccountConfig>("account_discover", { email }),
-	connect: (id: string, password: string | null = null) => desktop.invoke<AccountInfo>("account_connect", { id, password }),
+	connect: (id: string, password: string | null = null, oauthGrant: string | null = null) =>
+		desktop.invoke<AccountInfo>("account_connect", { id, password, oauthGrant }),
 	hasPassword: (id: string) => desktop.invoke<boolean>("account_has_password", { id }),
+	// oauth: sign in with a provider in the system browser.
+	oauthProviders: (email: string | null) =>
+		desktop.invoke<{ available: OAuthProvider[]; suggested: OAuthKind | null }>("oauth_providers", { email }),
+	oauthSignIn: (request: OAuthSignInRequest) => desktop.invoke<OAuthSignIn>("oauth_sign_in", { request }),
+	oauthCancel: () => desktop.invoke<void>("oauth_cancel"),
+	accountOAuth: (id: string) => desktop.invoke<AccountOAuth | null>("account_oauth", { id }),
 	// Tray and start with the system (desktop only, not Android).
 	settings: () => desktop.invoke<DesktopSettings>("desktop_settings"),
 	setCloseToTray: (on: boolean) => desktop.invoke<void>("set_close_to_tray", { on }),
