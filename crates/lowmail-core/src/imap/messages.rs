@@ -631,6 +631,14 @@ pub fn has_attachments(structure: &BodyStructure<'_>) -> bool {
     fn walk(part: &BodyStructure<'_>, in_related: bool, top: bool) -> bool {
         match part {
             BodyStructure::Multipart { common, bodies, .. } => {
+                // OpenPGP (RFC 3156): what is encrypted is unknown until it is
+                // opened, and a signature is not a file.
+                if common.ty.subtype.eq_ignore_ascii_case("encrypted") {
+                    return false;
+                }
+                if common.ty.subtype.eq_ignore_ascii_case("signed") {
+                    return bodies.first().is_some_and(|b| walk(b, in_related, top));
+                }
                 let related = common.ty.subtype.eq_ignore_ascii_case("related");
                 bodies.iter().enumerate().any(|(i, b)| walk(b, related || (in_related && i > 0), false))
             }

@@ -12,6 +12,9 @@ use crate::model::{AccountConfig, Address, Contact, Draft, Identity, Label, Save
 
 // Follow-up reminders (unified-followup).
 mod followups;
+// OpenPGP keys (pgp).
+mod pgp;
+pub use pgp::{PublicKeyRecord, SecretKeyRecord};
 
 pub struct Store {
     db: Mutex<Connection>,
@@ -207,6 +210,7 @@ impl Store {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch(SCHEMA)?;
         db.execute_batch(followups::SCHEMA)?;
+        db.execute_batch(pgp::SCHEMA)?;
         Ok(Store { db: Mutex::new(db) })
     }
 
@@ -969,7 +973,18 @@ impl Store {
         let mut db = self.db.lock();
         let tx = db.transaction()?;
         tx.execute("DELETE FROM accounts WHERE id = ?1", params![id])?;
-        for table in ["kv", "identities", "contacts", "unsubscribed", "scheduled", "scheduled_files", "snoozed", "followups"] {
+        for table in [
+            "kv",
+            "identities",
+            "contacts",
+            "unsubscribed",
+            "scheduled",
+            "scheduled_files",
+            "snoozed",
+            "followups",
+            "pgp_secret",
+            "pgp_public",
+        ] {
             tx.execute(&format!("DELETE FROM {table} WHERE owner = ?1"), params![id])?;
         }
         tx.commit()?;

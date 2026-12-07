@@ -42,6 +42,13 @@ hickory-resolver = "0.26"
 # HTTP/1.1 only, rustls on aws-lc-rs, no cookies, no proxies: the one-click
 # unsubscribe POST (RFC 8058). The desktop updater already uses this version.
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+# OpenPGP (rPGP): pure Rust, no C crypto. No bzip2 (old, rare compression).
+pgp = { version = "0.21", default-features = false }
+# rPGP takes rand 0.8 generators (rand_core 0.6 traits).
+rand08 = { package = "rand", version = "0.8" }
+# WKD: the SHA-1 of the local part names the key (draft-koch-openpgp-webkey-service).
+sha1 = "0.10"
+zeroize = "1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std", "ansi"] }
 
 [profile.release]

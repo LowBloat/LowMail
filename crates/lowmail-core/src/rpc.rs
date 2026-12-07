@@ -191,7 +191,7 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
                 mark_seen: bool,
             }
             let a: A = params(p)?;
-            ok(client.message(&a.folder, a.uid, a.allow_remote, a.mark_seen).await?)
+            ok(client.open_message(&a.folder, a.uid, a.allow_remote, a.mark_seen).await?)
         }
         "messages.thread" => {
             let a: MessageArg = params(p)?;
@@ -659,6 +659,7 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
         m if m.starts_with("screener.") => crate::screener::dispatch(client, m, p).await,
         m if m.starts_with("ai.") => crate::ai::dispatch(client, m, p).await,
         m if m.starts_with("followups.") => crate::followup::dispatch(client, m, p).await,
+        m if m.starts_with("pgp.") => crate::pgp::dispatch(client, m, p).await,
         _ => Err(Error::not_found(format!("Unknown method: {method}"))),
     }
 }

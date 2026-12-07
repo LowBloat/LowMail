@@ -163,6 +163,11 @@ impl Scheduled {
         if send_at > now + MAX_AHEAD.as_millis() as i64 {
             return Err(Error::invalid("Pick a date within the next five years."));
         }
+        // The key may be locked when the time comes, and the message would
+        // wait unencrypted in the store: OpenPGP messages are sent now.
+        if !draft.pgp.is_off() {
+            return Err(Error::invalid("Signed or encrypted messages cannot be scheduled. Send them now.").with_detail("pgp-scheduled"));
+        }
         let waiting = self.store.scheduled(&self.owner)?.iter().filter(|r| r.state != ScheduledState::Failed).count();
         if waiting >= MAX_SCHEDULED {
             return Err(Error::new(ErrorKind::TooLarge, format!("At most {MAX_SCHEDULED} messages can wait to be sent.")));

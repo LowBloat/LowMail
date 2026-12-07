@@ -15,6 +15,7 @@ pub mod mime;
 pub mod model;
 pub mod net;
 pub mod outbox;
+pub mod pgp;
 pub mod rpc;
 pub mod sanitize;
 pub mod scheduled;
