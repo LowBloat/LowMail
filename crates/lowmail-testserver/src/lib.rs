@@ -1,5 +1,5 @@
-//! In-memory IMAP4rev1 / SMTP / ManageSieve server for LowMail development and
-//! end-to-end tests.
+//! In-memory IMAP4rev1 / SMTP / ManageSieve / CalDAV+CardDAV server for
+//! LowMail development and end-to-end tests.
 //!
 //! The server speaks the real protocols over plain TCP (no TLS), keeps all
 //! state in memory and can seed a realistic demo mailbox. It is meant for
@@ -11,6 +11,7 @@
 //!     imap_port: 0,
 //!     smtp_port: 0,
 //!     sieve_port: 0,
+//!     dav_port: 0,
 //!     ..Default::default()
 //! })
 //! .await?;
@@ -20,6 +21,7 @@
 //! # }
 //! ```
 
+mod dav;
 mod imap;
 mod io;
 mod message;
@@ -53,6 +55,10 @@ pub struct Config {
     pub smtp_port: u16,
     /// ManageSieve port.
     pub sieve_port: u16,
+    /// CalDAV/CardDAV (plain HTTP) port; `0` by default (a free one), so
+    /// tests that set only the mail ports never collide. The binary uses
+    /// 5232.
+    pub dav_port: u16,
     /// Populate the first user's mailbox with demo data.
     pub seed_demo_data: bool,
     /// Accounts as `(email, password)`; the email is also the login name.
@@ -69,6 +75,7 @@ impl Default for Config {
             imap_port: 1143,
             smtp_port: 1025,
             sieve_port: 4190,
+            dav_port: 0,
             seed_demo_data: true,
             users: vec![("alice@lowmail.test".to_owned(), "alice".to_owned()), ("bob@lowmail.test".to_owned(), "bob".to_owned())],
             oauth: None,
@@ -94,6 +101,8 @@ pub struct Server {
     imap_addr: SocketAddr,
     smtp_addr: SocketAddr,
     sieve_addr: SocketAddr,
+    dav: Arc<dav::DavStore>,
+    dav_addr: SocketAddr,
     tasks: Vec<JoinHandle<()>>,
     hang_up: tokio::sync::watch::Sender<u64>,
     oauth: Option<Arc<oauth::Stub>>,
@@ -106,6 +115,8 @@ pub async fn start(config: Config) -> anyhow::Result<Server> {
     if config.seed_demo_data {
         seed::seed(&store, &config.users, chrono::Utc::now());
     }
+    let dav_store = Arc::new(dav::DavStore::default());
+    dav::seed(&dav_store, &config.users, chrono::Utc::now(), config.seed_demo_data);
 
     let imap = bind(config.bind, config.imap_port, "IMAP").await?;
     let smtp = bind(config.bind, config.smtp_port, "SMTP").await?;
@@ -113,12 +124,20 @@ pub async fn start(config: Config) -> anyhow::Result<Server> {
     let imap_addr = imap.local_addr()?;
     let smtp_addr = smtp.local_addr()?;
     let sieve_addr = sieve.local_addr()?;
+    let dav_listener = bind(config.bind, config.dav_port, "CalDAV/CardDAV").await?;
+    let dav_addr = dav_listener.local_addr()?;
 
     let (hang_up, _) = tokio::sync::watch::channel(0);
     let mut tasks = vec![
         tokio::spawn(accept_loop(imap, store.clone(), hang_up.subscribe(), imap::handle)),
         tokio::spawn(accept_loop(smtp, store.clone(), hang_up.subscribe(), smtp::handle)),
         tokio::spawn(accept_loop(sieve, store.clone(), hang_up.subscribe(), sieve::handle)),
+        tokio::spawn({
+            let dav_store = dav_store.clone();
+            accept_loop(dav_listener, store.clone(), hang_up.subscribe(), move |stream, store| {
+                dav::handle(stream, store, dav_store.clone())
+            })
+        }),
     ];
     let oauth = match config.oauth {
         Some(oauth_config) => {
@@ -133,9 +152,9 @@ pub async fn start(config: Config) -> anyhow::Result<Server> {
         }
         None => None,
     };
-    tracing::info!(%imap_addr, %smtp_addr, %sieve_addr, "lowmail test server listening");
+    tracing::info!(%imap_addr, %smtp_addr, %sieve_addr, %dav_addr, "lowmail test server listening");
 
-    Ok(Server { store, imap_addr, smtp_addr, sieve_addr, tasks, hang_up, oauth })
+    Ok(Server { store, imap_addr, smtp_addr, sieve_addr, dav: dav_store, dav_addr, tasks, hang_up, oauth })
 }
 
 async fn bind(ip: IpAddr, port: u16, what: &str) -> anyhow::Result<TcpListener> {
@@ -184,6 +203,64 @@ impl Server {
     /// Address of the ManageSieve listener.
     pub fn sieve_addr(&self) -> SocketAddr {
         self.sieve_addr
+    }
+
+    /// Address of the CalDAV/CardDAV listener (`http://{addr}/`).
+    pub fn dav_addr(&self) -> SocketAddr {
+        self.dav_addr
+    }
+
+    /// Path of a user's calendar (`calendar`) or address book named `slug`
+    /// (`/dav/calendars/user/slug/`).
+    pub fn dav_collection(&self, user: &str, calendar: bool, slug: &str) -> String {
+        dav::collection_path(user, calendar, slug)
+    }
+
+    /// Creates a calendar or address book (if missing); its path.
+    pub fn dav_add_collection(&self, user: &str, calendar: bool, slug: &str, name: &str) -> String {
+        self.dav.add_collection(user, calendar, slug, name, None)
+    }
+
+    /// Writes a calendar object or card at `path` (in an existing
+    /// collection), as another client would; its ETag.
+    pub fn dav_put(&self, path: &str, body: &str) -> Option<String> {
+        self.dav.put(path, body)
+    }
+
+    /// Deletes the object at `path`; false when there was none.
+    pub fn dav_delete(&self, path: &str) -> bool {
+        self.dav.delete(path)
+    }
+
+    /// The object at `path` and its ETag.
+    pub fn dav_get(&self, path: &str) -> Option<(String, String)> {
+        self.dav.get(path)
+    }
+
+    /// The object paths in a collection.
+    pub fn dav_list(&self, collection: &str) -> Vec<String> {
+        self.dav.list(collection)
+    }
+
+    /// Offers RFC 6578 sync-collection (the default) or behaves as a server
+    /// with only ctags and etags.
+    pub fn dav_set_sync_collection(&self, on: bool) {
+        self.dav.set_sync_collection(on);
+    }
+
+    /// Makes a collection read-only (or writable again).
+    pub fn dav_set_readonly(&self, collection: &str, readonly: bool) {
+        self.dav.set_readonly(collection, readonly);
+    }
+
+    /// Refuses every sync token handed out so far (`valid-sync-token`).
+    pub fn dav_forget_sync_tokens(&self) {
+        self.dav.forget_tokens();
+    }
+
+    /// DAV requests answered with `method` so far.
+    pub fn dav_requests(&self, method: &str) -> u32 {
+        self.dav.requests(method)
     }
 
     /// Appends `raw` to `mailbox` of `user` (creating the mailbox if needed)

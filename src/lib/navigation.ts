@@ -3,12 +3,13 @@
  * command palette.
  */
 import { toast } from "@codeatlasdev/ui";
-import { BookOpen, Filter, Folder, Info, PenLine, Plane, Settings, Sparkles, UserRound, Users } from "@lucide/svelte";
+import { BookOpen, CalendarSync, Filter, Folder, Info, PenLine, Plane, Settings, Sparkles, UserRound, Users } from "@lucide/svelte";
 import { isDesktop } from "./api";
 import { errorText, t } from "./i18n/index.svelte";
 import { ai } from "./state/ai.svelte";
 import { app, type SettingsSection, type View } from "./state/app.svelte";
 import { compose } from "./state/compose.svelte";
+import { dav } from "./state/dav.svelte";
 import { mail } from "./state/mail.svelte";
 
 /** Shows a screen; leaving the mail screen hides the message being written. */
@@ -33,6 +34,7 @@ export function settingsSections(): SettingsSection[] {
 		...(app.account?.filters ? (["filters", "vacation"] as const) : []),
 		...(isDesktop ? (["accounts"] as const) : []),
 		...(ai.available ? (["ai"] as const) : []),
+		...(dav.available ? (["calendars"] as const) : []),
 		"about",
 	];
 }
@@ -48,6 +50,7 @@ export function settingsSectionLabel(section: SettingsSection): string {
 		vacation: t("settings.vacation"),
 		accounts: t("settings.accounts"),
 		ai: t("ai.settings"),
+		calendars: t("dav.settings"),
 		about: t("settings.about"),
 	};
 	return labels[section];
@@ -63,6 +66,7 @@ export const SETTINGS_ICONS: Record<SettingsSection, typeof Settings> = {
 	vacation: Plane,
 	accounts: Users,
 	ai: Sparkles,
+	calendars: CalendarSync,
 	about: Info,
 };
 

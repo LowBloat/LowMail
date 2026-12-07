@@ -115,6 +115,23 @@ pub fn ai_policy() -> anyhow::Result<lowmail_core::ai::Policy> {
     Ok(Policy { available: flag("AI").unwrap_or(true), allow_private: flag("AI_PRIVATE_URLS").unwrap_or(false), shared, keys: None })
 }
 
+/// Calendars and contacts on this server: `LOWMAIL_DAV=off` hides them,
+/// `LOWMAIL_DAV_URL` offers a CalDAV/CardDAV server (users sign in to it
+/// with their mail password; sync is then on unless they turn it off; it
+/// may be a private address), and `LOWMAIL_DAV_PRIVATE_URLS=1` lets users
+/// name private addresses and plain `http:` themselves.
+pub fn dav_policy() -> anyhow::Result<lowmail_core::dav::Policy> {
+    let server_url = env("DAV_URL");
+    if let Some(url) = &server_url {
+        lowmail_core::dav::http::parse_url(url, true).map_err(|e| anyhow::anyhow!("LOWMAIL_DAV_URL: {}", e.message))?;
+    }
+    Ok(lowmail_core::dav::Policy {
+        available: flag("DAV").unwrap_or(true),
+        allow_private: flag("DAV_PRIVATE_URLS").unwrap_or(false),
+        server_url,
+    })
+}
+
 impl Config {
     pub fn from_env() -> anyhow::Result<Config> {
         let imap_host = env("IMAP_HOST").unwrap_or_else(|| "localhost".into());

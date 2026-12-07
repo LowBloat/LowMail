@@ -538,7 +538,9 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
                 contact: Contact,
             }
             let a: A = params(p)?;
-            ok(store.save_contact(&owner, a.contact)?)
+            let saved = store.save_contact(&owner, a.contact)?;
+            client.dav_touch();
+            ok(saved)
         }
         "contacts.delete" => {
             #[derive(Deserialize)]
@@ -547,6 +549,7 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
             }
             let a: A = params(p)?;
             store.delete_contacts(&owner, &a.ids)?;
+            client.dav_touch();
             ok(())
         }
         "contacts.groups" => ok(store.contact_groups(&owner)?),
@@ -582,6 +585,9 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
                     Ok(_) => added += 1,
                     Err(_) => skipped += 1,
                 }
+            }
+            if added > 0 {
+                client.dav_touch();
             }
             ok(json!({ "added": added, "skipped": skipped }))
         }
@@ -656,6 +662,25 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
         }
         // ---- invitations and the screener ----
         "calendar.respond" => ok(client.respond_invite(params(p)?).await?),
+        "calendar.addEvent" | "calendar.removeEvent" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct A {
+                folder: String,
+                uid: u32,
+                part: String,
+                event_uid: String,
+                #[serde(default)]
+                calendar: Option<String>,
+            }
+            let a: A = params(p)?;
+            if method == "calendar.addEvent" {
+                ok(client.calendar_add_event(&a.folder, a.uid, &a.part, &a.event_uid, a.calendar).await?)
+            } else {
+                ok(client.calendar_remove_event(&a.folder, a.uid, &a.part, &a.event_uid).await?)
+            }
+        }
+        m if m.starts_with("dav.") || m.starts_with("agenda.") => crate::dav::dispatch(client, m, p).await,
         m if m.starts_with("screener.") => crate::screener::dispatch(client, m, p).await,
         m if m.starts_with("ai.") => crate::ai::dispatch(client, m, p).await,
         m if m.starts_with("followups.") => crate::followup::dispatch(client, m, p).await,

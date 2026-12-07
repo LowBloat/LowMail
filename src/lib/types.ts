@@ -349,7 +349,9 @@ export type MailEvent =
 	| { type: "scheduledFailed"; id: string; subject: string; error: { kind: string; message: string; detail?: string } }
 	| { type: "snoozeWoke"; folder: string; count: number }
 	| { type: "followUpsChanged" }
-	| { type: "followUpDue"; id: string; kind: FollowUpKind; subject: string; folder: string; uid: number };
+	| { type: "followUpDue"; id: string; kind: FollowUpKind; subject: string; folder: string; uid: number }
+	// dav: a calendar and contacts sync or write finished
+	| { type: "davChanged"; contacts: boolean; calendar: boolean };
 
 /** unified-followup: "remind me if nobody replies" in the editor: at a time,
  * or this long after the message goes out (followup.rs `FollowUpAsk`). */
@@ -577,6 +579,8 @@ export interface Invite {
 	recurrence: Recurrence | null;
 	response: MyResponse | null;
 	canRespond: boolean;
+	/** dav: the event is in one of the user's calendars. */
+	inCalendar: boolean;
 }
 
 export interface ScreenedSender {

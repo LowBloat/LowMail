@@ -45,7 +45,7 @@ impl Property {
     }
 
     /// The property as a content line, unfolded.
-    fn line(&self) -> String {
+    pub(crate) fn line(&self) -> String {
         let mut out = self.name.clone();
         for (name, value) in &self.params {
             out.push(';');
@@ -80,12 +80,12 @@ impl Component {
         self.prop(name).map(|p| unescape(&p.value).trim().to_string()).filter(|s| !s.is_empty())
     }
 
-    fn children_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Component> {
+    pub(crate) fn children_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Component> {
         self.children.iter().filter(move |c| c.name == name)
     }
 
     /// Writes the component back as content lines (folded, CRLF).
-    fn write(&self, out: &mut String) {
+    pub(crate) fn write(&self, out: &mut String) {
         push_line(out, &format!("BEGIN:{}", self.name));
         for p in &self.props {
             push_line(out, &p.line());
@@ -286,7 +286,7 @@ fn param_value(v: &str) -> String {
 
 /// Appends a content line folded at 75 octets (on character boundaries),
 /// ending with CRLF.
-fn push_line(out: &mut String, line: &str) {
+pub(crate) fn push_line(out: &mut String, line: &str) {
     let mut width = 0;
     for c in line.chars() {
         let len = c.len_utf8();
@@ -303,14 +303,14 @@ fn push_line(out: &mut String, line: &str) {
 // ---- values ------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DateValue {
+pub(crate) enum DateValue {
     Date(NaiveDate),
     /// Wall-clock time, with or without a TZID.
     Local(NaiveDateTime),
     Utc(NaiveDateTime),
 }
 
-fn parse_date_value(value: &str) -> Option<DateValue> {
+pub(crate) fn parse_date_value(value: &str) -> Option<DateValue> {
     let v = value.trim();
     // A list (RDATE, EXDATE): the first one.
     let v = v.split(',').next().unwrap_or(v).trim();
@@ -326,7 +326,7 @@ fn parse_date_value(value: &str) -> Option<DateValue> {
 }
 
 /// `[+-]P[nW][nD][T[nH][nM][nS]]` (RFC 5545 3.3.6).
-fn parse_duration(value: &str) -> Option<TimeDelta> {
+pub(crate) fn parse_duration(value: &str) -> Option<TimeDelta> {
     let v = value.trim();
     let (negative, v) = match v.as_bytes().first() {
         Some(b'-') => (true, &v[1..]),
@@ -381,7 +381,7 @@ fn parse_offset(value: &str) -> Option<i32> {
     Some(sign * (h * 3600 + m * 60 + s))
 }
 
-fn weekday(code: &str) -> Option<Weekday> {
+pub(crate) fn weekday(code: &str) -> Option<Weekday> {
     Some(match code.to_ascii_uppercase().as_str() {
         "MO" => Weekday::Mon,
         "TU" => Weekday::Tue,
@@ -395,7 +395,7 @@ fn weekday(code: &str) -> Option<Weekday> {
 }
 
 /// `2SU`, `-1SU`, `SU` as (ordinal, weekday); 0 means every one.
-fn parse_by_day(code: &str) -> Option<(i32, Weekday)> {
+pub(crate) fn parse_by_day(code: &str) -> Option<(i32, Weekday)> {
     let code = code.trim();
     let split = code.len().checked_sub(2)?;
     let wd = weekday(&code[split..])?;
@@ -404,7 +404,7 @@ fn parse_by_day(code: &str) -> Option<(i32, Weekday)> {
 }
 
 /// The `n`th `wd` of a month (negative: from the end).
-fn nth_weekday(year: i32, month: u32, n: i32, wd: Weekday) -> Option<NaiveDate> {
+pub(crate) fn nth_weekday(year: i32, month: u32, n: i32, wd: Weekday) -> Option<NaiveDate> {
     if n > 0 {
         let first = NaiveDate::from_ymd_opt(year, month, 1)?;
         let shift = (7 + wd.num_days_from_monday() as i64 - first.weekday().num_days_from_monday() as i64) % 7;
@@ -420,7 +420,7 @@ fn nth_weekday(year: i32, month: u32, n: i32, wd: Weekday) -> Option<NaiveDate> 
 }
 
 /// The parts of an RRULE (`FREQ=WEEKLY;BYDAY=MO,WE`), names upper-cased.
-fn rule_parts(value: &str) -> Vec<(String, String)> {
+pub(crate) fn rule_parts(value: &str) -> Vec<(String, String)> {
     value
         .split(';')
         .filter_map(|kv| {
@@ -434,7 +434,7 @@ fn rule_parts(value: &str) -> Vec<(String, String)> {
 
 /// A STANDARD or DAYLIGHT observance of a VTIMEZONE.
 #[derive(Debug, Clone)]
-struct Observance {
+pub(crate) struct Observance {
     from: i32,
     to: i32,
     /// First onset, in local time before the change (TZOFFSETFROM).
@@ -554,7 +554,7 @@ impl Zones {
         Zones(map)
     }
 
-    fn get(&self, tzid: &str) -> Option<&Vec<Observance>> {
+    pub(crate) fn get(&self, tzid: &str) -> Option<&Vec<Observance>> {
         let id = tzid.trim();
         self.0.get(id).or_else(|| self.0.iter().find(|(k, _)| k.eq_ignore_ascii_case(id)).map(|(_, v)| v))
     }
@@ -572,7 +572,7 @@ impl Zones {
     /// The UTC time of the wall-clock time `local` in zone `tzid`. In a
     /// repeated hour the first one counts; a time skipped by a change is
     /// read with the offset before it (RFC 5545 3.3.5).
-    fn to_utc(observances: &[Observance], local: NaiveDateTime) -> NaiveDateTime {
+    pub(crate) fn to_utc(observances: &[Observance], local: NaiveDateTime) -> NaiveDateTime {
         let mut offsets: Vec<i32> = observances.iter().flat_map(|o| [o.to, o.from]).collect();
         offsets.sort_unstable_by(|a, b| b.cmp(a));
         offsets.dedup();
@@ -587,7 +587,7 @@ impl Zones {
     }
 }
 
-fn is_utc_name(tzid: &str) -> bool {
+pub(crate) fn is_utc_name(tzid: &str) -> bool {
     matches!(tzid.trim().to_ascii_uppercase().as_str(), "UTC" | "GMT" | "Z" | "ETC/UTC" | "ETC/GMT" | "UNIVERSAL" | "ZULU")
 }
 
@@ -606,11 +606,11 @@ pub struct EventTime {
     pub all_day: bool,
 }
 
-fn ms(dt: NaiveDateTime) -> i64 {
+pub(crate) fn ms(dt: NaiveDateTime) -> i64 {
     dt.and_utc().timestamp_millis()
 }
 
-fn event_time(value: DateValue, tzid: Option<&str>, zones: &Zones) -> EventTime {
+pub(crate) fn event_time(value: DateValue, tzid: Option<&str>, zones: &Zones) -> EventTime {
     match value {
         DateValue::Date(d) => EventTime { utc: None, local: d.format("%Y-%m-%d").to_string(), tz: None, all_day: true },
         DateValue::Utc(dt) => {
@@ -627,7 +627,7 @@ fn event_time(value: DateValue, tzid: Option<&str>, zones: &Zones) -> EventTime 
     }
 }
 
-fn add(value: DateValue, by: TimeDelta) -> DateValue {
+pub(crate) fn add(value: DateValue, by: TimeDelta) -> DateValue {
     match value {
         DateValue::Date(d) => DateValue::Date(d + TimeDelta::days(by.num_days().max(1))),
         DateValue::Local(dt) => DateValue::Local(dt + by),
@@ -740,7 +740,7 @@ pub struct Recurrence {
     pub rule: String,
 }
 
-fn recurrence(value: &str) -> Option<Recurrence> {
+pub(crate) fn recurrence(value: &str) -> Option<Recurrence> {
     let parts = rule_parts(value);
     let get = |k: &str| parts.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
     let freq = get("FREQ")?.to_ascii_lowercase();
@@ -813,6 +813,9 @@ pub struct Invite {
     /// The user can answer: a REQUEST with an organizer who is not the user
     /// (filled in by the engine).
     pub can_respond: bool,
+    /// The event is in one of the user's CalDAV calendars (filled in by the
+    /// engine, `dav`).
+    pub in_calendar: bool,
 }
 
 impl Invite {
@@ -833,7 +836,7 @@ pub fn main_event(cal: &Component) -> Option<&Component> {
     cal.children_named("VEVENT").find(|e| e.prop("RECURRENCE-ID").is_none()).or(Some(first))
 }
 
-fn time_of(event: &Component, name: &str, zones: &Zones) -> Option<(DateValue, EventTime)> {
+pub(crate) fn time_of(event: &Component, name: &str, zones: &Zones) -> Option<(DateValue, EventTime)> {
     let p = event.prop(name)?;
     let mut value = parse_date_value(&p.value)?;
     if p.param("VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE"))
@@ -896,6 +899,7 @@ pub fn invite_from(cal: &Component, part: &str) -> Option<Invite> {
         recurrence: event.prop("RRULE").and_then(|p| recurrence(&p.value)),
         response: None,
         can_respond: false,
+        in_calendar: false,
     })
 }
 

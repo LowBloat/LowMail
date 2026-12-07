@@ -101,6 +101,7 @@ async fn demo() -> anyhow::Result<()> {
     set("SIEVE_HOST", mail.sieve_addr().ip().to_string());
     set("SIEVE_PORT", mail.sieve_addr().port().to_string());
     set("SIEVE_SECURITY", "none".into());
+    set("DAV_URL", format!("http://{}/", mail.dav_addr()));
     set("DOMAIN", "lowmail.test".into());
     set("LISTEN", "127.0.0.1:8480".into());
     if let Some(issuer) = mail.oauth_issuer() {
@@ -120,8 +121,9 @@ async fn demo() -> anyhow::Result<()> {
     result
 }
 
-/// The demo mail server's ports: `LOWMAIL_DEMO_IMAP_PORT`, `LOWMAIL_DEMO_SMTP_PORT`
-/// and `LOWMAIL_DEMO_SIEVE_PORT` (0 picks a free port), else 1143, 1025 and 4190.
+/// The demo mail server's ports: `LOWMAIL_DEMO_IMAP_PORT`, `LOWMAIL_DEMO_SMTP_PORT`,
+/// `LOWMAIL_DEMO_SIEVE_PORT` and `LOWMAIL_DEMO_DAV_PORT` (0 picks a free
+/// port), else 1143, 1025, 4190 and 5232.
 #[cfg(feature = "demo")]
 fn demo_mail_config() -> anyhow::Result<lowmail_testserver::Config> {
     let mut config = lowmail_testserver::Config::default();
@@ -139,6 +141,7 @@ fn demo_mail_config() -> anyhow::Result<lowmail_testserver::Config> {
     if std::env::var("LOWMAIL_DEMO_OAUTH").is_ok_and(|v| v.trim() == "1") {
         config.oauth = Some(lowmail_testserver::OAuthConfig { port: port("OAUTH", 0)?, ..Default::default() });
     }
+    config.dav_port = port("DAV", 5232)?;
     Ok(config)
 }
 

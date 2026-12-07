@@ -50,6 +50,8 @@ pub struct AppState {
     pub ai: Arc<lowmail_core::ai::Policy>,
     /// Sign-in with OAuth providers (`LOWMAIL_OAUTH*`, see `oauth`).
     pub oauth: Option<Arc<WebOAuth>>,
+    /// Calendars and contacts (`LOWMAIL_DAV*`, see `config::dav_policy`).
+    pub dav: lowmail_core::dav::Policy,
     /// The server is stopping: sign-ins are refused.
     pub stopping: AtomicBool,
     /// Becomes true once the sessions are closed: event streams end.
@@ -66,6 +68,7 @@ impl AppState {
             push: None,
             ai: Arc::default(),
             oauth: None,
+            dav: lowmail_core::dav::Policy::default(),
             stopping: AtomicBool::new(false),
             stopped: tokio::sync::watch::channel(false).0,
         }
@@ -262,6 +265,7 @@ async fn login(
 /// Makes the session of a signed-in client and sets its cookie.
 fn start_session(state: &AppState, client: Arc<MailClient>, email: String, headers: &HeaderMap, jar: CookieJar) -> CookieJar {
     client.ai().set_policy(state.ai.clone());
+    client.set_dav_policy(state.dav.clone());
     if let Some(push) = &state.push {
         push.follow(&client);
     }

@@ -61,6 +61,17 @@ fn yes() -> bool {
     true
 }
 
+/// What `calendar.respond` returns: the answer, and what became of the
+/// event in the calendar when calendars are on (`dav`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Responded {
+    #[serde(flatten)]
+    pub response: MyResponse,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<crate::dav::CalendarOutcome>,
+}
+
 fn one_line(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
 }
@@ -93,6 +104,7 @@ impl MailClient {
             for a in &mut inv.attendees {
                 a.me = mine.contains(&a.email.to_lowercase());
             }
+            inv.in_calendar = self.in_calendar(inv.uid.trim());
             let from_me = inv.organizer.as_ref().is_some_and(|o| mine.contains(&o.email.to_lowercase()));
             inv.can_respond = inv.method == Method::Request
                 && inv.organizer.is_some()
@@ -114,8 +126,9 @@ impl MailClient {
     }
 
     /// Answers an invitation: sends the iTIP REPLY to the organizer and
-    /// remembers the answer.
-    pub async fn respond_invite(&self, r: Respond) -> Result<MyResponse> {
+    /// remembers the answer; with calendars on, the event goes into the
+    /// calendar (or out of it, declined).
+    pub async fn respond_invite(&self, r: Respond) -> Result<Responded> {
         if !matches!(r.status, PartStat::Accepted | PartStat::Tentative | PartStat::Declined) {
             return Err(Error::invalid("Answer with accepted, tentative or declined."));
         }
@@ -205,6 +218,7 @@ impl MailClient {
             }
             Ok(())
         })?;
-        Ok(MyResponse { status: r.status, at: Some(at), current: true })
+        let calendar = self.dav_file_invite(&cal, r.status).await;
+        Ok(Responded { response: MyResponse { status: r.status, at: Some(at), current: true }, calendar })
     }
 }

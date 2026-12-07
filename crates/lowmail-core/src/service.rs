@@ -171,6 +171,8 @@ pub struct MailClient {
     server_threads: AtomicBool,
     /// The optional AI assistant's policy and running requests (`ai`).
     ai: crate::ai::Assistant,
+    /// Calendars and contacts on a CalDAV/CardDAV server (`dav`).
+    dav: crate::dav::Dav,
     /// The local copy of the mail (`cache.rs`, `service/sync.rs`), when
     /// the shell allows it and the user keeps it on.
     local: Mutex<Option<Arc<MailCache>>>,
@@ -295,6 +297,7 @@ impl MailClient {
                 threads: Mutex::new(ThreadCache::default()),
                 server_threads: AtomicBool::new(true),
                 ai: crate::ai::Assistant::default(),
+                dav: crate::dav::Dav::default(),
                 local: Mutex::new(local),
                 cache_policy: cache,
                 sync_lock: tokio::sync::Mutex::new(()),
@@ -353,6 +356,12 @@ impl MailClient {
         &self.ai
     }
 
+    /// Calendars and contacts: the shell sets what it allows with
+    /// `set_dav_policy`.
+    pub fn dav(&self) -> &crate::dav::Dav {
+        &self.dav
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<MailEvent> {
         self.events.subscribe()
     }
@@ -380,6 +389,7 @@ impl MailClient {
             let _ = tx.send(true);
         }
         self.ai.close();
+        self.dav.close();
         self.outbox.close().await;
         if let Some(tx) = self.stop_watch.lock().take() {
             let _ = tx.send(true);

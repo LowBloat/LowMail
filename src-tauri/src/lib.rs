@@ -119,6 +119,8 @@ impl AppState {
         let policy = self.cache_policy(typed);
         let client = MailClient::sign_in(account, credentials.clone(), self.store.clone(), id.to_string(), POOL_SIZE, Some(policy)).await?;
         client.ai().set_policy(ai_policy());
+        // Calendar and contacts servers on this computer or network are fine here.
+        client.set_dav_policy(lowmail_core::dav::Policy { allow_private: true, ..Default::default() });
         if let (true, Credentials::Password(p)) = (typed, &credentials) {
             let _ = secrets::remember(id, p);
         }

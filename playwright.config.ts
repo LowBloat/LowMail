@@ -12,6 +12,7 @@
  * Environment:
  *   E2E_PORT          web port (18480); E2E_IMAP_PORT, E2E_SMTP_PORT,
  *                     E2E_SIEVE_PORT the demo mail server (11143, 11025, 14190)
+ *   E2E_DAV_PORT      the demo CalDAV/CardDAV server (15232)
  *   E2E_SERVER_BIN    run this `lowmail` binary (built with `--features demo`)
  *                     instead of building one
  *   E2E_CHANNEL       a browser installed on this machine instead of the
@@ -63,6 +64,7 @@ export default defineConfig({
 			LOWMAIL_DEMO_IMAP_PORT: process.env.E2E_IMAP_PORT ?? "11143",
 			LOWMAIL_DEMO_SMTP_PORT: process.env.E2E_SMTP_PORT ?? "11025",
 			LOWMAIL_DEMO_SIEVE_PORT: process.env.E2E_SIEVE_PORT ?? "14190",
+			LOWMAIL_DEMO_DAV_PORT: process.env.E2E_DAV_PORT ?? "15232",
 			LOWMAIL_LOG: "warn",
 			// e2e/ai.spec.ts points the AI assistant at a stub provider on this machine.
 			LOWMAIL_AI_PRIVATE_URLS: "1",

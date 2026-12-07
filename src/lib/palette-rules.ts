@@ -7,7 +7,7 @@ import type { Command, Shell } from "./commands";
 import type { Flags, Folder, Settings } from "./types";
 
 export interface PaletteContext {
-	view: "mail" | "contacts" | "settings";
+	view: "mail" | "agenda" | "contacts" | "settings";
 	/** The message editor is in front. */
 	composing: boolean;
 	/** A message the reply/forward commands act on (open or focused). */

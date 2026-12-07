@@ -33,6 +33,7 @@ pub fn build_with(config: Config, oauth: Option<oauth::WebOAuth>) -> anyhow::Res
     state.push = push;
     state.ai = Arc::new(config::ai_policy()?);
     state.oauth = oauth.map(Arc::new);
+    state.dav = config::dav_policy()?;
     let state = Arc::new(state);
     Ok((app::router(state.clone()), state))
 }
