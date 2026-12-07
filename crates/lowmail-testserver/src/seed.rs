@@ -383,6 +383,7 @@ impl Gen {
         mails.extend(self.other_folders());
         mails.extend(self.trust_signals());
         mails.extend(self.invitations());
+        mails.extend(self.dav_invitations());
         mails
     }
 
@@ -1502,6 +1503,34 @@ impl Gen {
         let body = multipart("mixed", "invite-tz", &[alternative, attachment("application/ics", "invite.ics", ics.as_bytes())]);
         mails.push(self.mail("INBOX", date, UNREAD, head + &body));
         mails
+    }
+
+    /// An invitation to accept into the calendar (CalDAV, `dav`).
+    fn dav_invitations(&self) -> Vec<Mail> {
+        let me = self.me_addr();
+        let day = (self.now + Duration::days(4)).format("%Y%m%d").to_string();
+        let stamp = self.now.with_timezone(&Utc).format("%Y%m%dT%H%M%SZ").to_string();
+        let ics = crlf(&format!(
+            "BEGIN:VCALENDAR\nPRODID:-//LowMail demo//EN\nVERSION:2.0\nMETHOD:REQUEST\nBEGIN:VEVENT\nUID:workshop-agenda.seed@northwind.example\nSEQUENCE:0\nDTSTAMP:{stamp}\nDTSTART:{day}T170000Z\nDTEND:{day}T183000Z\nSUMMARY:Workshop de integração\nLOCATION:Northwind\\, sala 5\nORGANIZER;CN=Sarah Johnson:mailto:sarah@northwind.example\nATTENDEE;CN=Sarah Johnson;PARTSTAT=ACCEPTED:mailto:sarah@northwind.example\nATTENDEE;CN={};PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{}\nEND:VEVENT\nEND:VCALENDAR\n",
+            self.me_name(),
+            self.me
+        ));
+        let date = self.at(0, 90);
+        let head = self.head(
+            date,
+            &addr("Sarah Johnson", "sarah@northwind.example"),
+            &me,
+            "Convite: Workshop de integração",
+            "invite-workshop.seed@lowmail.test",
+            "",
+        );
+        let part = format!("Content-Type: text/calendar; charset=utf-8; method=REQUEST\r\nContent-Transfer-Encoding: 8bit\r\n\r\n{ics}");
+        let body = multipart(
+            "alternative",
+            "invite-workshop",
+            &[qp_text_part("Sarah Johnson convidou você para Workshop de integração.\n"), part],
+        );
+        vec![self.mail("INBOX", date, UNREAD, head + &body)]
     }
 }
 

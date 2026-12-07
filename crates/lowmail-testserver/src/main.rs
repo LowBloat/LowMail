@@ -6,13 +6,13 @@ use anyhow::{Context as _, bail};
 use lowmail_testserver::Config;
 
 const USAGE: &str = "Usage: lowmail-testserver [--bind ADDR] [--imap-port N] [--smtp-port N] \
-[--sieve-port N] [--no-seed] [--user EMAIL:PASSWORD]...
+[--sieve-port N] [--dav-port N] [--no-seed] [--user EMAIL:PASSWORD]...
 
-In-memory IMAP/SMTP/ManageSieve server for LowMail development (plain TCP, no TLS).
+In-memory IMAP/SMTP/ManageSieve/CalDAV/CardDAV server for LowMail development (plain TCP, no TLS).
 Ports set to 0 pick a free port. --user replaces the default accounts.";
 
 fn parse_args() -> anyhow::Result<Config> {
-    let mut config = Config::default();
+    let mut config = Config { dav_port: 5232, ..Config::default() };
     let mut users = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -22,6 +22,7 @@ fn parse_args() -> anyhow::Result<Config> {
             "--imap-port" => config.imap_port = value("--imap-port")?.parse()?,
             "--smtp-port" => config.smtp_port = value("--smtp-port")?.parse()?,
             "--sieve-port" => config.sieve_port = value("--sieve-port")?.parse()?,
+            "--dav-port" => config.dav_port = value("--dav-port")?.parse()?,
             "--no-seed" => config.seed_demo_data = false,
             "--user" => {
                 let spec = value("--user")?;
@@ -56,6 +57,7 @@ async fn main() -> anyhow::Result<()> {
     println!("  IMAP        {}", server.imap_addr());
     println!("  SMTP        {}", server.smtp_addr());
     println!("  ManageSieve {}", server.sieve_addr());
+    println!("  CalDAV      http://{}/", server.dav_addr());
     println!("Accounts (login = full email address):");
     for (email, password) in &users {
         println!("  {email} / {password}");
