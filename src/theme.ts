@@ -1,45 +1,46 @@
 import type { ThemeOptions } from "@codeatlasdev/ui/vite";
 
 /**
- * LowBloat identity: light paper, dark ink, lime-green signal, zero radius,
- * no shadows or blur. Same palette as LowNotes and LowQuery.
+ * LowMail identity, taken from the logo: coral square (#ff6f59), ink
+ * envelope (#171a17), paper flap (#f1f3ee). Coral is the signal colour;
+ * zero radius, flat, no shadows or blur, like the other LowBloat apps.
  */
 export const theme: ThemeOptions = {
 	presets: [
 		{
 			id: "lowbloat",
-			color: "#b8f238",
-			label: "LowBloat",
+			color: "#ff6f59",
+			label: "LowMail",
 			colors: {
 				light: {
-					brand: "#4d7100",
+					brand: "#b3361f",
 					background: "#f1f3ee",
-					sunken: "#e8ebe3",
-					surface: "#fbfcf8",
-					overlay: "#fbfcf8",
+					sunken: "#ebe7e1",
+					surface: "#fcfaf7",
+					overlay: "#fcfaf7",
 					text: "#171a17",
-					textSecondary: "#4f584f",
-					textHint: "#606b60",
-					borderSubtle: "#d4d9d0",
-					border: "#a9b1a5",
-					borderStrong: "#4f584f",
+					textSecondary: "#57504b",
+					textHint: "#6b625c",
+					borderSubtle: "#ddd5ce",
+					border: "#b5aaa1",
+					borderStrong: "#57504b",
 					success: "#247a48",
-					error: "#b42318",
+					error: "#a1123c",
 				},
 				dark: {
-					brand: "#b8f238",
+					brand: "#ff8a77",
 					background: "#171a17",
-					sunken: "#111510",
-					surface: "#1d221c",
-					overlay: "#222821",
-					text: "#fbfcf8",
-					textSecondary: "#b8c0b0",
-					textHint: "#a9b1a5",
-					borderSubtle: "#2f362d",
-					border: "#41473e",
-					borderStrong: "#a9b1a5",
+					sunken: "#121412",
+					surface: "#1f2120",
+					overlay: "#262826",
+					text: "#f1f3ee",
+					textSecondary: "#c4bdb6",
+					textHint: "#aaa29b",
+					borderSubtle: "#322f2d",
+					border: "#47423f",
+					borderStrong: "#aaa29b",
 					success: "#7ac394",
-					error: "#f28f84",
+					error: "#f48fb1",
 				},
 			},
 		},
@@ -57,17 +58,17 @@ export const theme: ThemeOptions = {
 	motion: { enter: "none" },
 	overrides: {
 		light: {
-			"--ca-brand-fill": "#b8f238",
-			"--ca-brand-fill-hover": "#a7e01f",
-			"--ca-brand-contrast": "#1a2700",
-			"--ca-brand-text": "#4d7100",
+			"--ca-brand-fill": "#ff6f59",
+			"--ca-brand-fill-hover": "#ff5a41",
+			"--ca-brand-contrast": "#171a17",
+			"--ca-brand-text": "#b3361f",
 			"--ca-scrim-blur": "none",
 		},
 		dark: {
-			"--ca-brand-fill": "#b8f238",
-			"--ca-brand-fill-hover": "#cdfa6a",
-			"--ca-brand-contrast": "#1a2700",
-			"--ca-brand-text": "#d4fc8a",
+			"--ca-brand-fill": "#ff6f59",
+			"--ca-brand-fill-hover": "#ff8a77",
+			"--ca-brand-contrast": "#171a17",
+			"--ca-brand-text": "#ffa999",
 			"--ca-scrim-blur": "none",
 		},
 	},
