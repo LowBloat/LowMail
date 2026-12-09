@@ -9,11 +9,12 @@ use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::watch;
 
-use super::CAPABILITIES;
+use super::capabilities;
 use super::fetch::{self, FetchAtt, ItemCtx};
 use super::parser::{ParseError, Parser, SeqSet};
 use super::search::{self, Bounds, Candidate, SearchError};
 use super::sort;
+use super::thread;
 use super::wire;
 use crate::io::{LineReader, literal_marker, trim_eol};
 use crate::message::MessageData;
@@ -180,12 +181,20 @@ pub(crate) struct Connection {
     user: Option<String>,
     selected: Option<Selected>,
     out: Vec<u8>,
+    /// CONDSTORE and QRESYNC are offered on this connection (fixed when it opens).
+    offers_condstore: bool,
+    /// CONDSTORE was enabled (RFC 7162 §3.1): FETCH responses carry MODSEQ
+    /// and SELECT reports HIGHESTMODSEQ.
+    condstore: bool,
+    /// QRESYNC was enabled: removals are reported as VANISHED.
+    qresync: bool,
 }
 
 impl Connection {
     pub(crate) fn new(stream: TcpStream, store: Arc<Store>) -> Self {
         let (read, write) = stream.into_split();
         let changes = store.subscribe();
+        let offers_condstore = store.lock().condstore;
         Self {
             reader: LineReader::new(read),
             writer: BufWriter::with_capacity(64 * 1024, write),
@@ -194,11 +203,15 @@ impl Connection {
             user: None,
             selected: None,
             out: Vec::new(),
+            offers_condstore,
+            condstore: false,
+            qresync: false,
         }
     }
 
     pub(crate) async fn run(mut self) {
-        self.out.extend_from_slice(format!("* OK [CAPABILITY {CAPABILITIES}] LowMail test IMAP server ready\r\n").as_bytes());
+        let caps = capabilities(self.offers_condstore);
+        self.out.extend_from_slice(format!("* OK [CAPABILITY {caps}] LowMail test IMAP server ready\r\n").as_bytes());
         if self.flush().await.is_err() {
             return;
         }
@@ -304,7 +317,7 @@ impl Connection {
         let result = self.dispatch(&command, uid, &mut p).await;
         // Expunges must not be announced during non-UID FETCH/STORE/SEARCH
         // (RFC 3501 §7.4.1), since that would shift sequence numbers.
-        let allow_expunge = uid || !matches!(command.as_str(), "FETCH" | "STORE" | "SEARCH" | "SORT" | "COPY");
+        let allow_expunge = uid || !matches!(command.as_str(), "FETCH" | "STORE" | "SEARCH" | "SORT" | "THREAD" | "COPY");
         match result {
             Ok(Reply::Ok(text)) => {
                 self.sync(allow_expunge);
@@ -329,13 +342,13 @@ impl Connection {
     }
 
     async fn dispatch(&mut self, command: &str, uid: bool, p: &mut Parser<'_>) -> CmdResult {
-        if uid && !matches!(command, "FETCH" | "STORE" | "COPY" | "MOVE" | "SEARCH" | "SORT" | "EXPUNGE") {
+        if uid && !matches!(command, "FETCH" | "STORE" | "COPY" | "MOVE" | "SEARCH" | "SORT" | "THREAD" | "EXPUNGE") {
             return bad("Unknown UID command");
         }
         match command {
             "CAPABILITY" => {
                 p.end()?;
-                self.untagged(&format!("CAPABILITY {CAPABILITIES}"));
+                self.untagged(&format!("CAPABILITY {}", capabilities(self.offers_condstore)));
                 ok("CAPABILITY completed")
             }
             "NOOP" => ok("NOOP completed"),
@@ -344,10 +357,7 @@ impl Connection {
             "LOGIN" => self.login(p),
             "AUTHENTICATE" => self.authenticate(p).await,
             "STARTTLS" => bad("STARTTLS is not supported by this test server"),
-            "ENABLE" => {
-                self.untagged("ENABLED");
-                ok("ENABLE completed")
-            }
+            "ENABLE" => self.enable(p),
             _ => {
                 let Some(user) = self.user.clone() else {
                     return bad("Not authenticated or unknown command");
@@ -379,7 +389,7 @@ impl Connection {
             "GETQUOTA" => self.quota(p, user),
             "SETQUOTA" => no("Quota cannot be changed"),
             "IDLE" => self.idle(p).await,
-            "CHECK" | "CLOSE" | "UNSELECT" | "EXPUNGE" | "SEARCH" | "SORT" | "FETCH" | "STORE" | "COPY" | "MOVE" => {
+            "CHECK" | "CLOSE" | "UNSELECT" | "EXPUNGE" | "SEARCH" | "SORT" | "THREAD" | "FETCH" | "STORE" | "COPY" | "MOVE" => {
                 if self.selected.is_none() {
                     return bad("No mailbox selected");
                 }
@@ -390,6 +400,7 @@ impl Connection {
                     "EXPUNGE" => self.expunge(p, user, uid),
                     "SEARCH" => self.search(p, user, uid),
                     "SORT" => self.sort(p, user, uid),
+                    "THREAD" => self.thread(p, user, uid),
                     "FETCH" => self.fetch(p, user, uid),
                     "STORE" => self.store_flags(p, user, uid),
                     "COPY" => self.copy(p, user, uid, false),
@@ -416,8 +427,14 @@ impl Connection {
         let Some(mbox) = mbox else {
             // Deleted or replaced: everything is gone for this client.
             if allow_expunge && !sel.known.is_empty() {
-                for i in (1..=sel.known.len()).rev() {
-                    self.out.extend_from_slice(format!("* {i} EXPUNGE\r\n").as_bytes());
+                if self.qresync {
+                    let mut uids: Vec<u32> = sel.known.iter().map(|k| k.uid).collect();
+                    uids.sort_unstable();
+                    self.out.extend_from_slice(format!("* VANISHED {}\r\n", wire::uid_set(&uids)).as_bytes());
+                } else {
+                    for i in (1..=sel.known.len()).rev() {
+                        self.out.extend_from_slice(format!("* {i} EXPUNGE\r\n").as_bytes());
+                    }
                 }
                 sel.known.clear();
                 sel.recent.clear();
@@ -425,15 +442,23 @@ impl Connection {
             return;
         };
         if allow_expunge {
+            let mut vanished = Vec::new();
             let mut i = 0;
             while i < sel.known.len() {
                 if mbox.find(sel.known[i].uid).is_none() {
-                    self.out.extend_from_slice(format!("* {} EXPUNGE\r\n", i + 1).as_bytes());
+                    if !self.qresync {
+                        self.out.extend_from_slice(format!("* {} EXPUNGE\r\n", i + 1).as_bytes());
+                    }
                     let gone = sel.known.remove(i);
                     sel.recent.remove(&gone.uid);
+                    vanished.push(gone.uid);
                 } else {
                     i += 1;
                 }
+            }
+            // With QRESYNC, one VANISHED with the UIDs (RFC 7162 §3.2.10).
+            if self.qresync && !vanished.is_empty() {
+                self.out.extend_from_slice(format!("* VANISHED {}\r\n", wire::uid_set(&vanished)).as_bytes());
             }
         }
         for (i, known) in sel.known.iter_mut().enumerate() {
@@ -442,7 +467,8 @@ impl Connection {
             {
                 known.flags = m.flags.clone();
                 let flags = wire::flag_list(&known.flags, sel.recent.contains(&known.uid));
-                self.out.extend_from_slice(format!("* {} FETCH (UID {} FLAGS {flags})\r\n", i + 1, known.uid).as_bytes());
+                let modseq = if self.condstore { format!(" MODSEQ ({})", m.modseq) } else { String::new() };
+                self.out.extend_from_slice(format!("* {} FETCH (UID {} FLAGS {flags}{modseq})\r\n", i + 1, known.uid).as_bytes());
             }
         }
         let mut added = false;
@@ -485,6 +511,39 @@ impl Connection {
         ok("ID completed")
     }
 
+    /// ENABLE (RFC 5161): CONDSTORE and QRESYNC when offered; QRESYNC
+    /// implies CONDSTORE. Other names are ignored.
+    fn enable(&mut self, p: &mut Parser<'_>) -> CmdResult {
+        if self.user.is_none() {
+            return bad("Not authenticated");
+        }
+        let mut names = Vec::new();
+        while p.opt_sp() && !p.is_end() {
+            names.push(p.atom()?.to_ascii_uppercase());
+        }
+        p.end()?;
+        if names.is_empty() {
+            return bad("ENABLE needs capability names");
+        }
+        let mut enabled = Vec::new();
+        for name in names {
+            match name.as_str() {
+                "CONDSTORE" if self.offers_condstore && !self.condstore => {
+                    self.condstore = true;
+                    enabled.push(name);
+                }
+                "QRESYNC" if self.offers_condstore && !self.qresync => {
+                    self.qresync = true;
+                    self.condstore = true;
+                    enabled.push(name);
+                }
+                _ => {}
+            }
+        }
+        self.untagged(&if enabled.is_empty() { "ENABLED".to_string() } else { format!("ENABLED {}", enabled.join(" ")) });
+        ok("ENABLE completed")
+    }
+
     fn login(&mut self, p: &mut Parser<'_>) -> CmdResult {
         if self.user.is_some() {
             return bad("Already authenticated");
@@ -510,7 +569,8 @@ impl Connection {
         }
         p.sp()?;
         let mechanism = p.atom()?;
-        if !mechanism.eq_ignore_ascii_case("PLAIN") {
+        let token_mechanism = sasl::TokenMechanism::parse(&mechanism);
+        if !mechanism.eq_ignore_ascii_case("PLAIN") && token_mechanism.is_none() {
             return no("Unsupported authentication mechanism");
         }
         let response = if p.opt_sp() && !p.is_end() {
@@ -529,6 +589,29 @@ impl Connection {
         };
         if response == b"*" {
             return bad("AUTHENTICATE cancelled");
+        }
+        if let Some(mechanism) = token_mechanism {
+            let refusal = match mechanism.decode(&response) {
+                None => None,
+                Some((user, token)) => match self.store.authenticate_bearer(&user, &token) {
+                    Ok(login) => {
+                        tracing::debug!(%login, "imap token login");
+                        self.user = Some(login);
+                        return ok("AUTHENTICATE completed");
+                    }
+                    Err(refusal) => Some(refusal),
+                },
+            };
+            if let Some(refusal) = refusal {
+                // The JSON error as a challenge, answered with a dummy
+                // message before the NO (RFC 7628 §3.2.3).
+                let challenge = sasl::encode_base64(refusal.challenge().as_bytes());
+                self.out.extend_from_slice(format!("+ {challenge}\r\n").as_bytes());
+                if self.flush().await.is_err() || !matches!(self.reader.read_line(MAX_LINE).await, Ok(Some(_))) {
+                    return no("Connection lost");
+                }
+            }
+            return no("[AUTHENTICATIONFAILED] Invalid token");
         }
         let login = sasl::decode_plain(&response).and_then(|(user, pass)| self.store.authenticate(&user, &pass));
         match login {
@@ -549,10 +632,11 @@ impl Connection {
 
     fn select(&mut self, p: &mut Parser<'_>, user: &str, read_only: bool) -> CmdResult {
         let name = Self::mailbox_arg(p)?;
-        // Optional select parameters (e.g. CONDSTORE) are ignored.
+        let qresync = self.select_params(p)?;
         self.selected = None;
         let store = self.store.clone();
         let mut inner = store.lock();
+        let locked = inner.keywords_locked;
         let Some(mbox) = inner.mailbox_mut(user, &name) else {
             return no("[NONEXISTENT] Mailbox does not exist");
         };
@@ -576,6 +660,8 @@ impl Connection {
         self.untagged(&format!("FLAGS ({system} {keywords})"));
         if read_only {
             self.untagged("OK [PERMANENTFLAGS ()] Read-only mailbox");
+        } else if locked {
+            self.untagged(&format!("OK [PERMANENTFLAGS ({system} {keywords})] Flags permitted"));
         } else {
             self.untagged(&format!("OK [PERMANENTFLAGS ({system} {keywords} \\*)] Flags permitted"));
         }
@@ -586,6 +672,27 @@ impl Connection {
         }
         self.untagged(&format!("OK [UIDVALIDITY {}] UIDs valid", mbox.uid_validity));
         self.untagged(&format!("OK [UIDNEXT {}] Predicted next UID", mbox.uid_next));
+        if self.condstore {
+            self.untagged(&format!("OK [HIGHESTMODSEQ {}] Highest", mbox.highest_modseq));
+        }
+        // QRESYNC (RFC 7162 §3.2.5): what changed since the client's state,
+        // when its UIDVALIDITY is still the mailbox's.
+        if let Some((_, since, known)) = qresync.filter(|(v, ..)| *v == mbox.uid_validity) {
+            let max_uid = mbox.messages.last().map_or(0, |m| m.uid).max(mbox.uid_next.saturating_sub(1));
+            let wanted = |uid: u32| known.as_ref().is_none_or(|k| k.contains(uid, max_uid));
+            let mut gone: Vec<u32> = mbox.expunged.iter().filter(|(u, m)| *m > since && wanted(*u)).map(|(u, _)| *u).collect();
+            gone.sort_unstable();
+            gone.dedup();
+            if !gone.is_empty() {
+                self.untagged(&format!("VANISHED (EARLIER) {}", wire::uid_set(&gone)));
+            }
+            for (i, m) in mbox.messages.iter().enumerate() {
+                if m.modseq > since && wanted(m.uid) {
+                    let flags = wire::flag_list(&m.flags, recent.contains(&m.uid));
+                    self.untagged(&format!("{} FETCH (UID {} FLAGS {flags} MODSEQ ({}))", i + 1, m.uid, m.modseq));
+                }
+            }
+        }
         self.selected = Some(Selected {
             name,
             uid_validity: mbox.uid_validity,
@@ -595,6 +702,59 @@ impl Connection {
             recent,
         });
         if read_only { ok("[READ-ONLY] EXAMINE completed") } else { ok("[READ-WRITE] SELECT completed") }
+    }
+
+    /// SELECT/EXAMINE parameters (RFC 7162): `(CONDSTORE)` enables
+    /// CONDSTORE, `(QRESYNC (uidvalidity modseq [known-uids [seq-match]]))`
+    /// asks for the changes since that state (QRESYNC must be enabled).
+    fn select_params(&mut self, p: &mut Parser<'_>) -> Result<Option<(u32, u64, Option<SeqSet>)>, Failure> {
+        let mut qresync = None;
+        if !p.opt_sp() || p.is_end() {
+            p.end()?;
+            return Ok(None);
+        }
+        p.expect(b'(')?;
+        loop {
+            p.opt_sp();
+            if p.eat(b')') {
+                break;
+            }
+            let name = p.atom()?.to_ascii_uppercase();
+            match name.as_str() {
+                "CONDSTORE" if self.offers_condstore => self.condstore = true,
+                "QRESYNC" if self.qresync => {
+                    p.sp()?;
+                    p.expect(b'(')?;
+                    let validity = p.number()?;
+                    p.sp()?;
+                    let since = p.number64()?;
+                    let mut known = None;
+                    if p.opt_sp() && p.peek() != Some(b'(') {
+                        known = Some(p.sequence_set()?);
+                        p.opt_sp();
+                    }
+                    if p.eat(b'(') {
+                        // Sequence match data: not needed, the full answer is sent.
+                        p.sequence_set()?;
+                        p.sp()?;
+                        p.sequence_set()?;
+                        p.expect(b')')?;
+                    }
+                    p.expect(b')')?;
+                    if validity == 0 || since == 0 {
+                        return bad("Invalid QRESYNC parameter");
+                    }
+                    qresync = Some((validity, since, known));
+                }
+                "QRESYNC" => return bad("QRESYNC is not enabled"),
+                other => return bad(format!("Unknown select parameter {other}")),
+            }
+            if p.is_end() {
+                return bad("Unterminated select parameters");
+            }
+        }
+        p.end()?;
+        Ok(qresync)
     }
 
     fn create(&mut self, p: &mut Parser<'_>, user: &str) -> CmdResult {
@@ -660,7 +820,9 @@ impl Connection {
                 if inner.create_mailbox(user, &to, None).is_err() {
                     return no("Invalid mailbox name");
                 }
-                let messages = std::mem::take(&mut inner.mailbox_mut(user, "INBOX").expect("INBOX exists").messages);
+                let inbox = inner.mailbox_mut(user, "INBOX").expect("INBOX exists");
+                let messages = inbox.messages.clone();
+                inbox.remove_where(|_| true);
                 let target = inner.mailbox_mut(user, &to).expect("just created");
                 for m in messages {
                     target.append(m.data, m.flags, m.internal_date);
@@ -797,6 +959,7 @@ impl Connection {
                     "UIDNEXT" => mbox.uid_next as usize,
                     "UIDVALIDITY" => mbox.uid_validity as usize,
                     "UNSEEN" => mbox.unseen(),
+                    "HIGHESTMODSEQ" if self.offers_condstore => mbox.highest_modseq as usize,
                     other => return bad(format!("Unknown status item {other}")),
                 };
                 parts.push(format!("{item} {value}"));
@@ -902,11 +1065,7 @@ impl Connection {
         if expunge && !sel.read_only {
             let removed = {
                 let mut inner = self.store.lock();
-                inner.mailbox_mut(user, &sel.name).is_some_and(|mbox| {
-                    let before = mbox.messages.len();
-                    mbox.messages.retain(|m| !m.has_flag("\\Deleted"));
-                    before != mbox.messages.len()
-                })
+                inner.mailbox_mut(user, &sel.name).is_some_and(|mbox| mbox.remove_where(|m| m.has_flag("\\Deleted")))
             };
             if removed {
                 self.store.notify();
@@ -931,9 +1090,7 @@ impl Connection {
         let removed = {
             let mut inner = self.store.lock();
             inner.mailbox_mut(user, &sel.name).is_some_and(|mbox| {
-                let before = mbox.messages.len();
-                mbox.messages.retain(|m| !(m.has_flag("\\Deleted") && set.as_ref().is_none_or(|s| s.contains(m.uid, max_uid))));
-                before != mbox.messages.len()
+                mbox.remove_where(|m| m.has_flag("\\Deleted") && set.as_ref().is_none_or(|s| s.contains(m.uid, max_uid)))
             })
         };
         if removed {
@@ -996,36 +1153,115 @@ impl Connection {
         ok("SORT completed")
     }
 
+    fn thread(&mut self, p: &mut Parser<'_>, user: &str, uid: bool) -> CmdResult {
+        p.sp()?;
+        thread::parse_algorithm(p)?;
+        p.sp()?;
+        search::check_charset(&p.astring_utf8()?).map_err(search_failure)?;
+        p.sp()?;
+        let key = search::parse_keys(p).map_err(search_failure)?;
+        let (candidates, bounds) = self.candidates(user);
+        let hits: Vec<Candidate> = candidates.into_iter().filter(|c| search::matches(&key, c, &bounds)).collect();
+        let list = thread::references(&hits, uid);
+        self.untagged(&if list.is_empty() { "THREAD".to_string() } else { format!("THREAD {list}") });
+        ok("THREAD completed")
+    }
+
     fn fetch(&mut self, p: &mut Parser<'_>, user: &str, uid: bool) -> CmdResult {
         p.sp()?;
         let set = p.sequence_set()?;
         p.sp()?;
         let mut atts = fetch::parse_atts(p)?;
+        // Modifiers (RFC 7162): `(CHANGEDSINCE n)`, with `VANISHED` on UID FETCH.
+        let mut changed_since: Option<u64> = None;
+        let mut vanished = false;
+        if p.opt_sp() && !p.is_end() {
+            p.expect(b'(')?;
+            loop {
+                p.opt_sp();
+                if p.eat(b')') {
+                    break;
+                }
+                let name = p.atom()?.to_ascii_uppercase();
+                match name.as_str() {
+                    "CHANGEDSINCE" if self.offers_condstore => {
+                        p.sp()?;
+                        changed_since = Some(p.number64()?);
+                    }
+                    "VANISHED" if uid && self.qresync => vanished = true,
+                    other => return bad(format!("Unknown FETCH modifier {other}")),
+                }
+                if p.is_end() {
+                    return bad("Unterminated FETCH modifiers");
+                }
+            }
+        }
         p.end()?;
+        if vanished && changed_since.is_none() {
+            return bad("VANISHED needs CHANGEDSINCE");
+        }
+        if atts.contains(&FetchAtt::ModSeq) && !self.offers_condstore {
+            return bad("unsupported fetch attribute MODSEQ");
+        }
+        if changed_since.is_some() || atts.contains(&FetchAtt::ModSeq) {
+            // Both enable CONDSTORE (RFC 7162 §3.1).
+            self.condstore = true;
+            if !atts.contains(&FetchAtt::ModSeq) {
+                atts.push(FetchAtt::ModSeq);
+            }
+        }
         if uid && !atts.contains(&FetchAtt::Uid) {
             atts.insert(0, FetchAtt::Uid);
         }
+        let condstore = self.condstore;
         let store = self.store.clone();
         let sel = self.selected.as_mut().expect("selected");
+        if let Some(since) = changed_since.filter(|_| vanished) {
+            let max_uid = sel.known.last().map_or(0, |k| k.uid);
+            let mut gone: Vec<u32> = store
+                .lock()
+                .mailbox(user, &sel.name)
+                .map(|mbox| mbox.expunged.iter().filter(|(u, m)| *m > since && set.contains(*u, max_uid)).map(|(u, _)| *u).collect())
+                .unwrap_or_default();
+            gone.sort_unstable();
+            gone.dedup();
+            if !gone.is_empty() {
+                self.out.extend_from_slice(format!("* VANISHED (EARLIER) {}\r\n", wire::uid_set(&gone)).as_bytes());
+            }
+        }
         let set_seen = !sel.read_only && atts.iter().any(FetchAtt::sets_seen);
         let mut changed_any = false;
         for (seq, msg_uid) in sel.targets(&set, uid) {
             let snapshot = {
                 let mut inner = store.lock();
-                inner.mailbox_mut(user, &sel.name).and_then(|mbox| mbox.find_mut(msg_uid)).map(|m| {
-                    let changed = set_seen && add_flag(&mut m.flags, "\\Seen");
-                    (m.data.clone(), m.flags.clone(), m.internal_date, changed)
+                inner.mailbox_mut(user, &sel.name).and_then(|mbox| {
+                    let index = mbox.position(msg_uid)?;
+                    let changed = set_seen && add_flag(&mut mbox.messages[index].flags, "\\Seen");
+                    if changed {
+                        mbox.touch(index);
+                    }
+                    let m = &mbox.messages[index];
+                    Some((m.data.clone(), m.flags.clone(), m.internal_date, changed, m.modseq))
                 })
             };
-            let Some((data, flags, internal_date, changed)) = snapshot else {
+            let Some((data, flags, internal_date, changed, modseq)) = snapshot else {
                 continue;
             };
             if changed {
                 changed_any = true;
                 sel.known[seq as usize - 1].flags = flags.clone();
             }
-            let ctx =
-                ItemCtx { uid: msg_uid, flags: &flags, recent: sel.recent.contains(&msg_uid), internal_date: &internal_date, data: &data };
+            if changed_since.is_some_and(|since| modseq <= since) {
+                continue;
+            }
+            let ctx = ItemCtx {
+                uid: msg_uid,
+                flags: &flags,
+                recent: sel.recent.contains(&msg_uid),
+                internal_date: &internal_date,
+                data: &data,
+                modseq,
+            };
             self.out.extend_from_slice(format!("* {seq} FETCH (").as_bytes());
             for (i, att) in atts.iter().enumerate() {
                 if i > 0 {
@@ -1036,6 +1272,10 @@ impl Connection {
             if changed && !atts.contains(&FetchAtt::Flags) {
                 self.out.push(b' ');
                 fetch::render(&FetchAtt::Flags, &ctx, &mut self.out);
+            }
+            if changed && condstore && !atts.contains(&FetchAtt::ModSeq) {
+                self.out.push(b' ');
+                fetch::render(&FetchAtt::ModSeq, &ctx, &mut self.out);
             }
             self.out.extend_from_slice(b")\r\n");
         }
@@ -1081,11 +1321,26 @@ impl Connection {
         if sel.read_only {
             return no("Mailbox is read-only");
         }
+        if !matches!(mode, Mode::Remove) {
+            let inner = store.lock();
+            if inner.keywords_locked {
+                let known = |k: &String| {
+                    DEFAULT_KEYWORDS.contains(&k.as_str())
+                        || inner.mailbox(user, &sel.name).is_some_and(|m| m.messages.iter().any(|msg| msg.has_flag(k)))
+                };
+                if let Some(k) = flags.iter().find(|f| !f.starts_with('\\') && !known(f)) {
+                    return no(format!("[CANNOT] Keyword {k} cannot be stored"));
+                }
+            }
+        }
         let mut changed_any = false;
+        let condstore = self.condstore;
         for (seq, msg_uid) in sel.targets(&set, uid) {
             let updated = {
                 let mut inner = store.lock();
-                inner.mailbox_mut(user, &sel.name).and_then(|mbox| mbox.find_mut(msg_uid)).map(|m| {
+                inner.mailbox_mut(user, &sel.name).and_then(|mbox| {
+                    let index = mbox.position(msg_uid)?;
+                    let m = &mut mbox.messages[index];
                     let before = m.flags.clone();
                     match mode {
                         Mode::Replace => m.flags = flags.clone(),
@@ -1100,10 +1355,15 @@ impl Connection {
                             }
                         }
                     }
-                    (m.flags.clone(), !same_flags(&before, &m.flags))
+                    let changed = !same_flags(&before, &m.flags);
+                    if changed {
+                        mbox.touch(index);
+                    }
+                    let m = &mbox.messages[index];
+                    Some((m.flags.clone(), changed, m.modseq))
                 })
             };
-            let Some((new_flags, changed)) = updated else {
+            let Some((new_flags, changed, modseq)) = updated else {
                 continue;
             };
             if changed {
@@ -1112,10 +1372,11 @@ impl Connection {
             sel.known[seq as usize - 1].flags = new_flags.clone();
             if !silent {
                 let list = wire::flag_list(&new_flags, sel.recent.contains(&msg_uid));
+                let modseq = if condstore { format!(" MODSEQ ({modseq})") } else { String::new() };
                 let line = if uid {
-                    format!("* {seq} FETCH (UID {msg_uid} FLAGS {list})\r\n")
+                    format!("* {seq} FETCH (UID {msg_uid} FLAGS {list}{modseq})\r\n")
                 } else {
-                    format!("* {seq} FETCH (FLAGS {list})\r\n")
+                    format!("* {seq} FETCH (FLAGS {list}{modseq})\r\n")
                 };
                 self.out.extend_from_slice(line.as_bytes());
             }
@@ -1155,7 +1416,7 @@ impl Connection {
             let validity = target.uid_validity;
             if is_move && let Some(mbox) = inner.mailbox_mut(user, &source) {
                 let moved: HashSet<u32> = src_uids.iter().copied().collect();
-                mbox.messages.retain(|m| !moved.contains(&m.uid));
+                mbox.remove_where(|m| moved.contains(&m.uid));
             }
             (validity, src_uids, dst_uids)
         };

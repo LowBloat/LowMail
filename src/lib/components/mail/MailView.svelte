@@ -10,6 +10,14 @@
 	import MessageView from "./MessageView.svelte";
 	import ComposeView from "../compose/ComposeView.svelte";
 	import MoveDialog from "./MoveDialog.svelte";
+	import ScreenerList from "./ScreenerList.svelte";
+	import { screener } from "../../state/screener.svelte";
+	import LabelEditDialog from "./LabelEditDialog.svelte";
+	import LabelPicker from "./LabelPicker.svelte";
+	import ScheduledView from "./ScheduledView.svelte";
+	import SnoozeDialog from "./SnoozeDialog.svelte";
+	import FollowUpView from "./FollowUpView.svelte";
+	import RemindDialog from "./RemindDialog.svelte";
 
 	const SIDE_KEY = "lowmail.folders.width";
 	const LIST_KEY = "lowmail.list.width";
@@ -74,6 +82,15 @@
 	});
 </script>
 
+<!-- The Screener folder lists its senders instead of its messages. -->
+{#snippet list(compact: boolean)}
+	{#if screener.showing}
+		<ScreenerList {narrow} onfolders={() => (foldersOpen = true)} />
+	{:else}
+		<MessageList {narrow} onfolders={() => (foldersOpen = true)} {compact} />
+	{/if}
+{/snippet}
+
 <div class="lm-mail" bind:clientWidth={width} bind:this={viewEl}>
 	{#if narrow}
 		<Drawer bind:open={foldersOpen} side="left" title={t("folders.title")} width="290px" class="lm-drawer">
@@ -89,10 +106,14 @@
 	<section class="lm-mail__main" bind:this={listEl}>
 		{#if compose.visible && compose.active}
 			<ComposeView />
+		{:else if mail.virtual === "scheduled"}
+			<ScheduledView {narrow} onfolders={() => (foldersOpen = true)} />
+		{:else if mail.virtual === "followup"}
+			<FollowUpView {narrow} onfolders={() => (foldersOpen = true)} />
 		{:else if layout === "columns"}
 			<div class="lm-mail__columns">
 				<div class="lm-mail__list" style:width="{listWidth}px">
-					<MessageList {narrow} onfolders={() => (foldersOpen = true)} compact />
+					{@render list(true)}
 				</div>
 				<div class="lm-resizer" role="separator" aria-orientation="vertical" aria-label={t("layout.resize")} onpointerdown={resizeList}></div>
 				<div class="lm-mail__reader"><MessageView /></div>
@@ -100,7 +121,7 @@
 		{:else if layout === "rows"}
 			<div class="lm-mail__rows">
 				<div class="lm-mail__list" style:height="{listHeight}px">
-					<MessageList {narrow} onfolders={() => (foldersOpen = true)} />
+					{@render list(false)}
 				</div>
 				<div class="lm-resizer lm-resizer--rows" role="separator" aria-orientation="horizontal" aria-label={t("layout.resize")} onpointerdown={resizeListHeight}></div>
 				<div class="lm-mail__reader"><MessageView /></div>
@@ -108,7 +129,7 @@
 		{:else if readerFull}
 			<div class="lm-mail__reader"><MessageView back /></div>
 		{:else}
-			<div class="lm-mail__list lm-mail__list--full"><MessageList {narrow} onfolders={() => (foldersOpen = true)} compact={phone} /></div>
+			<div class="lm-mail__list lm-mail__list--full">{@render list(phone)}</div>
 		{/if}
 
 		{#if compose.active && !compose.visible}
@@ -121,6 +142,10 @@
 </div>
 
 <MoveDialog bind:open={moving} />
+<LabelPicker />
+<LabelEditDialog />
+<SnoozeDialog />
+<RemindDialog />
 
 <style>
 	.lm-mail {

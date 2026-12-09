@@ -40,9 +40,14 @@ mime_guess = "2"
 sha2 = "0.10"
 percent-encoding = "2"
 rpassword = "7"
+# Web Push: subscriptions, encryption (RFC 8291) and VAPID (RFC 8292) on
+# the crypto rustls already uses, and the HTTP client the engine uses.
+rusqlite.workspace = true
+aws-lc-rs = "1"
+reqwest.workspace = true
 
 [dev-dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "multipart", "rustls-tls"] }
+reqwest = { workspace = true, features = ["json", "cookies", "multipart"] }
 lowmail-testserver = { path = "../lowmail-testserver" }
 
 [lints]

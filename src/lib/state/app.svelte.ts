@@ -7,7 +7,8 @@ import { ApiError, call, desktop, isDesktop, setAccount, setSessionExpiredHandle
 import { errorText, i18n, t } from "../i18n/index.svelte";
 import type { AccountConfig, AccountInfo, Identity, Settings } from "../types";
 
-export type View = "mail" | "contacts" | "settings";
+export type View = "mail" | "agenda" | "contacts" | "settings";
+export type SettingsSection = "general" | "reading" | "composing" | "identities" | "openpgp" | "folders" | "filters" | "vacation" | "accounts" | "ai" | "calendars" | "about";
 
 export const DEFAULT_SETTINGS: Settings = {
 	language: "auto",
@@ -21,17 +22,22 @@ export const DEFAULT_SETTINGS: Settings = {
 	replyOnTop: true,
 	saveSent: true,
 	autosaveSeconds: 60,
+	undoSendSeconds: 10,
 	confirmPermanentDelete: true,
 	readReceipts: "ask",
 	notifications: true,
+	pushPreview: true,
 	pageSize: 100,
 	sort: { field: "date", descending: true },
+	groupConversations: false,
 };
 
 const LAST_ACCOUNT_KEY = "lowmail.account";
 
 class AppState {
 	ready = $state(false);
+	/** Web: the server could not be reached at start (the offline screen). */
+	unreachable = $state(false);
 	webConfig = $state<WebConfig | null>(null);
 	/** Signed in (web) or an account is open (desktop). */
 	signedIn = $state(false);
@@ -42,11 +48,17 @@ class AppState {
 	/** Desktop: the account editor is open (`null` id: new account). */
 	editingAccount = $state<AccountConfig | null | undefined>(undefined);
 	view = $state<View>("mail");
+	/** The page shown in Settings. */
+	settingsSection = $state<SettingsSection>("general");
 	online = $state(true);
 	settings = $state<Settings>({ ...DEFAULT_SETTINGS });
 	identities = $state<Identity[]>([]);
 	/** Callbacks run after an account opens (the mail state loads folders). */
 	private openHandlers: Array<() => void | Promise<void>> = [];
+	/** Callbacks run once the open handlers are done (the inbox is shown). */
+	private readyHandlers: Array<() => void | Promise<void>> = [];
+	/** Web: callbacks run before signing out, while the session still works. */
+	private signOutHandlers: Array<() => void | Promise<void>> = [];
 
 	/** Version of the web server or of the desktop app. */
 	version = $state("");
@@ -57,6 +69,14 @@ class AppState {
 
 	onAccountOpen(handler: () => void | Promise<void>) {
 		this.openHandlers.push(handler);
+	}
+
+	onAccountReady(handler: () => void | Promise<void>) {
+		this.readyHandlers.push(handler);
+	}
+
+	onSignOut(handler: () => void | Promise<void>) {
+		this.signOutHandlers.push(handler);
 	}
 
 	async init() {
@@ -86,9 +106,12 @@ class AppState {
 				} catch {
 					this.signedIn = false;
 				}
+				this.unreachable = false;
 			}
 		} catch (e) {
-			toast.error(errorText(e));
+			// The page may come from the service worker's copy with no network.
+			if (!isDesktop && !this.webConfig && e instanceof ApiError && e.kind === "network") this.unreachable = true;
+			else toast.error(errorText(e));
 		} finally {
 			this.ready = true;
 		}
@@ -102,6 +125,7 @@ class AppState {
 
 	async signOut() {
 		if (isDesktop) return;
+		await Promise.allSettled(this.signOutHandlers.map(async (h) => h()));
 		try {
 			await web.logout();
 		} finally {
@@ -111,11 +135,12 @@ class AppState {
 		}
 	}
 
-	/** Desktop: opens an account, asking for its password when none is saved. */
-	async openAccount(id: string, password: string | null = null) {
+	/** Desktop: opens an account, asking for its password when none is saved
+	 * (or to sign in with its provider again, `oauthGrant`). */
+	async openAccount(id: string, password: string | null = null, oauthGrant: string | null = null) {
 		const config = this.accounts.find((a) => a.id === id);
 		try {
-			this.account = await desktop.connect(id, password);
+			this.account = await desktop.connect(id, password, oauthGrant);
 			this.passwordFor = null;
 			setAccount(id);
 			localStorage.setItem(LAST_ACCOUNT_KEY, id);
@@ -123,7 +148,7 @@ class AppState {
 		} catch (e) {
 			if (e instanceof ApiError && (e.kind === "auth" || e.message === "password-required")) {
 				this.passwordFor = config ?? null;
-				if (password !== null || e.kind === "auth") throw e;
+				if (password !== null || oauthGrant !== null || e.kind === "auth") throw e;
 				return;
 			}
 			throw e;
@@ -135,7 +160,12 @@ class AppState {
 		await this.loadSettings();
 		this.signedIn = true;
 		this.view = "mail";
-		for (const h of this.openHandlers) await h();
+		// Side by side, so a slow or failing one (the folders) does not hold
+		// up the others (saved searches); the first failure is still reported.
+		const results = await Promise.allSettled(this.openHandlers.map(async (h) => h()));
+		for (const h of this.readyHandlers) void Promise.resolve(h()).catch(() => {});
+		const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+		if (failed) throw failed.reason;
 	}
 
 	async loadSettings() {

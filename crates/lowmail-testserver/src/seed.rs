@@ -381,6 +381,10 @@ impl Gen {
         mails.extend(self.encodings());
         mails.extend(self.special_headers());
         mails.extend(self.other_folders());
+        mails.extend(self.trust_signals());
+        mails.extend(self.invitations());
+        mails.extend(self.dav_invitations());
+        mails.extend(self.pgp());
         mails
     }
 
@@ -703,6 +707,38 @@ impl Gen {
             &[qp_text_part("Lançamento do LowMail 1.0\n\nVocê está convidada para o lançamento no dia 15 de novembro, às 19h.\n"), related],
         );
         mails.push(self.mail("INBOX", date, UNREAD_FLAGGED, head + &body));
+
+        // Apple Mail's inline attachment: alternative > [plain, mixed(html, pdf, html)].
+        let date = self.at(9, 200);
+        let head = self.head(
+            date,
+            &addr("Rafael Souza", "rafael.souza@acme.com.br"),
+            &me,
+            "Orçamento no corpo do e-mail",
+            "orcamento.seed@acme.com.br",
+            "",
+        );
+        let pdf_inline = format!(
+            "Content-Type: application/pdf; name=\"orcamento.pdf\"\r\nContent-Disposition: inline; filename=\"orcamento.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{}",
+            base64_lines(&pdf("Orcamento 2025"))
+        );
+        let mixed = multipart(
+            "mixed",
+            "apple-mixed",
+            &[
+                html_part("<html><body><p>Oi Alice, segue o orçamento:</p></body></html>"),
+                pdf_inline,
+                html_part("<html><body><p>Abraço,<br>Rafael</p></body></html>"),
+            ],
+        );
+        let body = multipart("alternative", "apple-alt", &[qp_text_part("Oi Alice, segue o orçamento.\n\nAbraço,\nRafael\n"), mixed]);
+        mails.push(self.mail("INBOX", date, SEEN, head + &body));
+
+        // A single-part image, as some phones send it.
+        let date = self.at(13, 15);
+        let head = self.head(date, &addr("Lucas Martins", "lucas.martins@acme.com.br"), &me, "Foto do quadro", "foto.seed@acme.com.br", "");
+        let body = format!("Content-Type: image/png\r\nContent-Transfer-Encoding: base64\r\n\r\n{}", base64_lines(&gradient_png()));
+        mails.push(self.mail("INBOX", date, SEEN, head + &body));
         mails
     }
 
@@ -919,6 +955,45 @@ impl Gen {
             &extra,
         );
         mails.push(self.mail("INBOX", date, FLAGGED, head + &qp_text_part("Olá a todos,\n\nO kickoff do projeto Atlas será na terça às 10h, auditório principal.\nPauta: objetivos, cronograma e papéis.\n\nMariana\n")));
+
+        // Unsubscribe, every method: one-click (RFC 8058) with a mailto
+        // fallback that carries a subject and body, and a page only.
+        let date = self.at(2, 300);
+        let extra = "List-Id: LowMail Semanal <semanal.lowmail-news.example>\r\nList-Unsubscribe: <mailto:sair@lowmail-news.example?subject=unsubscribe%20semanal&body=Remover%20alice%40lowmail.test>,\r\n <https://lowmail-news.example/u/one-click?t=a1b2c3>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\nPrecedence: bulk\r\n";
+        let head = self.head(
+            date,
+            &addr("LowMail Semanal", "semanal@lowmail-news.example"),
+            &me,
+            "LowMail Semanal: cancelar inscrição com um clique",
+            "semanal.seed@lowmail-news.example",
+            extra,
+        );
+        mails.push(self.mail(
+            "INBOX",
+            date,
+            UNREAD,
+            head + &qp_text_part(
+                "Olá,\n\nEsta edição traz os cabeçalhos List-Unsubscribe e List-Unsubscribe-Post.\nO LowMail cancela a inscrição sem abrir página nenhuma.\n\nAté a próxima!\n",
+            ),
+        ));
+        let date = self.at(12, 420);
+        let extra = "List-Unsubscribe: <https://eventos-tech.example/preferencias?u=alice>\r\nPrecedence: bulk\r\n";
+        let head = self.head(
+            date,
+            &addr("Eventos Tech", "agenda@eventos-tech.example"),
+            &me,
+            "Agenda de eventos de dezembro",
+            "eventos.seed@eventos-tech.example",
+            extra,
+        );
+        mails.push(self.mail(
+            "INBOX",
+            date,
+            SEEN,
+            head + &qp_text_part(
+                "Confira os encontros e conferências deste mês.\n\nPara deixar de receber, use a página de preferências.\n",
+            ),
+        ));
 
         // Local sender (bob).
         let date = self.at(0, 20);
@@ -1148,6 +1223,353 @@ impl Gen {
         let date = self.at(55, 100);
         let head = self.head(date, &addr("BI Reports", "bi@acme.com.br"), &me, "Relatório de uso do produto", "rel2.seed@acme.com.br", "");
         mails.push(self.mail("Projetos/Relat&APM-rios", date, SEEN, head + &qp_text_part("Usuários ativos mensais: 12.430 (+6%).\n")));
+        mails
+    }
+
+    /// Messages for the trust signals: a DMARC failure (under a forged
+    /// "pass" from another server), a spoofed display name, a lookalike of
+    /// the user's own domain, a deceptive link and tracking pixels. The
+    /// receiving server is `mx.lowmail.test`.
+    fn trust_signals(&self) -> Vec<Mail> {
+        let me = self.me_addr();
+        let mut mails = Vec::new();
+        let page = |body: &str| format!("<html><body style=\"font-family:Arial,sans-serif\">{body}</body></html>");
+
+        // DMARC fail.
+        let date = self.at(0, 25);
+        let extra = "Authentication-Results: mx.lowmail.test; spf=fail (sender IP is 203.0.113.7) smtp.mailfrom=bancoroxo.example; dkim=fail (signature did not verify) header.d=bancoroxo.example; dmarc=fail (p=reject) header.from=bancoroxo.example\r\nAuthentication-Results: mail.bancoroxo.example; spf=pass; dkim=pass; dmarc=pass\r\n";
+        let head = self.head(
+            date,
+            &addr("Banco Roxo", "fatura@bancoroxo.example"),
+            &me,
+            "Sua fatura venceu: regularize hoje",
+            "trust-dmarc.seed@lowmail.test",
+            extra,
+        );
+        let html = page(
+            "<h2>Fatura em atraso</h2><p>Evite o bloqueio do seu cartão: regularize o pagamento ainda hoje.</p><p><a href=\"https://bancoroxo-pagamentos.example/fatura\">Pagar fatura</a></p>",
+        );
+        let body = multipart(
+            "alternative",
+            "trust-dmarc",
+            &[qp_text_part("Fatura em atraso. Pague em https://bancoroxo-pagamentos.example/fatura\n"), html_part(&html)],
+        );
+        mails.push(self.mail("INBOX", date, UNREAD, head + &body));
+
+        // Display name showing another address, replies going elsewhere.
+        let date = self.at(0, 50);
+        let extra = format!(
+            "Authentication-Results: mx.lowmail.test; spf=pass smtp.mailfrom=central-roxo.example; dkim=none; dmarc=none header.from=central-roxo.example\r\nReply-To: {}\r\n",
+            addr("", "atendimento.roxo@gmail.example")
+        );
+        let head = self.head(
+            date,
+            &addr("suporte@bancoroxo.example", "atendimento@central-roxo.example"),
+            &me,
+            "Atualize seus dados cadastrais",
+            "trust-display.seed@lowmail.test",
+            &extra,
+        );
+        mails.push(self.mail(
+            "INBOX",
+            date,
+            UNREAD,
+            head + &qp_text_part("Prezado cliente,\n\nPrecisamos que você confirme seus dados respondendo este e-mail com CPF e senha do cartão.\n\nSuporte\n"),
+        ));
+
+        // A lookalike of the user's own domain (1owmail.test).
+        let date = self.at(0, 95);
+        let head = self.head(
+            date,
+            &addr("Equipe LowMail", "seguranca@1owmail.test"),
+            &me,
+            "Sua caixa de entrada está cheia",
+            "trust-lookalike.seed@lowmail.test",
+            "Authentication-Results: mx.lowmail.test; spf=pass smtp.mailfrom=1owmail.test; dkim=pass header.d=1owmail.test; dmarc=pass header.from=1owmail.test\r\n",
+        );
+        let html = page(
+            "<p>Sua caixa de entrada atingiu 99% do espaço. Novas mensagens serão recusadas.</p><p><a href=\"https://1owmail.test/espaco\">Liberar espaço agora</a></p>",
+        );
+        mails.push(self.mail("INBOX", date, UNREAD, head + &html_part(&html)));
+
+        // A link whose text shows one site and opens another.
+        let date = self.at(1, 15);
+        let head = self.head(
+            date,
+            &addr("Caixa de Arquivos", "share@arquivos.example"),
+            &me,
+            "Documento compartilhado: contrato.pdf",
+            "trust-link.seed@lowmail.test",
+            "Authentication-Results: mx.lowmail.test; spf=pass smtp.mailfrom=arquivos.example; dkim=pass header.d=arquivos.example; dmarc=pass header.from=arquivos.example\r\n",
+        );
+        let html = page(
+            "<p><b>Mariana Costa</b> compartilhou <b>contrato.pdf</b> com você.</p><p>Abra em <a href=\"https://arquivos-login.example/s/abc123\">https://arquivos.example/s/abc123</a></p><p>Ajuda: <a href=\"https://www.arquivos.example/ajuda\">arquivos.example/ajuda</a></p>",
+        );
+        mails.push(self.mail("INBOX", date, UNREAD, head + &html_part(&html)));
+
+        // Tracking pixels: one 1x1 from a known tracker, one hidden.
+        let date = self.at(1, 300);
+        let extra = "Authentication-Results: mx.lowmail.test; spf=pass smtp.mailfrom=lojaexemplo.example; dkim=pass header.d=lojaexemplo.example; dmarc=pass header.from=lojaexemplo.example\r\nList-Id: <ofertas.lojaexemplo.example>\r\nList-Unsubscribe: <https://lojaexemplo.example/unsub/alice>\r\nPrecedence: bulk\r\n";
+        let head = self.head(
+            date,
+            &addr("Loja Exemplo", "ofertas@lojaexemplo.example"),
+            &me,
+            "Black Friday: tudo pela metade",
+            "trust-tracker.seed@lowmail.test",
+            extra,
+        );
+        let html = page(
+            "<h1>Black Friday</h1><img src=\"https://img.lojaexemplo.example/black-friday.jpg\" width=\"600\" alt=\"Black Friday\"><p>Tudo pela metade até domingo.</p><p><a href=\"https://lojaexemplo.example/ofertas\">Ver ofertas</a></p><img src=\"https://u1234.ct.sendgrid.net/wf/open?upn=abc\" width=\"1\" height=\"1\" alt=\"\"><img src=\"https://lojaexemplo.example/px.gif?id=42\" style=\"display:none\" alt=\"\">",
+        );
+        mails.push(self.mail("INBOX", date, UNREAD, head + &html_part(&html)));
+        mails
+    }
+
+    /// Calendar invitations (iMIP): a request, a cancellation, an answer, an
+    /// all-day event, a recurring one and one in another time zone, for
+    /// events a few days ahead.
+    fn invitations(&self) -> Vec<Mail> {
+        let me = self.me_addr();
+        let mut mails = Vec::new();
+        let day = |days: i64| (self.now + Duration::days(days)).format("%Y%m%d").to_string();
+        let stamp = self.now.with_timezone(&Utc).format("%Y%m%dT%H%M%SZ").to_string();
+        let calendar = |method: &str, body: &str| {
+            let method_line = if method.is_empty() { String::new() } else { format!("METHOD:{method}\n") };
+            crlf(&format!(
+                "BEGIN:VCALENDAR\nPRODID:-//LowMail demo//EN\nVERSION:2.0\nCALSCALE:GREGORIAN\n{method_line}{body}END:VCALENDAR\n"
+            ))
+        };
+        let calendar_part = |method: &str, ics: &str| {
+            format!("Content-Type: text/calendar; charset=utf-8; method={method}\r\nContent-Transfer-Encoding: 8bit\r\n\r\n{ics}")
+        };
+        const SAO_PAULO: &str = "BEGIN:VTIMEZONE\nTZID:America/Sao_Paulo\nBEGIN:STANDARD\nTZOFFSETFROM:-0300\nTZOFFSETTO:-0300\nTZNAME:-03\nDTSTART:19700101T000000\nEND:STANDARD\nEND:VTIMEZONE\n";
+        const NEW_YORK: &str = "BEGIN:VTIMEZONE\nTZID:America/New_York\nBEGIN:DAYLIGHT\nTZOFFSETFROM:-0500\nTZOFFSETTO:-0400\nTZNAME:EDT\nDTSTART:19700308T020000\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU\nEND:DAYLIGHT\nBEGIN:STANDARD\nTZOFFSETFROM:-0400\nTZOFFSETTO:-0500\nTZNAME:EST\nDTSTART:19701101T020000\nRRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU\nEND:STANDARD\nEND:VTIMEZONE\n";
+
+        // An invitation to answer.
+        let date = self.at(1, 20);
+        let ics = calendar(
+            "REQUEST",
+            &format!(
+                "{SAO_PAULO}BEGIN:VEVENT\nUID:roadmap-q1.seed@acme.com.br\nSEQUENCE:0\nDTSTAMP:{stamp}\nDTSTART;TZID=America/Sao_Paulo:{}T140000\nDTEND;TZID=America/Sao_Paulo:{}T150000\nSUMMARY:Revisão do roadmap Q1\nLOCATION:Sala Atlas\\, 3º andar\nDESCRIPTION:Pauta:\\n- prioridades do Q1\\n- riscos\nORGANIZER;CN=Mariana Costa:mailto:mariana.costa@acme.com.br\nATTENDEE;CN=Mariana Costa;ROLE=CHAIR;PARTSTAT=ACCEPTED:mailto:mariana.costa@acme.com.br\nATTENDEE;CN={};ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{}\nATTENDEE;CN=Pedro Almeida;ROLE=OPT-PARTICIPANT;PARTSTAT=TENTATIVE:mailto:pedro.almeida@acme.com.br\nSTATUS:CONFIRMED\nEND:VEVENT\n",
+                day(3),
+                day(3),
+                self.me_name(),
+                self.me
+            ),
+        );
+        let head = self.head(
+            date,
+            &addr("Mariana Costa", "mariana.costa@acme.com.br"),
+            &me,
+            "Convite: Revisão do roadmap Q1",
+            "invite-request.seed@lowmail.test",
+            "",
+        );
+        let body = multipart(
+            "alternative",
+            "invite-request",
+            &[
+                qp_text_part("Mariana Costa convidou você para Revisão do roadmap Q1.\nSala Atlas, 3º andar.\n"),
+                calendar_part("REQUEST", &ics),
+            ],
+        );
+        mails.push(self.mail("INBOX", date, UNREAD, head + &body));
+
+        // A cancelled meeting.
+        let date = self.at(1, 80);
+        let ics = calendar(
+            "CANCEL",
+            &format!(
+                "BEGIN:VEVENT\nUID:fornecedores.seed@acme.com.br\nSEQUENCE:1\nDTSTAMP:{stamp}\nDTSTART:{}T150000Z\nDTEND:{}T163000Z\nSUMMARY:Almoço com fornecedores\nORGANIZER;CN=Pedro Almeida:mailto:pedro.almeida@acme.com.br\nATTENDEE;CN={};PARTSTAT=ACCEPTED:mailto:{}\nSTATUS:CANCELLED\nEND:VEVENT\n",
+                day(5),
+                day(5),
+                self.me_name(),
+                self.me
+            ),
+        );
+        let head = self.head(
+            date,
+            &addr("Pedro Almeida", "pedro.almeida@acme.com.br"),
+            &me,
+            "Cancelado: Almoço com fornecedores",
+            "invite-cancel.seed@lowmail.test",
+            "",
+        );
+        let body = multipart(
+            "alternative",
+            "invite-cancel",
+            &[qp_text_part("Pedro Almeida cancelou Almoço com fornecedores.\n"), calendar_part("CANCEL", &ics)],
+        );
+        mails.push(self.mail("INBOX", date, SEEN, head + &body));
+
+        // An answer to the user's own invitation.
+        let date = self.at(2, 40);
+        let ics = calendar(
+            "REPLY",
+            &format!(
+                "BEGIN:VEVENT\nUID:partnership-kickoff.seed@lowmail.test\nSEQUENCE:0\nDTSTAMP:{stamp}\nDTSTART:{}T180000Z\nDTEND:{}T190000Z\nSUMMARY:Partnership kickoff\nORGANIZER;CN={}:mailto:{}\nATTENDEE;CN=Sarah Johnson;PARTSTAT=ACCEPTED:mailto:sarah@northwind.example\nEND:VEVENT\n",
+                day(6),
+                day(6),
+                self.me_name(),
+                self.me
+            ),
+        );
+        let head = self.head(
+            date,
+            &addr("Sarah Johnson", "sarah@northwind.example"),
+            &me,
+            "Accepted: Partnership kickoff",
+            "invite-reply.seed@lowmail.test",
+            "",
+        );
+        let body = multipart(
+            "alternative",
+            "invite-reply",
+            &[text_part("Sarah Johnson has accepted this invitation.\n"), calendar_part("REPLY", &ics)],
+        );
+        mails.push(self.mail("INBOX", date, SEEN, head + &body));
+
+        // An all-day event sent as a file to add to a calendar.
+        let date = self.at(3, 15);
+        let ics = calendar(
+            "PUBLISH",
+            &format!(
+                "BEGIN:VEVENT\nUID:recesso.seed@acme.com.br\nDTSTAMP:{stamp}\nDTSTART;VALUE=DATE:{}\nDTEND;VALUE=DATE:{}\nSUMMARY:Recesso de fim de ano\nTRANSP:TRANSPARENT\nEND:VEVENT\n",
+                day(20),
+                day(22)
+            ),
+        );
+        let head = self.head(date, &addr("RH Acme", "rh@acme.com.br"), &me, "Recesso de fim de ano", "invite-allday.seed@lowmail.test", "");
+        let body = multipart(
+            "mixed",
+            "invite-allday",
+            &[
+                qp_text_part("Pessoal,\n\nSegue o recesso para adicionar à agenda.\n\nRH\n"),
+                attachment("text/calendar", "recesso.ics", ics.as_bytes()),
+            ],
+        );
+        mails.push(self.mail("INBOX", date, SEEN, head + &body));
+
+        // A recurring meeting.
+        let date = self.at(4, 60);
+        let ics = calendar(
+            "REQUEST",
+            &format!(
+                "{SAO_PAULO}BEGIN:VEVENT\nUID:daily.seed@acme.com.br\nSEQUENCE:0\nDTSTAMP:{stamp}\nDTSTART;TZID=America/Sao_Paulo:{}T093000\nDURATION:PT15M\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=24\nSUMMARY:Daily do time\nLOCATION:https://meet.acme.example/daily\nORGANIZER;CN=Gabriel Lima:mailto:gabriel.lima@acme.com.br\nATTENDEE;CN={};PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{}\nATTENDEE;CN=Fernanda Dias;PARTSTAT=ACCEPTED:mailto:fernanda.dias@acme.com.br\nEND:VEVENT\n",
+                day(2),
+                self.me_name(),
+                self.me
+            ),
+        );
+        let head = self.head(
+            date,
+            &addr("Gabriel Lima", "gabriel.lima@acme.com.br"),
+            &me,
+            "Convite: Daily do time",
+            "invite-recurring.seed@lowmail.test",
+            "",
+        );
+        let body = multipart(
+            "alternative",
+            "invite-recurring",
+            &[qp_text_part("Gabriel Lima convidou você para Daily do time.\n"), calendar_part("REQUEST", &ics)],
+        );
+        mails.push(self.mail("INBOX", date, SEEN, head + &body));
+
+        // An invitation in another time zone, also attached as a file.
+        let date = self.at(5, 30);
+        let ics = calendar(
+            "REQUEST",
+            &format!(
+                "{NEW_YORK}BEGIN:VEVENT\nUID:partner-sync.seed@fabrikam.example\nSEQUENCE:1\nDTSTAMP:{stamp}\nDTSTART;TZID=America/New_York:{}T100000\nDTEND;TZID=America/New_York:{}T110000\nSUMMARY:Partner sync\nLOCATION:Fabrikam HQ\\, New York\nORGANIZER;CN=Emily Chen:mailto:emily.chen@fabrikam.example\nATTENDEE;CN=Emily Chen;PARTSTAT=ACCEPTED:mailto:emily.chen@fabrikam.example\nATTENDEE;CN={};PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{}\nEND:VEVENT\n",
+                day(8),
+                day(8),
+                self.me_name(),
+                self.me
+            ),
+        );
+        let head = self.head(
+            date,
+            &addr("Emily Chen", "emily.chen@fabrikam.example"),
+            &me,
+            "Invitation: Partner sync",
+            "invite-timezone.seed@lowmail.test",
+            "",
+        );
+        let alternative = multipart(
+            "alternative",
+            "invite-tz-alt",
+            &[text_part("Emily Chen invited you to Partner sync (10:00 New York time).\n"), calendar_part("REQUEST", &ics)],
+        );
+        let body = multipart("mixed", "invite-tz", &[alternative, attachment("application/ics", "invite.ics", ics.as_bytes())]);
+        mails.push(self.mail("INBOX", date, UNREAD, head + &body));
+        mails
+    }
+
+    /// An invitation to accept into the calendar (CalDAV, `dav`).
+    fn dav_invitations(&self) -> Vec<Mail> {
+        let me = self.me_addr();
+        let day = (self.now + Duration::days(4)).format("%Y%m%d").to_string();
+        let stamp = self.now.with_timezone(&Utc).format("%Y%m%dT%H%M%SZ").to_string();
+        let ics = crlf(&format!(
+            "BEGIN:VCALENDAR\nPRODID:-//LowMail demo//EN\nVERSION:2.0\nMETHOD:REQUEST\nBEGIN:VEVENT\nUID:workshop-agenda.seed@northwind.example\nSEQUENCE:0\nDTSTAMP:{stamp}\nDTSTART:{day}T170000Z\nDTEND:{day}T183000Z\nSUMMARY:Workshop de integração\nLOCATION:Northwind\\, sala 5\nORGANIZER;CN=Sarah Johnson:mailto:sarah@northwind.example\nATTENDEE;CN=Sarah Johnson;PARTSTAT=ACCEPTED:mailto:sarah@northwind.example\nATTENDEE;CN={};PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{}\nEND:VEVENT\nEND:VCALENDAR\n",
+            self.me_name(),
+            self.me
+        ));
+        let date = self.at(0, 90);
+        let head = self.head(
+            date,
+            &addr("Sarah Johnson", "sarah@northwind.example"),
+            &me,
+            "Convite: Workshop de integração",
+            "invite-workshop.seed@lowmail.test",
+            "",
+        );
+        let part = format!("Content-Type: text/calendar; charset=utf-8; method=REQUEST\r\nContent-Transfer-Encoding: 8bit\r\n\r\n{ics}");
+        let body = multipart(
+            "alternative",
+            "invite-workshop",
+            &[qp_text_part("Sarah Johnson convidou você para Workshop de integração.\n"), part],
+        );
+        vec![self.mail("INBOX", date, UNREAD, head + &body)]
+    }
+
+    /// OpenPGP from Bob (`pgp_demo`): encrypted, signed, tampered with,
+    /// inline, and his public key as an attachment. Alice reads them after
+    /// importing her demo key (passphrase `lowmail-demo`).
+    fn pgp(&self) -> Vec<Mail> {
+        use crate::pgp_demo;
+        let me = self.me_addr();
+        let bob = addr("Bob", "bob@lowmail.test");
+        let autocrypt = crlf(pgp_demo::BOB_AUTOCRYPT);
+        let mut mails = Vec::new();
+        let messages: [(i64, &str, &str, String); 4] = [
+            (190, "Plano do projeto Aurora (criptografado)", "pgp-encrypted", crlf(pgp_demo::ENCRYPTED)),
+            (200, "Notas da reunião (assinada)", "pgp-signed", crlf(pgp_demo::SIGNED)),
+            (210, "Notas da reunião (alterada)", "pgp-tampered", crlf(pgp_demo::TAMPERED)),
+            (
+                220,
+                "Senha do Wi-Fi (PGP inline)",
+                "pgp-inline",
+                crlf(&format!("Content-Type: text/plain; charset=us-ascii\nContent-Transfer-Encoding: 7bit\n\n{}\n", pgp_demo::INLINE)),
+            ),
+        ];
+        for (mins, subject, id, entity) in messages {
+            let date = self.at(2, mins);
+            let head = self.head(date, &bob, &me, subject, &format!("{id}.seed@lowmail.test"), &autocrypt);
+            mails.push(self.mail("INBOX", date, SEEN, head + &entity));
+        }
+        let date = self.at(2, 230);
+        let head = self.head(date, &bob, &me, "Minha chave pública OpenPGP", "pgp-key.seed@lowmail.test", "");
+        let body = multipart(
+            "mixed",
+            "pgp-key",
+            &[
+                qp_text_part("Oi Alice,\n\nSegue em anexo a minha chave pública OpenPGP.\n\nBob\n"),
+                attachment("application/pgp-keys", "OpenPGP_bob.asc", pgp_demo::BOB_PUBLIC_KEY.as_bytes()),
+            ],
+        );
+        mails.push(self.mail("INBOX", date, SEEN, head + &body));
         mails
     }
 }
@@ -1412,6 +1834,12 @@ mod tests {
             assert!(!m.data.raw.windows(2).any(|w| w[1] == b'\n' && w[0] != b'\r'), "bare LF in uid {}", m.uid);
             assert!(!m.data.meta().body_structure.is_empty());
         }
+        let has = |m: &crate::store::Message, needles: &[&str]| {
+            let raw = String::from_utf8_lossy(&m.data.raw).to_string();
+            needles.iter().all(|n| raw.contains(n))
+        };
+        assert!(inbox.messages.iter().any(|m| has(m, &["List-Unsubscribe-Post: List-Unsubscribe=One-Click", "<mailto:sair@", "List-Id:"])));
+        assert!(inbox.messages.iter().any(|m| has(m, &["List-Unsubscribe: <https://eventos-tech"]) && !has(m, &["List-Unsubscribe-Post"])));
         assert!(inner.mailbox("alice@lowmail.test", "Projetos/Relat&APM-rios").is_some());
         assert_eq!(inner.mailbox("bob@lowmail.test", "INBOX").unwrap().messages.len(), 3);
         assert_eq!(inner.mailbox("alice@lowmail.test", "Drafts").unwrap().messages.len(), 1);

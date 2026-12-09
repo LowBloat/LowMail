@@ -43,6 +43,12 @@ pub struct DraftMeta {
     pub html: bool,
     #[serde(default)]
     pub request_receipt: bool,
+    /// "Remind me if nobody replies", kept with the draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_up: Option<crate::followup::FollowUpAsk>,
+    /// Sign and/or encrypt (OpenPGP), kept with the draft.
+    #[serde(default, skip_serializing_if = "crate::pgp::DraftPgp::is_off")]
+    pub pgp: crate::pgp::DraftPgp,
 }
 
 /// How quotes are introduced, in the reader's language and time zone.
@@ -299,6 +305,8 @@ pub fn prepare(
                         draft.html = None;
                     }
                     draft.request_receipt = meta.request_receipt;
+                    draft.follow_up = meta.follow_up;
+                    draft.pgp = meta.pgp;
                 }
                 // The sender saved in the draft wins over the guessed identity.
                 if let Some(f) = s.from.first() {
@@ -573,7 +581,7 @@ mod tests {
         let built = build(&draft, &from, &files, false, None).unwrap();
         let text = String::from_utf8_lossy(&built.raw);
         assert!(!text.contains("secret@example.com"));
-        let msg = parse_message(&built.raw, "Sent", 1, Flags::default(), &ReadOptions { allow_remote: false }).unwrap();
+        let msg = parse_message(&built.raw, "Sent", 1, Flags::default(), &ReadOptions::default()).unwrap();
         assert_eq!(msg.summary.subject, "Relatório de março");
         assert_eq!(msg.summary.priority, Priority::High);
         assert!(msg.html.as_deref().unwrap().contains("data:image/png;base64"));
@@ -584,10 +592,40 @@ mod tests {
         assert!(String::from_utf8_lossy(&with_bcc.raw).contains("secret@example.com"));
     }
 
+    /// The HTML the compose editor writes: inline styles, list items without
+    /// paragraphs, the signature block and a pasted image.
+    #[test]
+    fn editor_html_builds_and_reads_back() {
+        let html = concat!(
+            "<p style=\"text-align: center;\">Olá <strong>Ana</strong></p>",
+            "<p style=\"margin-left: 40px;\"><span style=\"color: #b42318; font-size: 24px;\">vermelho</span></p>",
+            "<ul><li>um</li><li>dois</li></ul>",
+            "<p><img src=\"data:image/png;base64,iVBORw0KGgo=\" alt=\"\"></p><p><br></p>",
+            "<div class=\"lm-signature\"><p>-- <br>Fábio</p></div>",
+        );
+        let draft =
+            Draft { to: vec![Address::new(None, "ana@example.com")], subject: "Oi".into(), html: Some(html.into()), ..Default::default() };
+        let built = build(&draft, &Address::new(None, "me@example.com"), &[], false, None).unwrap();
+        let raw = String::from_utf8_lossy(&built.raw);
+        assert!(raw.contains("multipart/related"), "{raw}");
+        // The HTML part is quoted-printable (`src=3D"cid:...`).
+        assert!(raw.contains("Content-ID: <"), "{raw}");
+        assert!(!raw.contains("data:image/png"), "{raw}");
+        let msg = parse_message(&built.raw, "Sent", 1, Flags::default(), &ReadOptions::default()).unwrap();
+        let read = msg.html.as_deref().unwrap();
+        // The cid: part is shown inline again when read back.
+        assert!(read.contains("data:image/png;base64"), "{read}");
+        assert!(read.contains("text-align: center"), "{read}");
+        assert!(read.contains("color: #b42318"), "{read}");
+        assert!(read.contains("lm-signature"), "{read}");
+        let text = msg.text.as_deref().unwrap();
+        assert!(text.contains("Olá") && text.contains("Ana") && text.contains("vermelho") && text.contains("Fábio"), "{text}");
+    }
+
     #[test]
     fn reply_all_recipients() {
         let raw = "From: Bob <bob@example.com>\r\nTo: me@example.com, carol@example.com\r\nCc: dave@example.com, Me <ME@example.com>\r\nSubject: Plan\r\nMessage-ID: <m1@example.com>\r\nDate: Mon, 2 Mar 2026 10:00:00 +0000\r\n\r\nHello\r\n";
-        let msg = parse_message(raw.as_bytes(), "INBOX", 1, Flags::default(), &ReadOptions { allow_remote: false }).unwrap();
+        let msg = parse_message(raw.as_bytes(), "INBOX", 1, Flags::default(), &ReadOptions::default()).unwrap();
         let ids = vec![identity("me@example.com")];
         let d = prepare(ComposeMode::ReplyAll, &msg, MessageRef { folder: "INBOX".into(), uid: 1 }, &ids, &QuoteStyle::default(), false);
         assert_eq!(d.to.iter().map(|a| a.email.as_str()).collect::<Vec<_>>(), vec!["bob@example.com"]);

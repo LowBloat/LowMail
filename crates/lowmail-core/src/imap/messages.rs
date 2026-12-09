@@ -1,26 +1,202 @@
 //! Listing, reading, flagging and moving messages.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use async_imap::imap_proto::{BodyStructure, MailboxDatum, Response};
 use async_imap::types::Flag;
 use futures::TryStreamExt;
 
-use super::{Conn, build_criteria, quote, uid_set};
+use super::search::{self, Attachments, build_criteria_with};
+use super::{Conn, quote, uid_set};
 use crate::error::{Error, Result};
 use crate::mime;
 use crate::model::{Filter, Flags, MessageSummary, Sort, SortField};
+use crate::threads::{self, Links};
 
 /// Header fields the list needs; the rest of the message stays on the server.
 const LIST_HEADERS: &str = "DATE FROM TO CC SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES X-PRIORITY IMPORTANCE PRIORITY LIST-UNSUBSCRIBE";
 /// Most UIDs per command, to keep command lines reasonable.
 const CHUNK: usize = 500;
+/// Most messages whose BODYSTRUCTURE one `has:attachment` search checks.
+const MAX_CHECKS: usize = 10_000;
+/// What conversations need of a message.
+const THREAD_QUERY: &str = "(UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (DATE SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES)])";
+/// Largest `THREAD` answer read (a folder of a million messages fits).
+const MAX_THREAD_ANSWER: usize = 64 << 20;
+
+/// The size of the literal announced at the end of a response line (`{12}`).
+fn literal_size(line: &str) -> usize {
+    let Some(open) = line.strip_suffix('}').and_then(|l| l.rfind('{').map(|i| &l[i + 1..])) else { return 0 };
+    open.trim_end_matches('+').parse().unwrap_or(0)
+}
+
+/// What decides whether a message matches a query with `has:attachment`.
+#[derive(Debug, Clone, Copy)]
+enum Need {
+    Always,
+    Never,
+    /// Matches if it has files.
+    Files,
+    /// Matches if it has none.
+    NoFiles,
+}
+
+impl Need {
+    fn depends(self) -> bool {
+        matches!(self, Need::Files | Need::NoFiles)
+    }
+}
 
 impl Conn {
     /// UIDs of the selected folder matching `filter`, in `sort` order.
     pub async fn sorted_uids(&mut self, sort: &Sort, filter: &Filter) -> Result<Vec<u32>> {
+        self.query_uids(filter, Some(sort), usize::MAX).await
+    }
+
+    /// Up to `limit` UIDs matching `filter`, newest (highest UID) first.
+    pub async fn newest_uids(&mut self, filter: &Filter, limit: usize) -> Result<Vec<u32>> {
+        self.query_uids(filter, None, limit).await
+    }
+
+    /// Up to `limit` UIDs matching `filter`, in `sort` order or newest first.
+    ///
+    /// `has:attachment` (see `search.rs`) is searched twice: once as the
+    /// content-type approximation, once as "no message has files". A message
+    /// both searches agree on needs no check; for the others the answer
+    /// depends on whether it really has files, which its BODYSTRUCTURE tells.
+    /// This is exact for any tree (OR, NOT) and needs no UID set in the
+    /// command. Messages are checked in result order, so a limited search
+    /// stops early; verdicts are cached; at most [`MAX_CHECKS`] unchecked
+    /// messages are looked at per search, and past that the content type
+    /// decides (later searches check further).
+    async fn query_uids(&mut self, filter: &Filter, sort: Option<&Sort>, limit: usize) -> Result<Vec<u32>> {
+        if let Some(q) = &filter.query {
+            search::validate(q)?;
+        }
         let literal_plus = self.caps.has("LITERAL+");
-        let (criteria, utf8) = build_criteria(filter, literal_plus);
+        let usage = search::attachment_use(filter.query.as_ref());
+        let (approx, utf8) = build_criteria_with(filter, literal_plus, Attachments::Approx);
+        if !usage.top_level && !usage.nested {
+            let mut uids = self.ordered_uids(sort, &approx, utf8).await?;
+            uids.truncate(limit);
+            return Ok(uids);
+        }
+        let needs: Vec<(u32, Need)> = if usage.nested {
+            let (never, _) = build_criteria_with(filter, literal_plus, Attachments::Never);
+            let ordered = self.ordered_uids(sort, &format!("OR ({approx}) ({never})"), utf8).await?;
+            let with_files: HashSet<u32> = self.raw_search(&approx, utf8).await?.into_iter().collect();
+            let without: HashSet<u32> = self.raw_search(&never, utf8).await?.into_iter().collect();
+            ordered
+                .into_iter()
+                .map(|uid| {
+                    let need = match (with_files.contains(&uid), without.contains(&uid)) {
+                        (true, true) => Need::Always,
+                        (true, false) => Need::Files,
+                        (false, true) => Need::NoFiles,
+                        // Changed between the commands.
+                        (false, false) => Need::Never,
+                    };
+                    (uid, need)
+                })
+                .collect()
+        } else {
+            // Required: a message without files never matches.
+            self.ordered_uids(sort, &approx, utf8).await?.into_iter().map(|uid| (uid, Need::Files)).collect()
+        };
+        self.resolve_attachments(&needs, limit).await
+    }
+
+    /// UIDs matching `criteria`, in `sort` order or newest first.
+    async fn ordered_uids(&mut self, sort: Option<&Sort>, criteria: &str, utf8: bool) -> Result<Vec<u32>> {
+        match sort {
+            Some(sort) => self.sort_criteria(sort, criteria, utf8).await,
+            None => {
+                let mut uids = self.raw_search(criteria, utf8).await?;
+                uids.sort_unstable_by(|a, b| b.cmp(a));
+                Ok(uids)
+            }
+        }
+    }
+
+    /// The first `limit` of `needs` that match, checking BODYSTRUCTURE where
+    /// the answer depends on attachments.
+    async fn resolve_attachments(&mut self, needs: &[(u32, Need)], limit: usize) -> Result<Vec<u32>> {
+        let (folder, validity) = self.selected.as_ref().map(|s| (s.path.clone(), s.uid_validity)).unwrap_or_default();
+        let mut out = Vec::new();
+        let mut checked = 0usize;
+        let mut i = 0;
+        while i < needs.len() && out.len() < limit {
+            // The next window: up to CHUNK messages without a verdict yet.
+            let mut unknown = Vec::new();
+            let mut end = i;
+            {
+                let verdicts = self.verdicts.lock();
+                while end < needs.len() && unknown.len() < CHUNK {
+                    let (uid, need) = needs[end];
+                    if need.depends() && verdicts.get(&folder, validity, uid).is_none() {
+                        unknown.push(uid);
+                    }
+                    end += 1;
+                }
+            }
+            let attempted = !unknown.is_empty() && checked < MAX_CHECKS;
+            let fresh = if attempted {
+                checked += unknown.len();
+                self.attachment_verdicts(&folder, validity, &unknown).await?
+            } else {
+                HashMap::new()
+            };
+            {
+                let verdicts = self.verdicts.lock();
+                for &(uid, need) in &needs[i..end] {
+                    let files = fresh.get(&uid).copied().or_else(|| verdicts.get(&folder, validity, uid));
+                    let keep = match (need, files) {
+                        (Need::Always, _) => true,
+                        (Need::Never, _) => false,
+                        (Need::Files, Some(f)) => f,
+                        (Need::NoFiles, Some(f)) => !f,
+                        // Checked but gone: deleted meanwhile.
+                        (_, None) if attempted => false,
+                        // Past the budget: the content type decides.
+                        (Need::Files, None) => true,
+                        (Need::NoFiles, None) => false,
+                    };
+                    if keep {
+                        out.push(uid);
+                        if out.len() >= limit {
+                            break;
+                        }
+                    }
+                }
+            }
+            i = end;
+        }
+        Ok(out)
+    }
+
+    /// Whether each of `uids` has files attached, by its BODYSTRUCTURE; also
+    /// remembered in the account's verdicts.
+    async fn attachment_verdicts(&mut self, folder: &str, validity: u32, uids: &[u32]) -> Result<HashMap<u32, bool>> {
+        let mut out = HashMap::new();
+        for chunk in uids.chunks(CHUNK) {
+            let fetches: Vec<_> = self.session.uid_fetch(uid_set(chunk), "(UID BODYSTRUCTURE)").await?.try_collect().await?;
+            for fetch in &fetches {
+                if let (Some(uid), Some(structure)) = (fetch.uid, fetch.bodystructure()) {
+                    out.insert(uid, has_attachments(structure));
+                }
+            }
+        }
+        self.drain_unsolicited();
+        let mut verdicts = self.verdicts.lock();
+        for (&uid, &files) in &out {
+            verdicts.put(folder, validity, uid, files);
+        }
+        Ok(out)
+    }
+
+    /// `UID SORT` with these criteria, or a search ordered by arrival when
+    /// the server cannot sort.
+    async fn sort_criteria(&mut self, sort: &Sort, criteria: &str, utf8: bool) -> Result<Vec<u32>> {
         if self.caps.has("SORT") {
             let key = match sort.field {
                 SortField::Date => "DATE",
@@ -50,7 +226,7 @@ impl Conn {
             }
             // SORT refused: search and order by arrival below.
         }
-        let mut uids = self.search_uids(filter).await?;
+        let mut uids = self.raw_search(criteria, utf8).await?;
         // Without SORT, UIDs follow arrival order, which is close to date order.
         uids.sort_unstable();
         if sort.descending {
@@ -59,10 +235,9 @@ impl Conn {
         Ok(uids)
     }
 
-    /// UIDs matching `filter`, unordered. Retries without `CHARSET UTF-8`
+    /// `UID SEARCH` with these criteria. Retries without `CHARSET UTF-8`
     /// for servers that refuse it (UTF-8 inside quotes still works on most).
-    pub async fn search_uids(&mut self, filter: &Filter) -> Result<Vec<u32>> {
-        let (criteria, utf8) = build_criteria(filter, self.caps.has("LITERAL+"));
+    async fn raw_search(&mut self, criteria: &str, utf8: bool) -> Result<Vec<u32>> {
         let attempts: &[&str] = if utf8 { &["CHARSET UTF-8 ", ""] } else { &[""] };
         let mut last = None;
         for charset in attempts {
@@ -103,6 +278,13 @@ impl Conn {
             }
         }
         self.drain_unsolicited();
+        // The paperclips are has:attachment's verdicts too.
+        if let Some(sel) = self.selected.as_ref().filter(|s| s.path == folder) {
+            let mut verdicts = self.verdicts.lock();
+            for s in found.values() {
+                verdicts.put(folder, sel.uid_validity, s.uid, s.has_attachments);
+            }
+        }
         Ok(uids.iter().filter_map(|u| found.remove(u)).collect())
     }
 
@@ -274,6 +456,120 @@ impl Conn {
         Ok(uids)
     }
 
+    /// Every UID of the selected folder.
+    pub async fn all_uids(&mut self) -> Result<Vec<u32>> {
+        if self.selected.as_ref().is_some_and(|s| s.exists == 0) {
+            return Ok(Vec::new());
+        }
+        self.raw_search("ALL", false).await
+    }
+
+    /// What threading needs of `uids` (ids, subject, date), fetched in
+    /// batches of [`CHUNK`].
+    pub async fn thread_links(&mut self, uids: &[u32]) -> Result<Vec<(u32, Links)>> {
+        let mut out = Vec::with_capacity(uids.len());
+        for chunk in uids.chunks(CHUNK) {
+            let fetches: Vec<_> = self.session.uid_fetch(uid_set(chunk), THREAD_QUERY).await?.try_collect().await?;
+            for fetch in &fetches {
+                let Some(uid) = fetch.uid else { continue };
+                let internal = fetch.internal_date().map(|d| d.timestamp_millis());
+                let s = mime::summary_from_headers(fetch.header().unwrap_or_default(), "", uid, 0, internal, Flags::default(), false);
+                out.push((uid, Links::of(&s)));
+            }
+        }
+        self.drain_unsolicited();
+        Ok(out)
+    }
+
+    /// `UID THREAD REFERENCES UTF-8 ALL` (RFC 5256): the UIDs of each
+    /// top-level thread of the selected folder.
+    ///
+    /// async-imap cannot parse `* THREAD` (its parser would fail and leave
+    /// the connection unusable), so the answer is read here from the stream
+    /// itself, up to the command's tagged completion. Nothing else is in
+    /// flight on the connection at that moment.
+    pub async fn thread_references(&mut self) -> Result<Vec<Vec<u32>>> {
+        use tokio::io::AsyncReadExt;
+        let tag = self.session.run_command("UID THREAD REFERENCES UTF-8 ALL").await?.0;
+        let done = format!("{tag} ");
+        let mut threads: Option<Vec<Vec<u32>>> = None;
+        let mut buf: Vec<u8> = Vec::new();
+        let mut chunk = vec![0u8; 64 * 1024];
+        // Bytes of a literal still to skip (`{n}` at the end of a line).
+        let mut skip = 0usize;
+        let mut total = 0usize;
+        // Where the search for the end of the line goes on (a long line comes
+        // in many reads).
+        let mut scanned = 0usize;
+        loop {
+            let n = self.session.get_mut().read(&mut chunk).await?;
+            if n == 0 {
+                return Err(Error::new(crate::error::ErrorKind::Network, "The server closed the connection."));
+            }
+            total += n;
+            if total > MAX_THREAD_ANSWER {
+                return Err(Error::new(crate::error::ErrorKind::Network, "The server's thread list is too large."));
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            loop {
+                if skip > 0 {
+                    let take = skip.min(buf.len());
+                    buf.drain(..take);
+                    skip -= take;
+                    scanned = 0;
+                    if skip > 0 {
+                        break;
+                    }
+                }
+                let from = scanned.saturating_sub(1);
+                let Some(end) = buf[from..].windows(2).position(|w| w == b"\r\n").map(|i| i + from) else {
+                    scanned = buf.len();
+                    break;
+                };
+                let line = String::from_utf8_lossy(&buf[..end]).into_owned();
+                buf.drain(..end + 2);
+                scanned = 0;
+                if let Some(rest) = line.strip_prefix(&done) {
+                    let status = rest.split(' ').next().unwrap_or("").to_ascii_uppercase();
+                    if status != "OK" {
+                        return Err(Error::server("The server refused the operation.").with_detail(rest.to_string()));
+                    }
+                    return threads.ok_or_else(|| Error::server("The server sent no thread list."));
+                }
+                if let Some(list) = line.strip_prefix("* THREAD") {
+                    threads =
+                        Some(threads::parse_thread_response(list).ok_or_else(|| Error::server("The server's thread list is not valid."))?);
+                } else if let Some(sel) = self.selected.as_mut() {
+                    // Changes the server reports meanwhile keep the count right.
+                    let words: Vec<&str> = line.split(' ').collect();
+                    if let ["*", vanished, set] = words.as_slice()
+                        && vanished.eq_ignore_ascii_case("VANISHED")
+                    {
+                        // QRESYNC reports removals as `* VANISHED 3,5:7`.
+                        let gone: u32 = set
+                            .split(',')
+                            .map(|r| match r.split_once(':') {
+                                Some((a, b)) => {
+                                    let (a, b) = (a.parse::<u32>().unwrap_or(0), b.parse::<u32>().unwrap_or(0));
+                                    a.max(b) - a.min(b) + 1
+                                }
+                                None => 1,
+                            })
+                            .sum();
+                        sel.exists = sel.exists.saturating_sub(gone);
+                    } else if let ["*", n, kind, ..] = words.as_slice() {
+                        match kind.to_ascii_uppercase().as_str() {
+                            "EXISTS" => sel.exists = n.parse().unwrap_or(sel.exists),
+                            "EXPUNGE" => sel.exists = sel.exists.saturating_sub(1),
+                            _ => {}
+                        }
+                    }
+                }
+                skip = literal_size(&line);
+            }
+        }
+    }
+
     /// UID of the message with `message_id` in the selected folder.
     pub async fn find_by_message_id(&mut self, message_id: &str) -> Result<Option<u32>> {
         let id = format!("<{}>", message_id.trim_matches(|c| c == '<' || c == '>'));
@@ -335,6 +631,14 @@ pub fn has_attachments(structure: &BodyStructure<'_>) -> bool {
     fn walk(part: &BodyStructure<'_>, in_related: bool, top: bool) -> bool {
         match part {
             BodyStructure::Multipart { common, bodies, .. } => {
+                // OpenPGP (RFC 3156): what is encrypted is unknown until it is
+                // opened, and a signature is not a file.
+                if common.ty.subtype.eq_ignore_ascii_case("encrypted") {
+                    return false;
+                }
+                if common.ty.subtype.eq_ignore_ascii_case("signed") {
+                    return bodies.first().is_some_and(|b| walk(b, in_related, top));
+                }
                 let related = common.ty.subtype.eq_ignore_ascii_case("related");
                 bodies.iter().enumerate().any(|(i, b)| walk(b, related || (in_related && i > 0), false))
             }

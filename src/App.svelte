@@ -13,10 +13,13 @@
 	import AccountEditor from "./lib/components/desktop/AccountEditor.svelte";
 	import PasswordPrompt from "./lib/components/desktop/PasswordPrompt.svelte";
 	import { windowFrame } from "./lib/state/window-frame.svelte";
+	import { push } from "./lib/state/push.svelte";
+	import OfflineScreen from "./lib/components/OfflineScreen.svelte";
 
 	onMount(() => {
 		void app.init().then(() => requestAnimationFrame(() => windowFrame.painted()));
 		updates.start();
+		void push.start();
 	});
 
 	// The tray menu lives in the native process; keep it in the page's language.
@@ -36,6 +39,8 @@
 			</div>
 		{:else if app.signedIn}
 			<Shell />
+		{:else if app.unreachable}
+			<OfflineScreen />
 		{:else if isDesktop}
 			{#if app.passwordFor}
 				<PasswordPrompt account={app.passwordFor} />

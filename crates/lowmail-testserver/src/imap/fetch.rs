@@ -64,7 +64,13 @@ pub(crate) enum FetchAtt {
     Rfc822,
     Rfc822Header,
     Rfc822Text,
-    Section { peek: bool, section: Section, partial: Option<(u32, u32)> },
+    Section {
+        peek: bool,
+        section: Section,
+        partial: Option<(u32, u32)>,
+    },
+    /// The message's mod-sequence (RFC 7162).
+    ModSeq,
 }
 
 impl FetchAtt {
@@ -117,6 +123,7 @@ fn parse_att(p: &mut Parser<'_>) -> PResult<FetchAtt> {
         "RFC822" => FetchAtt::Rfc822,
         "RFC822.HEADER" => FetchAtt::Rfc822Header,
         "RFC822.TEXT" => FetchAtt::Rfc822Text,
+        "MODSEQ" => FetchAtt::ModSeq,
         "BODY" | "BODY.PEEK" if p.peek() == Some(b'[') => {
             let section = parse_section(p)?;
             let partial = if p.eat(b'<') {
@@ -192,12 +199,14 @@ pub(crate) struct ItemCtx<'a> {
     pub recent: bool,
     pub internal_date: &'a DateTime<FixedOffset>,
     pub data: &'a MessageData,
+    pub modseq: u64,
 }
 
 /// Appends one `NAME value` FETCH item.
 pub(crate) fn render(att: &FetchAtt, ctx: &ItemCtx<'_>, out: &mut Vec<u8>) {
     match att {
         FetchAtt::Uid => out.extend_from_slice(format!("UID {}", ctx.uid).as_bytes()),
+        FetchAtt::ModSeq => out.extend_from_slice(format!("MODSEQ ({})", ctx.modseq).as_bytes()),
         FetchAtt::Flags => out.extend_from_slice(format!("FLAGS {}", wire::flag_list(ctx.flags, ctx.recent)).as_bytes()),
         FetchAtt::InternalDate => out.extend_from_slice(format!("INTERNALDATE {}", wire::date_time(ctx.internal_date)).as_bytes()),
         FetchAtt::Size => out.extend_from_slice(format!("RFC822.SIZE {}", ctx.data.raw.len()).as_bytes()),

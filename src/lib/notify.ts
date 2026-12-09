@@ -3,7 +3,8 @@ import { isDesktop } from "./api";
 
 let asked = false;
 
-export async function notify(title: string, body: string, onClick?: () => void) {
+/** `tag`: a notification replaces the one before with the same tag. */
+export async function notify(title: string, body: string, onClick?: () => void, tag = "lowmail-new") {
 	if (typeof document !== "undefined" && document.hasFocus()) return;
 	if (isDesktop) {
 		const n = await import("@tauri-apps/plugin-notification");
@@ -18,7 +19,7 @@ export async function notify(title: string, body: string, onClick?: () => void) 
 		await Notification.requestPermission();
 	}
 	if (Notification.permission !== "granted") return;
-	const note = new Notification(title, { body, icon: "./favicon.svg", tag: "lowmail-new" });
+	const note = new Notification(title, { body, icon: "./favicon.svg", tag });
 	note.onclick = () => {
 		window.focus();
 		onClick?.();

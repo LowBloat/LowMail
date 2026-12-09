@@ -16,12 +16,12 @@ use crate::service::{FlagChange, MailClient};
 use crate::sieve::Filters;
 use crate::vcard;
 
-fn params<T: DeserializeOwned>(value: Value) -> Result<T> {
+pub(crate) fn params<T: DeserializeOwned>(value: Value) -> Result<T> {
     let value = if value.is_null() { json!({}) } else { value };
     serde_json::from_value(value).map_err(|e| Error::invalid("Invalid request.").with_detail(e.to_string()))
 }
 
-fn ok<T: serde::Serialize>(value: T) -> Result<Value> {
+pub(crate) fn ok<T: serde::Serialize>(value: T) -> Result<Value> {
     serde_json::to_value(value).map_err(|e| Error::internal("Could not encode the answer.").with_detail(e.to_string()))
 }
 
@@ -130,9 +130,22 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
                 sort: Sort,
                 #[serde(default)]
                 filter: Filter,
+                /// Grouped by conversation (the page carries `threads`).
+                #[serde(default)]
+                group: bool,
+                /// From the local copy alone, at once: the page, or `null`
+                /// when the folder is not kept (see `cache.rs`).
+                #[serde(default)]
+                cached: bool,
             }
             let a: A = params(p)?;
-            ok(client.list(&a.folder, a.offset, a.limit, &a.sort, &a.filter).await?)
+            if a.cached {
+                ok(client.list_cached(&a.folder, a.offset, a.limit, &a.sort, &a.filter, a.group))
+            } else if a.group {
+                ok(client.list_conversations(&a.folder, a.offset, a.limit, &a.sort, &a.filter).await?)
+            } else {
+                ok(client.list(&a.folder, a.offset, a.limit, &a.sort, &a.filter).await?)
+            }
         }
         "messages.summaries" => {
             let a: MessagesArg = params(p)?;
@@ -142,9 +155,29 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
             #[derive(Deserialize)]
             struct A {
                 filter: Filter,
+                /// Grouped by conversation: `{ items, threads }` instead of the list.
+                #[serde(default)]
+                group: bool,
+                /// From the local copy's index alone, at once (`null`
+                /// without a copy).
+                #[serde(default)]
+                cached: bool,
             }
             let a: A = params(p)?;
-            ok(client.search_all(&a.filter).await?)
+            if a.cached {
+                if let Some(q) = &a.filter.query {
+                    crate::imap::validate_query(q)?;
+                }
+                let found = client.search_copy(&a.filter, 300);
+                return match found {
+                    Some(items) if a.group => {
+                        let threads = crate::threads::group_summaries(&items);
+                        ok(GroupedResults { items, threads })
+                    }
+                    other => ok(other),
+                };
+            }
+            if a.group { ok(client.search_all_conversations(&a.filter).await?) } else { ok(client.search_all(&a.filter).await?) }
         }
         "messages.get" => {
             #[derive(Deserialize)]
@@ -158,7 +191,7 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
                 mark_seen: bool,
             }
             let a: A = params(p)?;
-            ok(client.message(&a.folder, a.uid, a.allow_remote, a.mark_seen).await?)
+            ok(client.open_message(&a.folder, a.uid, a.allow_remote, a.mark_seen).await?)
         }
         "messages.thread" => {
             let a: MessageArg = params(p)?;
@@ -234,6 +267,22 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
             client.send_receipt(&a.folder, a.uid).await?;
             ok(())
         }
+        "messages.unsubscribe" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct A {
+                folder: String,
+                uid: u32,
+                /// Another way the message offers, after the first one failed.
+                #[serde(default)]
+                method: Option<UnsubscribeMethod>,
+                /// The "Keep a copy in Sent" setting, for the e-mail.
+                #[serde(default = "yes")]
+                save_copy: bool,
+            }
+            let a: A = params(p)?;
+            ok(client.unsubscribe(&a.folder, a.uid, a.method, a.save_copy).await?)
+        }
 
         // ---- composing ----
         "compose.prepare" => {
@@ -274,6 +323,131 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
             }
             let a: A = params(p)?;
             ok(client.send(a.draft, a.save_copy).await?)
+        }
+        // ---- outbox (undo send) ----
+        "messages.sendLater" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct A {
+                #[serde(alias = "message")]
+                draft: Draft,
+                #[serde(default = "yes")]
+                save_copy: bool,
+                /// Seconds from now, measured by the engine's clock (undo send).
+                #[serde(default)]
+                delay_seconds: Option<u32>,
+                /// Milliseconds since the epoch.
+                #[serde(default)]
+                send_at: Option<i64>,
+            }
+            let a: A = params(p)?;
+            let send_at = match (a.send_at, a.delay_seconds) {
+                (Some(at), _) => at,
+                (None, Some(secs)) => crate::outbox::now_ms() + i64::from(secs) * 1000,
+                (None, None) => return Err(Error::invalid("Say when to send the message.")),
+            };
+            ok(client.send_later(a.draft, a.save_copy, send_at)?)
+        }
+        "messages.cancelSend" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+            }
+            let a: A = params(p)?;
+            ok(client.cancel_send(&a.id)?)
+        }
+        "messages.outboxDismiss" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+            }
+            let a: A = params(p)?;
+            client.dismiss_send(&a.id)?;
+            ok(())
+        }
+        "messages.outbox" => ok(client.outbox()),
+        // ---- scheduled sending (kept in the store) ----
+        "scheduled.create" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct A {
+                draft: Draft,
+                #[serde(default = "yes")]
+                save_copy: bool,
+                /// Milliseconds since the epoch.
+                send_at: i64,
+            }
+            let a: A = params(p)?;
+            ok(client.schedule_send(a.draft, a.save_copy, a.send_at).await?)
+        }
+        "scheduled.list" => ok(client.scheduled()?),
+        "scheduled.cancel" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+            }
+            let a: A = params(p)?;
+            ok(client.cancel_scheduled(&a.id)?)
+        }
+        "scheduled.reschedule" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct A {
+                id: String,
+                send_at: i64,
+            }
+            let a: A = params(p)?;
+            ok(client.reschedule(&a.id, a.send_at)?)
+        }
+        // ---- snooze ----
+        "messages.snooze" => {
+            #[derive(Deserialize)]
+            struct A {
+                folder: String,
+                uids: Vec<u32>,
+                /// Milliseconds since the epoch.
+                until: i64,
+            }
+            let a: A = params(p)?;
+            ok(client.snooze(&a.folder, &a.uids, a.until).await?)
+        }
+        "messages.unsnooze" => {
+            let a: MessagesArg = params(p)?;
+            client.unsnooze(&a.folder, &a.uids).await?;
+            ok(())
+        }
+        // ---- labels ----
+        "labels.list" => ok(client.labels().await?),
+        "labels.save" => {
+            #[derive(Deserialize)]
+            struct A {
+                label: Label,
+            }
+            let a: A = params(p)?;
+            ok(client.save_label(a.label).await?)
+        }
+        "labels.delete" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+            }
+            let a: A = params(p)?;
+            client.delete_label(&a.id).await?;
+            ok(())
+        }
+        "messages.labels" => {
+            #[derive(Deserialize)]
+            struct A {
+                folder: String,
+                uids: Vec<u32>,
+                #[serde(default)]
+                add: Vec<String>,
+                #[serde(default)]
+                remove: Vec<String>,
+            }
+            let a: A = params(p)?;
+            client.set_labels(&a.folder, &a.uids, &a.add, &a.remove).await?;
+            ok(())
         }
         "compose.suggest" => {
             #[derive(Deserialize)]
@@ -364,7 +538,9 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
                 contact: Contact,
             }
             let a: A = params(p)?;
-            ok(store.save_contact(&owner, a.contact)?)
+            let saved = store.save_contact(&owner, a.contact)?;
+            client.dav_touch();
+            ok(saved)
         }
         "contacts.delete" => {
             #[derive(Deserialize)]
@@ -373,6 +549,7 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
             }
             let a: A = params(p)?;
             store.delete_contacts(&owner, &a.ids)?;
+            client.dav_touch();
             ok(())
         }
         "contacts.groups" => ok(store.contact_groups(&owner)?),
@@ -409,6 +586,9 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
                     Err(_) => skipped += 1,
                 }
             }
+            if added > 0 {
+                client.dav_touch();
+            }
             ok(json!({ "added": added, "skipped": skipped }))
         }
         "contacts.export" => {
@@ -436,6 +616,39 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
             store.set_value(&owner, "settings", &a.settings)?;
             ok(())
         }
+        // The local copy of the mail (`cache.rs`).
+        "cache.status" => ok(client.cache_status()),
+        "cache.configure" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct A {
+                #[serde(default)]
+                enabled: Option<bool>,
+                #[serde(default)]
+                max_mb: Option<u32>,
+            }
+            let a: A = params(p)?;
+            ok(client.configure_cache(a.enabled, a.max_mb)?)
+        }
+        "cache.clear" => ok(client.clear_cache()?),
+        "searches.list" => ok(store.saved_searches(&owner)?),
+        "searches.save" => {
+            #[derive(Deserialize)]
+            struct A {
+                search: SavedSearch,
+            }
+            let a: A = params(p)?;
+            ok(store.save_search(&owner, a.search)?)
+        }
+        "searches.delete" => {
+            #[derive(Deserialize)]
+            struct A {
+                id: String,
+            }
+            let a: A = params(p)?;
+            store.delete_search(&owner, &a.id)?;
+            ok(())
+        }
         "quota.get" => ok(client.quota().await?),
         "filters.get" => ok(client.filters().await?),
         "filters.save" => {
@@ -447,6 +660,31 @@ pub async fn dispatch(client: &Arc<MailClient>, method: &str, p: Value) -> Resul
             client.save_filters(&a.filters).await?;
             ok(())
         }
+        // ---- invitations and the screener ----
+        "calendar.respond" => ok(client.respond_invite(params(p)?).await?),
+        "calendar.addEvent" | "calendar.removeEvent" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct A {
+                folder: String,
+                uid: u32,
+                part: String,
+                event_uid: String,
+                #[serde(default)]
+                calendar: Option<String>,
+            }
+            let a: A = params(p)?;
+            if method == "calendar.addEvent" {
+                ok(client.calendar_add_event(&a.folder, a.uid, &a.part, &a.event_uid, a.calendar).await?)
+            } else {
+                ok(client.calendar_remove_event(&a.folder, a.uid, &a.part, &a.event_uid).await?)
+            }
+        }
+        m if m.starts_with("dav.") || m.starts_with("agenda.") => crate::dav::dispatch(client, m, p).await,
+        m if m.starts_with("screener.") => crate::screener::dispatch(client, m, p).await,
+        m if m.starts_with("ai.") => crate::ai::dispatch(client, m, p).await,
+        m if m.starts_with("followups.") => crate::followup::dispatch(client, m, p).await,
+        m if m.starts_with("pgp.") => crate::pgp::dispatch(client, m, p).await,
         _ => Err(Error::not_found(format!("Unknown method: {method}"))),
     }
 }

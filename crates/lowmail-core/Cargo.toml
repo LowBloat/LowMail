@@ -26,6 +26,7 @@ lettre.workspace = true
 ammonia.workspace = true
 html2text.workspace = true
 linkify.workspace = true
+url.workspace = true
 rusqlite.workspace = true
 chrono.workspace = true
 uuid.workspace = true
@@ -34,10 +35,19 @@ base64.workspace = true
 rand.workspace = true
 tracing.workspace = true
 hickory-resolver.workspace = true
+reqwest.workspace = true
+sha2 = "0.10"
+quick-xml.workspace = true
+pgp.workspace = true
+rand08.workspace = true
+sha1.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 lowmail-testserver = { path = "../lowmail-testserver" }
 rcgen = "0.14"
+# Paused time for the outbox timers.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

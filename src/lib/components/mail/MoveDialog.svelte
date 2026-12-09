@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Dialog } from "@codeatlasdev/ui";
+	import { Dialog, toast } from "@codeatlasdev/ui";
 	import { focusTextField } from "@codeatlasdev/ui/actions";
 	import { Folder } from "@lucide/svelte";
 	import { mail, parseKey } from "../../state/mail.svelte";
@@ -19,18 +19,29 @@
 		return () => window.removeEventListener("lm:move", onMove);
 	});
 
+	// unified-followup: messages of another account move between its folders;
+	// messages of several accounts at once cannot.
+	const account = $derived(mail.accountOf(mail.targets));
+
 	$effect(() => {
 		if (open) {
 			query = "";
 			active = 0;
 			if (!mail.targets.length) open = false;
-			else requestAnimationFrame(() => input && focusTextField(input));
+			else if (account === undefined) {
+				open = false;
+				toast.info(t("unified.oneAccount"));
+			} else {
+				if (account && !mail.otherFolders.has(account)) void mail.loadOtherFolders(account);
+				requestAnimationFrame(() => input && focusTextField(input));
+			}
 		}
 	});
 
 	const from = $derived(new Set(mail.targets.map((k) => parseKey(k).folder)));
+	const folders = $derived(account ? (mail.otherFolders.get(account) ?? []) : mail.folders);
 	const options = $derived(
-		mail.folders.filter((f) => f.selectable && !(from.size === 1 && from.has(f.path)) && (f.displayPath.toLowerCase().includes(query.toLowerCase()) || folderLabel(f).toLowerCase().includes(query.toLowerCase()))),
+		folders.filter((f) => f.selectable && !(from.size === 1 && from.has(f.path)) && (f.displayPath.toLowerCase().includes(query.toLowerCase()) || folderLabel(f).toLowerCase().includes(query.toLowerCase()))),
 	);
 
 	function choose(path: string) {

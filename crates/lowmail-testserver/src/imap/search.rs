@@ -309,4 +309,51 @@ mod tests {
         assert!(!search("BEFORE 7-Oct-2025", &c));
         assert!(search("SUBJECT {5}\r\nrelat", &c));
     }
+
+    /// The combinations the client's search operators produce.
+    #[test]
+    fn operator_combinations() {
+        let raw = "From: Ana <ana@x.com>\r\nTo: bob@x.com\r\nSubject: Fatura de outubro\r\nDate: Mon, 6 Oct 2025 10:00:00 -0300\r\n\
+                   Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nolá\r\n--b--\r\n";
+        let c = cand(raw, &["\\Seen", "\\Flagged"]);
+        let size = raw.len();
+        // NOT, OR (binary, prefix, nested) and groups as operands.
+        assert!(search("NOT UNSEEN", &c));
+        assert!(search("OR FROM carla OR FROM bob FROM ana", &c));
+        assert!(!search("OR FROM carla OR FROM bob TO carla", &c));
+        assert!(search("OR (UNSEEN FLAGGED) (SEEN FLAGGED)", &c));
+        assert!(search("NOT (FLAGGED UNSEEN)", &c));
+        assert!(!search("NOT (FLAGGED SEEN)", &c));
+        assert!(search("UNDELETED OR FROM \"ana\" SUBJECT \"x\" NOT (UNFLAGGED)", &c));
+        assert!(!search("NOT ALL", &c));
+        assert!(search("NOT NOT ALL", &c));
+        // has:attachment's narrowing by the top-level content type.
+        assert!(search("HEADER Content-Type \"multipart/mixed\"", &c));
+        assert!(!search("HEADER Content-Type \"multipart/alternative\"", &c));
+        let candidates = "OR HEADER Content-Type \"multipart/\" OR HEADER Content-Type \"application/\" \
+                          OR HEADER Content-Type \"message/\" NOT HEADER Content-Type \"text/\"";
+        assert!(search(candidates, &c));
+        let typed = |ct: &str| cand(&format!("Subject: x\r\nContent-Type: {ct}\r\n\r\nx\r\n"), &[]);
+        assert!(search(candidates, &typed("multipart/related; type=\"text/html\"; boundary=\"r\"")));
+        assert!(search(candidates, &typed("image/png")));
+        assert!(!search(candidates, &typed("text/plain; charset=utf-8")));
+        assert!(!search(candidates, &typed("TEXT/HTML")));
+        // UIDs.
+        assert!(search("UID 1:3,10", &c));
+        assert!(!search("NOT UID 10", &c));
+        // Sizes are strict.
+        assert!(search(&format!("LARGER {}", size - 1), &c));
+        assert!(!search(&format!("LARGER {size}"), &c));
+        assert!(search(&format!("SMALLER {}", size + 1), &c));
+        assert!(!search(&format!("SMALLER {size}"), &c));
+        // Internal date 7-Oct-2025: BEFORE is exclusive, SINCE inclusive.
+        assert!(search("ON 7-Oct-2025", &c));
+        assert!(search("SINCE 7-Oct-2025 BEFORE 8-Oct-2025", &c));
+        assert!(!search("BEFORE 7-Oct-2025", &c));
+        assert!(!search("SINCE 8-Oct-2025", &c));
+        assert!(!search("ON 6-Oct-2025", &c));
+        // UTF-8 in quotes, as sent without LITERAL+.
+        assert!(search("CHARSET UTF-8 BODY \"olá\"", &c));
+        assert!(search("CHARSET UTF-8 NOT BODY {5}\r\ntchau", &c));
+    }
 }

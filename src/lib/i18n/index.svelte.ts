@@ -59,6 +59,12 @@ export function t(key: string, vars?: Record<string, string | number>): string {
 export function errorText(e: unknown): string {
 	if (e && typeof e === "object" && "kind" in e) {
 		const kind = (e as { kind: string }).kind;
+		// A specific cause has its own text (`error.code.oauthRevoked`).
+		const code = (e as { code?: string }).code;
+		if (code) {
+			const text = t(`error.code.${code}`);
+			if (text !== `error.code.${code}`) return text;
+		}
 		const key = `error.${kind}`;
 		const translated = t(key);
 		const message = (e as { message?: string }).message ?? "";

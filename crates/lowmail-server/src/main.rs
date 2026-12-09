@@ -85,7 +85,7 @@ async fn healthcheck() -> anyhow::Result<()> {
 
 #[cfg(feature = "demo")]
 async fn demo() -> anyhow::Result<()> {
-    let mail = lowmail_testserver::start(lowmail_testserver::Config::default()).await?;
+    let mail = lowmail_testserver::start(demo_mail_config()?).await?;
     let set = |k: &str, v: String| {
         if std::env::var(format!("LOWMAIL_{k}")).is_err() {
             // SAFETY: single-threaded at this point of start-up for these variables.
@@ -101,12 +101,48 @@ async fn demo() -> anyhow::Result<()> {
     set("SIEVE_HOST", mail.sieve_addr().ip().to_string());
     set("SIEVE_PORT", mail.sieve_addr().port().to_string());
     set("SIEVE_SECURITY", "none".into());
+    set("DAV_URL", format!("http://{}/", mail.dav_addr()));
     set("DOMAIN", "lowmail.test".into());
     set("LISTEN", "127.0.0.1:8480".into());
+    if let Some(issuer) = mail.oauth_issuer() {
+        // The stub authorization server signs in the demo users too.
+        let listen = std::env::var("LOWMAIL_LISTEN").unwrap_or_default();
+        set("OAUTH", "generic".into());
+        set("OAUTH_GENERIC_ISSUER", issuer);
+        set("OAUTH_GENERIC_CLIENT_ID", "lowmail-test".into());
+        set("OAUTH_GENERIC_NAME", "Demo provider".into());
+        set("OAUTH_GENERIC_SCOPES", format!("openid email offline_access {}", lowmail_testserver::MAIL_SCOPE));
+        set("OAUTH_GENERIC_MAIL_SCOPES", lowmail_testserver::MAIL_SCOPE.into());
+        set("PUBLIC_URL", format!("http://{listen}"));
+    }
     tracing::info!("demo mail server running; sign in as alice@lowmail.test / alice or bob@lowmail.test / bob");
     let result = serve(Config::from_env()?).await;
     mail.shutdown().await;
     result
+}
+
+/// The demo mail server's ports: `LOWMAIL_DEMO_IMAP_PORT`, `LOWMAIL_DEMO_SMTP_PORT`,
+/// `LOWMAIL_DEMO_SIEVE_PORT` and `LOWMAIL_DEMO_DAV_PORT` (0 picks a free
+/// port), else 1143, 1025, 4190 and 5232.
+#[cfg(feature = "demo")]
+fn demo_mail_config() -> anyhow::Result<lowmail_testserver::Config> {
+    let mut config = lowmail_testserver::Config::default();
+    let port = |name: &str, default: u16| -> anyhow::Result<u16> {
+        match std::env::var(format!("LOWMAIL_DEMO_{name}_PORT")).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+            Some(v) => v.parse().with_context(|| format!("LOWMAIL_DEMO_{name}_PORT is not a port number")),
+            None => Ok(default),
+        }
+    };
+    config.imap_port = port("IMAP", config.imap_port)?;
+    config.smtp_port = port("SMTP", config.smtp_port)?;
+    config.sieve_port = port("SIEVE", config.sieve_port)?;
+    // LOWMAIL_DEMO_OAUTH=1: a stub OAuth provider too (on a free port, or
+    // LOWMAIL_DEMO_OAUTH_PORT), offered on the sign-in page.
+    if std::env::var("LOWMAIL_DEMO_OAUTH").is_ok_and(|v| v.trim() == "1") {
+        config.oauth = Some(lowmail_testserver::OAuthConfig { port: port("OAUTH", 0)?, ..Default::default() });
+    }
+    config.dav_port = port("DAV", 5232)?;
+    Ok(config)
 }
 
 #[cfg(not(feature = "demo"))]

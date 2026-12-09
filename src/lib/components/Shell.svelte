@@ -6,46 +6,48 @@
 <script lang="ts">
 	import { onDestroy } from "svelte";
 	import { Avatar, DropdownMenu, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, Tooltip } from "@codeatlasdev/ui";
-	import { ArrowUpCircle, Check, LogOut, Mail, Plus, Settings, SquarePen, UserRound, WifiOff } from "@lucide/svelte";
+	import { ArrowUpCircle, CalendarDays, Check, Command, LogOut, Mail, Plus, Settings, SquarePen, UserRound, WifiOff } from "@lucide/svelte";
 	import { isDesktop } from "../api";
 	import { app, type View } from "../state/app.svelte";
 	import { compose } from "../state/compose.svelte";
+	import { dav } from "../state/dav.svelte";
 	import { updates } from "../state/updates.svelte";
 	import { mail } from "../state/mail.svelte";
-	import { errorText, t } from "../i18n/index.svelte";
+	import { palette } from "../state/palette.svelte";
+	import { t } from "../i18n/index.svelte";
 	import { initials } from "../format";
-	import { handleShortcut } from "../shortcuts";
-	import { toast } from "@codeatlasdev/ui";
+	import { IS_MAC, shortcutLabel } from "../app-menu";
+	import { go, switchAccount } from "../navigation";
+	import { handleShortcut, isPaletteKey, keepsCtrlK, modalOpen } from "../shortcuts";
 	import MailView from "./mail/MailView.svelte";
 	import ContactsView from "./contacts/ContactsView.svelte";
+	import AgendaView from "./agenda/AgendaView.svelte";
 	import SettingsView from "./settings/SettingsView.svelte";
 	import ShortcutsDialog from "./ShortcutsDialog.svelte";
+	import Palette from "./palette/Palette.svelte";
+	import OutboxSnackbar from "./compose/OutboxSnackbar.svelte";
+	import PgpUnlockDialog from "./PgpUnlockDialog.svelte";
 
 	let showShortcuts = $state(false);
 
 	const items: { view: View; label: string; icon: typeof Mail }[] = $derived([
 		{ view: "mail", label: t("nav.mail"), icon: Mail },
+		// dav: the calendars, when this server offers them
+		...(dav.available ? [{ view: "agenda" as const, label: t("agenda.title"), icon: CalendarDays }] : []),
 		{ view: "contacts", label: t("nav.contacts"), icon: UserRound },
 		{ view: "settings", label: t("nav.settings"), icon: Settings },
 	]);
 
-	function go(view: View) {
-		app.view = view;
-		if (view !== "mail") compose.hide();
-	}
-
-	async function switchAccount(id: string) {
-		if (id === app.account?.id) return;
-		if (compose.active && !(await compose.closeAsking())) return;
-		mail.stop();
-		try {
-			await app.openAccount(id);
-		} catch (e) {
-			toast.error(errorText(e));
-		}
-	}
+	const paletteLabel = $derived(`${t("palette.open")} (${shortcutLabel("Ctrl+K")})`);
 
 	function onKeydown(e: KeyboardEvent) {
+		if (isPaletteKey(e)) {
+			// Text fields and the editor keep Ctrl+K; another dialog keeps the keyboard.
+			if (e.defaultPrevented || keepsCtrlK(e.target) || (!palette.open && modalOpen())) return;
+			e.preventDefault();
+			palette.toggle();
+			return;
+		}
 		if (e.key === "?" && !isTyping(e)) {
 			e.preventDefault();
 			showShortcuts = true;
@@ -97,6 +99,11 @@
 				<SquarePen size={18} />
 			</button>
 		</Tooltip>
+		<Tooltip content={paletteLabel} side="right">
+			<button type="button" class="lm-rail__item" aria-label={t("palette.open")} aria-keyshortcuts={IS_MAC ? "Meta+K" : "Control+K"} onclick={() => palette.show()}>
+				<Command size={18} />
+			</button>
+		</Tooltip>
 		{#each items as item (item.view)}
 			<Tooltip content={item.label} side="right">
 				<button
@@ -108,8 +115,9 @@
 					onclick={() => go(item.view)}
 				>
 					<item.icon size={19} />
-					{#if item.view === "mail" && mail.inboxUnread > 0}
-						<span class="lm-rail__badge">{mail.inboxUnread > 99 ? "99+" : mail.inboxUnread}</span>
+					<!-- unified-followup: the unread mail of every account watched -->
+					{#if item.view === "mail" && mail.allUnread > 0}
+						<span class="lm-rail__badge">{mail.allUnread > 99 ? "99+" : mail.allUnread}</span>
 					{/if}
 				</button>
 			</Tooltip>
@@ -148,6 +156,9 @@
 				</DropdownMenuItem>
 			{/if}
 			<DropdownMenuSeparator />
+			<!-- After the menu closed and gave the focus back to its trigger (still in
+			     this tap), so the keyboard primed by `show` keeps the focus on phones. -->
+			<DropdownMenuItem onclick={() => queueMicrotask(() => palette.show())}>{t("palette.open")}</DropdownMenuItem>
 			<DropdownMenuItem onclick={() => (showShortcuts = true)}>{t("shortcuts.title")}</DropdownMenuItem>
 			{#if !isDesktop}
 				<DropdownMenuItem onclick={() => app.signOut()}>
@@ -161,6 +172,8 @@
 	<div class="lm-view">
 		{#if app.view === "mail"}
 			<MailView />
+		{:else if app.view === "agenda"}
+			<AgendaView />
 		{:else if app.view === "contacts"}
 			<ContactsView />
 		{:else}
@@ -170,6 +183,9 @@
 </div>
 
 <ShortcutsDialog bind:open={showShortcuts} />
+<Palette />
+<OutboxSnackbar />
+<PgpUnlockDialog />
 
 <style>
 	.lm-shell {

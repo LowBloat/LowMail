@@ -1,13 +1,15 @@
 <script lang="ts">
 	import { onMount } from "svelte";
 	import { Avatar, Button, EmptyState, IconButton, Stack, TextArea, TextField, Tooltip, toast } from "@codeatlasdev/ui";
-	import { ArrowLeft, Download, Mail, Plus, Trash2, Upload, UserRound, Users, X } from "@lucide/svelte";
+	import { ArrowLeft, Download, Mail, Plus, RefreshCw, Trash2, Upload, UserRound, Users, X } from "@lucide/svelte";
 	import { call, saveText } from "../../api";
 	import { compose } from "../../state/compose.svelte";
 	import { confirm } from "../../state/dialogs.svelte";
 	import { errorText, t } from "../../i18n/index.svelte";
-	import { initials } from "../../format";
+	import { initials, listDate } from "../../format";
+	import { dav } from "../../state/dav.svelte";
 	import type { Contact } from "../../types";
+	import ContactPgpKeys from "./ContactPgpKeys.svelte";
 
 	let contacts = $state<Contact[]>([]);
 	let groups = $state<string[]>([]);
@@ -39,6 +41,20 @@
 	}
 
 	onMount(load);
+
+	// dav: the contacts changed in a sync with the server's address book.
+	$effect(() => {
+		if (dav.contactsVersion) void load();
+	});
+
+	const linkedBook = $derived(dav.status?.addressBooks.find((b) => b.href === dav.status?.linkedBook)?.name ?? null);
+	const syncText = $derived.by(() => {
+		const s = dav.status;
+		if (!s?.enabled) return "";
+		if (s.error) return t("dav.contactsError");
+		if (!linkedBook) return t("dav.neverSynced");
+		return s.lastSync ? t("dav.contactsSynced", { book: linkedBook, when: listDate(s.lastSync) }) : t("dav.contactsLinked", { book: linkedBook });
+	});
 
 	const shown = $derived.by(() => {
 		const q = query.trim().toLowerCase();
@@ -129,6 +145,12 @@
 			{/each}
 			<button type="button" class:active={group === "*collected"} onclick={() => (group = "*collected")}><UserRound size={15} /> {t("contacts.collected")} <span class="lm-hint">{collectedCount}</span></button>
 		</nav>
+		{#if dav.enabled}
+			<div class="lm-contacts__sync" class:lm-contacts__sync--error={!!dav.status?.error} data-testid="contacts-sync">
+				<span class="lm-ellipsis" title={dav.status?.error ? errorText(dav.status.error) : syncText}>{syncText}</span>
+				<IconButton variant="text" size="sm" aria-label={t("dav.syncNow")} loading={dav.syncing} onclick={() => dav.sync(true)}><RefreshCw size={14} /></IconButton>
+			</div>
+		{/if}
 	</aside>
 
 	<section class="lm-pane lm-contacts__list" class:lm-contacts__list--full={phone} hidden={phone && !!editing}>
@@ -184,6 +206,7 @@
 						</div>
 					{/each}
 					<button type="button" class="lm-link-btn" onclick={() => editing?.emails.push("")}>+ {t("contacts.addEmail")}</button>
+					{#if editing.id}<ContactPgpKeys emails={editing.emails} />{/if}
 					{#each editing.phones as _, i (i)}
 						<div class="lm-contacts__multi">
 							<TextField label={t("contacts.phone")} hideLabel={i > 0} type="tel" bind:value={editing.phones[i]} />
@@ -272,6 +295,19 @@
 		color: var(--ca-text-primary);
 		font-weight: 600;
 		box-shadow: inset var(--lm-accent) 0 0 var(--lm-signal);
+	}
+	.lm-contacts__sync {
+		display: flex;
+		align-items: center;
+		gap: var(--ca-space-1-5);
+		margin-top: auto;
+		padding: var(--ca-space-2) var(--ca-space-2) var(--ca-space-2) var(--ca-space-4);
+		border-top: 1px solid var(--ca-outline-subtle);
+		color: var(--ca-text-secondary);
+		font-size: var(--ca-font-size-caption);
+	}
+	.lm-contacts__sync--error {
+		color: var(--lm-danger);
 	}
 	.lm-contacts__dot {
 		width: var(--lm-dot);

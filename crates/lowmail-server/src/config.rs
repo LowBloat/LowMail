@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
+use lowmail_core::cache::CachePolicy;
 use lowmail_core::model::{AccountConfig, Endpoint, Security};
 
 #[derive(Debug, Clone)]
@@ -38,6 +39,23 @@ pub struct Config {
     pub pool_size: usize,
     /// Sign in to the SMTP server (off for relays that trust the network).
     pub smtp_auth: bool,
+    /// Web Push notifications for browsers with the tab closed.
+    pub web_push: bool,
+    /// Who push services may contact about this server (VAPID `sub`):
+    /// `mailto:` or `https:`.
+    pub push_contact: Option<String>,
+    /// A local copy of each user's mail on this server's disk
+    /// (`LOWMAIL_CACHE`): faster lists and search, but mail at rest here.
+    pub mail_cache: MailCacheMode,
+}
+
+/// `LOWMAIL_CACHE`: `off` (default), `on` (kept between sessions) or
+/// `session` (wiped at sign-out, when the session ends, and at start).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MailCacheMode {
+    Off,
+    On,
+    Session,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -63,6 +81,55 @@ fn port(name: &str, default: u16) -> anyhow::Result<u16> {
 
 fn flag(name: &str) -> Option<bool> {
     env(name).map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+}
+
+/// What the AI assistant may do on this server: `LOWMAIL_AI=off` hides it,
+/// `LOWMAIL_AI_PRIVATE_URLS=1` lets users point it at private addresses and
+/// plain `http:`, and `LOWMAIL_AI_PROVIDER` (`anthropic` or `openai`) with
+/// `LOWMAIL_AI_API_KEY`, `LOWMAIL_AI_MODEL` and `LOWMAIL_AI_BASE_URL`
+/// offers the server's own provider, which users can choose without a key.
+pub fn ai_policy() -> anyhow::Result<lowmail_core::ai::Policy> {
+    use lowmail_core::ai::{Policy, ProviderKind, SharedProvider};
+    let shared = match env("AI_PROVIDER").map(|v| v.to_ascii_lowercase()) {
+        None => None,
+        Some(kind) => {
+            let kind = match kind.as_str() {
+                "anthropic" => ProviderKind::Anthropic,
+                "openai" => ProviderKind::OpenAi,
+                other => bail!("LOWMAIL_AI_PROVIDER must be anthropic or openai, not {other}"),
+            };
+            let base_url = env("AI_BASE_URL").unwrap_or_default();
+            if kind == ProviderKind::OpenAi && base_url.is_empty() {
+                bail!("LOWMAIL_AI_BASE_URL is needed with LOWMAIL_AI_PROVIDER=openai");
+            }
+            if !base_url.is_empty() {
+                lowmail_core::ai::check_url(&base_url, true).map_err(|e| anyhow::anyhow!("LOWMAIL_AI_BASE_URL: {}", e.message))?;
+            }
+            let api_key = env("AI_API_KEY").unwrap_or_default();
+            if kind == ProviderKind::Anthropic && api_key.is_empty() {
+                bail!("LOWMAIL_AI_API_KEY is needed with LOWMAIL_AI_PROVIDER=anthropic");
+            }
+            Some(SharedProvider { kind, base_url, model: env("AI_MODEL").unwrap_or_default(), api_key })
+        }
+    };
+    Ok(Policy { available: flag("AI").unwrap_or(true), allow_private: flag("AI_PRIVATE_URLS").unwrap_or(false), shared, keys: None })
+}
+
+/// Calendars and contacts on this server: `LOWMAIL_DAV=off` hides them,
+/// `LOWMAIL_DAV_URL` offers a CalDAV/CardDAV server (users sign in to it
+/// with their mail password; sync is then on unless they turn it off; it
+/// may be a private address), and `LOWMAIL_DAV_PRIVATE_URLS=1` lets users
+/// name private addresses and plain `http:` themselves.
+pub fn dav_policy() -> anyhow::Result<lowmail_core::dav::Policy> {
+    let server_url = env("DAV_URL");
+    if let Some(url) = &server_url {
+        lowmail_core::dav::http::parse_url(url, true).map_err(|e| anyhow::anyhow!("LOWMAIL_DAV_URL: {}", e.message))?;
+    }
+    Ok(lowmail_core::dav::Policy {
+        available: flag("DAV").unwrap_or(true),
+        allow_private: flag("DAV_PRIVATE_URLS").unwrap_or(false),
+        server_url,
+    })
 }
 
 impl Config {
@@ -121,7 +188,42 @@ impl Config {
             trust_proxy: flag("TRUST_PROXY").unwrap_or(false),
             pool_size: env("IMAP_CONNECTIONS").and_then(|v| v.parse().ok()).unwrap_or(3usize).clamp(1, 10),
             smtp_auth: flag("SMTP_AUTH").unwrap_or(true),
+            web_push: flag("PUSH").unwrap_or(true),
+            push_contact: env("PUSH_CONTACT"),
+            mail_cache: match env("CACHE").as_deref().map(str::to_ascii_lowercase).as_deref() {
+                None | Some("off" | "0" | "false" | "no") => MailCacheMode::Off,
+                Some("on" | "1" | "true" | "yes") => MailCacheMode::On,
+                Some("session") => MailCacheMode::Session,
+                Some(other) => bail!("LOWMAIL_CACHE must be off, on or session, not {other}"),
+            },
         })
+    }
+
+    /// Where the users' mail caches are kept.
+    pub fn cache_dir(&self) -> PathBuf {
+        self.data_dir.join("cache")
+    }
+
+    /// What a signed-in user's client may keep (`None`: no cache).
+    pub fn cache_policy(&self) -> Option<CachePolicy> {
+        (self.mail_cache != MailCacheMode::Off).then(|| CachePolicy {
+            dir: Some(self.cache_dir()),
+            default_on: true,
+            wipe_on_close: self.mail_cache == MailCacheMode::Session,
+            // Signing in is the password check: never without the server.
+            offline_start: false,
+        })
+    }
+
+    /// The VAPID `sub` claim: the configured contact, else the postmaster
+    /// of the default domain, else the project's page.
+    pub fn push_subject(&self) -> String {
+        match (&self.push_contact, &self.default_domain) {
+            (Some(c), _) if c.starts_with("mailto:") || c.starts_with("https:") => c.clone(),
+            (Some(c), _) if c.contains('@') => format!("mailto:{c}"),
+            (_, Some(domain)) => format!("mailto:postmaster@{domain}"),
+            _ => env!("CARGO_PKG_REPOSITORY").to_string(),
+        }
     }
 
     /// The full address for a typed user name, or why it cannot sign in.

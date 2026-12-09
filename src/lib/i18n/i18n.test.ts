@@ -43,3 +43,19 @@ describe("translations", () => {
 		}
 	});
 });
+
+// oauth
+describe("sign-in provider errors", () => {
+	test("every code the engine and server send has a text", () => {
+		const root = join(import.meta.dir, "..", "..", "..", "crates");
+		const rust = ["lowmail-core/src/oauth/mod.rs", "lowmail-server/src/oauth.rs"].map((f) => readFileSync(join(root, f), "utf8")).join("\n");
+		const codes = [...rust.matchAll(/pub const \w+: &str = "(oauth\w+)";/g)].map((m) => m[1]);
+		expect(codes).toContain("oauthRevoked");
+		expect(codes).toContain("oauthDomain");
+		// The web server also sends these two back to the sign-in page.
+		for (const code of [...codes, "network", "tooMany"]) {
+			expect(has(pt, `error.code.${code}`)).toBe(true);
+			expect(has(en, `error.code.${code}`)).toBe(true);
+		}
+	});
+});

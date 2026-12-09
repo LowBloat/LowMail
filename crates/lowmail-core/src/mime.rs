@@ -9,6 +9,7 @@ use mail_parser::{AddressList, HeaderValue, MessageParser, MessagePart, PartKind
 use crate::error::{Error, Result};
 use crate::model::{Address, AttachmentInfo, Flags, Message, MessageSummary, Priority};
 use crate::sanitize;
+use crate::trust::{self, TrustContext};
 
 /// Inline images larger than this are not embedded into the body.
 const MAX_INLINE_IMAGE: usize = 8 * 1024 * 1024;
@@ -94,6 +95,7 @@ pub fn summary_from_headers(
                 in_reply_to: ids(msg.in_reply_to()).into_iter().next(),
                 references: ids(msg.references()),
                 list_unsubscribe: headers.contains("List-Unsubscribe"),
+                snooze: None,
             }
         }
         None => MessageSummary {
@@ -112,6 +114,7 @@ pub fn summary_from_headers(
             in_reply_to: None,
             references: vec![],
             list_unsubscribe: false,
+            snooze: None,
         },
     }
 }
@@ -160,8 +163,11 @@ fn filename_of(part: &MessagePart<'_>, index: usize) -> String {
     format!("attachment-{}.{}", index + 1, extension_for(&ct))
 }
 
+#[derive(Debug, Clone, Default)]
 pub struct ReadOptions {
     pub allow_remote: bool,
+    /// What the reader knows, for the trust signals.
+    pub trust: TrustContext,
 }
 
 /// The reading-pane view of a message.
@@ -263,6 +269,7 @@ pub fn parse_message(raw: &[u8], folder: &str, uid: u32, flags: Flags, opts: &Re
         in_reply_to: ids(headers.in_reply_to()).into_iter().next(),
         references: ids(headers.references()),
         list_unsubscribe: headers.contains("List-Unsubscribe"),
+        snooze: None,
     };
 
     let receipt_to = headers
@@ -283,18 +290,45 @@ pub fn parse_message(raw: &[u8], folder: &str, uid: u32, flags: Flags, opts: &Re
         all_headers.push((h.raw_name().to_string(), value));
     }
 
+    let unsubscribe = raw_header(&headers, "List-Unsubscribe");
+    let unsubscribe_post = raw_header(&headers, "List-Unsubscribe-Post").is_some_and(|v| crate::unsubscribe::is_one_click(&v));
+    let unsubscribe_info =
+        crate::unsubscribe::info(unsubscribe.as_deref(), unsubscribe_post, raw_header(&headers, "List-Id").as_deref(), &summary.from);
+    let reply_to = addresses(headers.reply_to());
+    let auth_results: Vec<String> = headers
+        .iter()
+        .filter(|h| h.raw_name().eq_ignore_ascii_case("Authentication-Results"))
+        .map(|h| unfold(&String::from_utf8_lossy(h.raw_value())))
+        .collect();
+    let mut trust = trust::assess(
+        &trust::Sender {
+            from: summary.from.first(),
+            reply_to: &reply_to,
+            auth_results: &auth_results,
+            list_domains: &trust::list_domains(raw_header(&headers, "List-Id").as_deref(), raw_header(&headers, "List-Post").as_deref()),
+        },
+        &opts.trust,
+    );
+    trust.trackers = sanitized.trackers;
+    trust.blocked_images = sanitized.blocked_images;
+    trust.link_mismatches = sanitized.link_mismatches;
+
     Ok(Message {
         summary,
-        reply_to: addresses(headers.reply_to()),
+        reply_to,
         bcc: addresses(headers.bcc()),
         html: Some(sanitized.html).filter(|h| !h.trim().is_empty()),
         text: Some(text_body).filter(|t| !t.trim().is_empty()),
         remote_content: sanitized.remote,
         attachments,
         receipt_to,
-        unsubscribe: raw_header(&headers, "List-Unsubscribe"),
-        unsubscribe_post: headers.contains("List-Unsubscribe-Post"),
+        unsubscribe,
+        unsubscribe_post,
+        unsubscribe_info,
         headers: all_headers,
+        trust,
+        invites: crate::calendar::invites_in(&msg),
+        pgp: None,
     })
     .map(|mut m| {
         if !has_html && m.html.is_none() && m.text.is_some() {
@@ -378,7 +412,7 @@ mod tests {
 
     #[test]
     fn parses_message() {
-        let m = parse_message(SAMPLE.as_bytes(), "INBOX", 7, Flags::default(), &ReadOptions { allow_remote: false }).unwrap();
+        let m = parse_message(SAMPLE.as_bytes(), "INBOX", 7, Flags::default(), &ReadOptions::default()).unwrap();
         assert_eq!(m.summary.subject, "Relatório mensal");
         assert_eq!(m.summary.from[0].name.as_deref(), Some("João Silva"));
         assert_eq!(m.summary.to.len(), 2);
@@ -396,6 +430,41 @@ mod tests {
         assert_eq!(name, "relatório.pdf");
         assert_eq!(ct, "application/pdf");
         assert_eq!(&bytes[..4], b"%PDF");
+    }
+
+    #[test]
+    fn list_unsubscribe_headers() {
+        let raw = concat!(
+            "From: News <news@shop.example>\r\n",
+            "To: ana@example.com\r\n",
+            "Subject: Ofertas\r\n",
+            "List-Id: Shop News <news.shop.example>\r\n",
+            "List-Unsubscribe: <mailto:leave@shop.example?subject=stop>,\r\n",
+            " <https://shop.example/u/abc>\r\n",
+            "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n",
+            "Content-Type: text/plain\r\n",
+            "\r\n",
+            "Oi\r\n",
+        );
+        let opts = ReadOptions::default();
+        let m = parse_message(raw.as_bytes(), "INBOX", 1, Flags::default(), &opts).unwrap();
+        assert!(m.unsubscribe_post);
+        let info = m.unsubscribe_info.unwrap();
+        assert_eq!(info.method, crate::model::UnsubscribeMethod::OneClick);
+        assert_eq!(info.target, "shop.example");
+        assert_eq!(info.list, "list:news.shop.example");
+        assert!(info.url.is_none());
+
+        // Without the Post header the e-mail is sent instead.
+        let plain = raw.replace("List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n", "");
+        let m = parse_message(plain.as_bytes(), "INBOX", 1, Flags::default(), &opts).unwrap();
+        assert!(!m.unsubscribe_post);
+        let info = m.unsubscribe_info.unwrap();
+        assert_eq!(info.method, crate::model::UnsubscribeMethod::Mail);
+        assert_eq!(info.target, "leave@shop.example");
+
+        let m = parse_message(SAMPLE.as_bytes(), "INBOX", 7, Flags::default(), &opts).unwrap();
+        assert!(m.unsubscribe_info.is_none() && !m.unsubscribe_post);
     }
 
     #[test]

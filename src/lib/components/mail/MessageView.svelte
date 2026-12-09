@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { Avatar, Button, Dialog, DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, EmptyState, IconButton, Lightbox, Skeleton, Tooltip, colorScheme, toast } from "@codeatlasdev/ui";
+	import { Avatar, Badge, Button, Dialog, DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, EmptyState, IconButton, Lightbox, Skeleton, Tooltip, colorScheme, toast } from "@codeatlasdev/ui";
 	import {
 		Archive,
 		ArrowLeft,
+		BellOff,
 		CircleAlert,
 		Download,
 		Ellipsis,
@@ -23,62 +24,95 @@
 		Reply,
 		ReplyAll,
 		Trash2,
+		EyeOff,
+		Link2Off,
+		ShieldAlert,
+		Undo2,
+		AlarmClock,
+		AlarmClockCheck,
+		AlarmClockOff,
+		Tag,
+		Sparkles,
+		KeyRound,
 	} from "@lucide/svelte";
-	import { call, isDesktop, openAttachment, openExternal, saveAttachment, saveMessage } from "../../api";
+	import { isDesktop, openAttachment, saveAttachment, saveMessage } from "../../api";
 	import { app } from "../../state/app.svelte";
 	import { compose } from "../../state/compose.svelte";
-	import { keyOf, mail } from "../../state/mail.svelte";
-	import { errorText, t } from "../../i18n/index.svelte";
+	import { callFor, keyOfMessage, mail } from "../../state/mail.svelte";
+	import { unified } from "../../state/unified.svelte";
+	import { errorText, i18n, t } from "../../i18n/index.svelte";
 	import { displayName, formatAddress, fullDate, initials, listDate, size } from "../../format";
-	import type { Address, AttachmentInfo, MessageSummary } from "../../types";
+	import type { Address, AttachmentInfo, MessageSummary, TrustWarning } from "../../types";
 	import MessageFrame from "./MessageFrame.svelte";
+	import UnsubscribeDialog from "./UnsubscribeDialog.svelte";
+	import TrustBadge from "./TrustBadge.svelte";
+	import InviteCard from "./InviteCard.svelte";
+	import PgpBadge from "./PgpBadge.svelte";
+	import PgpNotice from "./PgpNotice.svelte";
+	import { isKeyFile, pgp } from "../../state/pgp.svelte";
 	import { printMessage } from "../../print";
+	import { quoteValue } from "../../search-query";
+	import { labels } from "../../state/labels.svelte";
+	import LabelChips from "./LabelChips.svelte";
+	import SnoozeHint from "./SnoozeHint.svelte";
+	import { joinConversation } from "../../conversations";
+	import { ai } from "../../state/ai.svelte";
+	import AiSummary from "./AiSummary.svelte";
+	import { draftReplyTo } from "../../ai-commands";
 
 	let { back = false }: { back?: boolean } = $props();
 
 	let details = $state(false);
 	let showHeaders = $state(false);
-	let source = $state<string | null>(null);
 	let receiptDismissed = $state(false);
 
 	const m = $derived(mail.message);
-	const ref = $derived(m ? { folder: m.folder, uid: m.uid } : null);
+	// A message of the lists of every account carries its account: replies,
+	// files and actions go there (unified-followup).
+	const ref = $derived(m ? { folder: m.folder, uid: m.uid, account: m.account } : null);
+	const accountChip = $derived(mail.merged && m?.account ? unified.chip(m.account) : null);
 	const files = $derived(m?.attachments.filter((a) => !a.inline) ?? []);
 	const inFolder = $derived(m ? mail.folders.find((f) => f.path === m.folder) : undefined);
 	const totalFiles = $derived(files.reduce((s, a) => s + a.size, 0));
 	const wantsReceipt = $derived(
 		!!m?.receiptTo && !receiptDismissed && app.settings.readReceipts === "ask" && !m.flags.keywords?.some((k) => k.toLowerCase() === "$mdnsent") && inFolder?.role !== "sent",
 	);
-	const unsubscribe = $derived.by(() => {
-		const raw = m?.unsubscribe ?? "";
-		const links = [...raw.matchAll(/<([^>]+)>/g)].map((x) => x[1]);
-		return links.find((l) => /^https?:/i.test(l)) ?? links.find((l) => /^mailto:/i.test(l)) ?? null;
-	});
+	const unsubscribe = $derived(m?.unsubscribeInfo ?? null);
+	let unsubscribeOpen = $state(false);
+	let summary = $state<ReturnType<typeof AiSummary> | null>(null);
+	/** The list row of the open message: its snooze mark (labels-snooze-schedule). */
+	const openRow = $derived(m ? mail.rows.get(keyOfMessage(m)) : undefined);
 
 	$effect(() => {
 		void mail.open;
 		details = false;
 		showHeaders = false;
 		receiptDismissed = false;
+		unsubscribeOpen = false;
 	});
 
-	// The conversation of the open message, loaded after the message itself.
-	let thread = $state<MessageSummary[]>([]);
+	// The conversation of the open message, loaded after the message itself,
+	// with the messages the grouped list put in its conversation. Shown open
+	// when the list is grouped by conversation.
+	let found = $state<MessageSummary[]>([]);
+	const thread = $derived(joinConversation(found, m ? mail.conversationOf(keyOfMessage(m)) : []));
 	let threadOpen = $state(false);
 	let threadKey = "";
 	$effect(() => {
 		const msg = m;
-		const key = msg ? keyOf(msg.folder, msg.uid) : "";
+		const key = msg ? keyOfMessage(msg) : "";
 		if (!msg || key === threadKey) return;
-		const keepOpen = thread.some((t) => keyOf(t.folder, t.uid) === key);
+		// Still in the conversation shown for the previous message (`thread`
+		// already holds the new message's list conversation).
+		const keepOpen = found.some((t) => keyOfMessage(t) === key) || (!!threadKey && mail.conversationOf(threadKey).some((t) => keyOfMessage(t) === key));
 		threadKey = key;
 		if (!keepOpen) {
-			thread = [];
-			threadOpen = false;
+			found = [];
+			threadOpen = mail.conversations.size > 0;
 		}
-		void call<MessageSummary[]>("messages.thread", { folder: msg.folder, uid: msg.uid })
+		void callFor<MessageSummary[]>(msg.account, "messages.thread", { folder: msg.folder, uid: msg.uid })
 			.then((list) => {
-				if (threadKey === key) thread = list;
+				if (threadKey === key) found = msg.account ? list.map((s) => ({ ...s, account: msg.account })) : list;
 			})
 			.catch(() => {});
 	});
@@ -92,7 +126,7 @@
 		previews = {};
 		if (!msg) return;
 		for (const a of images) {
-			void call<{ url: string }>("messages.attachmentData", { folder: msg.folder, uid: msg.uid, part: a.part })
+			void callFor<{ url: string }>(msg.account, "messages.attachmentData", { folder: msg.folder, uid: msg.uid, part: a.part })
 				.then((r) => {
 					if (mail.message === msg) previews = { ...previews, [a.part]: r.url };
 				})
@@ -102,7 +136,7 @@
 	const lightboxItems = $derived(images.filter((a) => previews[a.part]).map((a) => ({ src: previews[a.part], alt: a.filename, caption: a.filename })));
 
 	function openFromThread(s: MessageSummary) {
-		void mail.openMessage(keyOf(s.folder, s.uid));
+		void mail.openMessage(keyOfMessage(s));
 	}
 
 	function fileIcon(a: AttachmentInfo) {
@@ -115,16 +149,6 @@
 		return File;
 	}
 
-	async function viewSource() {
-		if (!ref) return;
-		try {
-			const res = await call<{ source: string }>("messages.source", ref);
-			source = res.source;
-		} catch (e) {
-			toast.error(errorText(e));
-		}
-	}
-
 	function people(list: Address[]) {
 		return list.map((a) => (app.isMine(a.email) ? t("message.me") : displayName(a))).join(", ");
 	}
@@ -135,7 +159,7 @@
 
 	async function addContact(a: Address) {
 		try {
-			await call("contacts.save", { contact: { name: a.name ?? "", emails: [a.email] } });
+			await callFor(m?.account, "contacts.save", { contact: { name: a.name ?? "", emails: [a.email] } });
 			toast.success(t("contacts.added", { name: displayName(a) }));
 		} catch (e) {
 			toast.error(errorText(e));
@@ -143,13 +167,22 @@
 	}
 
 	function searchFrom(a: Address) {
-		mail.search({ ...$state.snapshot(mail.filter), text: a.email, scope: "from" }, true);
+		mail.runQuery(`from:${quoteValue(a.email)} in:all`);
 	}
 
-	async function unsubscribeNow() {
-		if (!unsubscribe) return;
-		if (/^mailto:/i.test(unsubscribe)) void compose.mailto(unsubscribe);
-		else void openExternal(unsubscribe);
+	function warningText(w: TrustWarning): string {
+		switch (w.kind) {
+			case "notAuthenticated":
+				return t("trust.warn.notAuthenticated");
+			case "displayNameAddress":
+				return t("trust.warn.displayName", { shown: w.shown, actual: w.actual });
+			case "lookalike":
+				return t("trust.warn.lookalike", { domain: w.domain, imitates: w.imitates });
+		}
+	}
+
+	function shortDate(ms: number) {
+		return new Date(ms).toLocaleDateString(i18n.dateLocale, { day: "numeric", month: "long", year: "numeric" });
 	}
 </script>
 
@@ -206,6 +239,24 @@
 				<DropdownMenuItem onclick={() => ref && compose.open("forwardAttachment", ref)}>{t("action.forwardAttachment")}</DropdownMenuItem>
 			</DropdownMenu>
 			<span class="lm-spacer"></span>
+			{#if ai.enabled}
+				<DropdownMenu align="end">
+					{#snippet triggerChild(props)}
+						<button {...props} type="button" class="lm-reader__more" aria-label={t("ai.menu")} title={t("ai.menu")}><Sparkles size={16} /></button>
+					{/snippet}
+					<DropdownMenuItem onclick={() => summary?.start(false)}>{t("ai.summarize")}</DropdownMenuItem>
+					{#if thread.length > 1}
+						<DropdownMenuItem onclick={() => summary?.start(true)}>{t("ai.summarizeThread")}</DropdownMenuItem>
+					{/if}
+					<DropdownMenuItem onclick={() => ref && draftReplyTo(ref)}>{t("ai.draftReply")}</DropdownMenuItem>
+				</DropdownMenu>
+			{/if}
+			<Tooltip content={`${t("labels.apply")} (L)`}><IconButton variant="text" size="sm" aria-label={t("labels.apply")} onclick={() => window.dispatchEvent(new CustomEvent("lm:labels"))}><Tag size={16} /></IconButton></Tooltip>
+			{#if inFolder?.role === "snoozed"}
+				<Tooltip content={t("snooze.unsnooze")}><IconButton variant="text" size="sm" aria-label={t("snooze.unsnooze")} onclick={() => mail.unsnooze()}><AlarmClockOff size={16} /></IconButton></Tooltip>
+			{:else}
+				<Tooltip content={`${t("snooze.menu")} (B)`}><IconButton variant="text" size="sm" aria-label={t("snooze.menu")} onclick={() => window.dispatchEvent(new CustomEvent("lm:snooze"))}><AlarmClock size={16} /></IconButton></Tooltip>
+			{/if}
 			<Tooltip content={`${t("action.archive")} (E)`}><IconButton variant="text" size="sm" aria-label={t("action.archive")} onclick={() => mail.archive()}><Archive size={16} /></IconButton></Tooltip>
 			{#if inFolder?.role === "junk"}
 				<Tooltip content={t("action.notJunk")}><IconButton variant="text" size="sm" aria-label={t("action.notJunk")} onclick={() => mail.junk(false)}><MailCheck size={16} /></IconButton></Tooltip>
@@ -217,22 +268,26 @@
 				{#snippet triggerChild(props)}
 					<button {...props} type="button" class="lm-reader__more" aria-label={t("action.more")} title={t("action.more")}><Ellipsis size={17} /></button>
 				{/snippet}
-				<DropdownMenuItem onclick={() => mail.setFlags([keyOf(m.folder, m.uid)], { seen: !m.flags.seen })}>
+				<DropdownMenuItem onclick={() => mail.setFlags([keyOfMessage(m)], { seen: !m.flags.seen })}>
 					{#snippet icon()}{#if m.flags.seen}<Mail size={14} />{:else}<MailOpen size={14} />{/if}{/snippet}
 					{m.flags.seen ? t("action.markUnread") : t("action.markRead")}
 				</DropdownMenuItem>
-				<DropdownMenuItem onclick={() => mail.setFlags([keyOf(m.folder, m.uid)], { flagged: !m.flags.flagged })}>
+				<DropdownMenuItem onclick={() => mail.setFlags([keyOfMessage(m)], { flagged: !m.flags.flagged })}>
 					{#snippet icon()}<Flag size={14} />{/snippet}
 					{m.flags.flagged ? t("action.unflag") : t("action.flag")}
 				</DropdownMenuItem>
 				<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:move"))}>{t("action.moveTo")}</DropdownMenuItem>
 				<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:move", { detail: { copy: true } }))}>{t("action.copyTo")}</DropdownMenuItem>
+				<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:remind"))}>
+					{#snippet icon()}<AlarmClockCheck size={14} />{/snippet}
+					{t("followup.remind")}
+				</DropdownMenuItem>
 				<DropdownMenuSeparator />
 				<DropdownMenuItem onclick={() => ref && compose.open("editAsNew", ref)}>{t("action.editAsNew")}</DropdownMenuItem>
 				<DropdownMenuItem onclick={() => printMessage(m)}>{t("action.print")}</DropdownMenuItem>
-				<DropdownMenuItem onclick={() => ref && saveMessage(ref.folder, ref.uid)}>{t("action.downloadEml")}</DropdownMenuItem>
+				<DropdownMenuItem onclick={() => ref && saveMessage(ref.folder, ref.uid, ref.account)}>{t("action.downloadEml")}</DropdownMenuItem>
 				<DropdownMenuItem onclick={() => (showHeaders = !showHeaders)}>{showHeaders ? t("action.hideHeaders") : t("action.showHeaders")}</DropdownMenuItem>
-				<DropdownMenuItem onclick={viewSource}>{t("action.viewSource")}</DropdownMenuItem>
+				<DropdownMenuItem onclick={() => mail.viewSource()}>{t("action.viewSource")}</DropdownMenuItem>
 				<DropdownMenuSeparator />
 				<DropdownMenuItem variant="destructive" onclick={() => mail.remove(undefined, true)}>{t("action.deleteForever")}</DropdownMenuItem>
 			</DropdownMenu>
@@ -242,10 +297,16 @@
 			<header class="lm-reader__head">
 				<div class="lm-reader__subject">
 					<h1>{m.subject || t("message.noSubject")}</h1>
-					<button type="button" class="lm-reader__flag" class:lm-reader__flag--on={m.flags.flagged} aria-label={m.flags.flagged ? t("action.unflag") : t("action.flag")} onclick={() => mail.setFlags([keyOf(m.folder, m.uid)], { flagged: !m.flags.flagged })}>
+					<button type="button" class="lm-reader__flag" class:lm-reader__flag--on={m.flags.flagged} aria-label={m.flags.flagged ? t("action.unflag") : t("action.flag")} onclick={() => mail.setFlags([keyOfMessage(m)], { flagged: !m.flags.flagged })}>
 						<Flag size={17} />
 					</button>
 				</div>
+				{#if labels.of(m.flags.keywords).length || openRow?.snooze}
+					<div class="lm-reader__marks">
+						<LabelChips keywords={m.flags.keywords} />
+						{#if openRow}<SnoozeHint message={openRow} long />{/if}
+					</div>
+				{/if}
 				<div class="lm-reader__sender">
 					<Avatar size="md" fallback={initials(m.from[0])} alt="" decorative />
 					<div class="lm-reader__who">
@@ -254,11 +315,14 @@
 								{@render addressMenu(a)}
 								<span class="lm-hint lm-ellipsis">&lt;{a.email}&gt;</span>
 							{/each}
+							{#if m.trust.auth}<TrustBadge auth={m.trust.auth} />{/if}
+							{#if m.pgp}<PgpBadge info={m.pgp} />{/if}
 						</div>
 						<button type="button" class="lm-reader__to lm-ellipsis" onclick={() => (details = !details)} aria-expanded={details}>
 							{t("message.toLine", { to: people([...m.to, ...m.cc]) || t("list.noRecipients") })} ▾
 						</button>
 					</div>
+					{#if accountChip}<span class="lm-label" data-color={accountChip.color} title={accountChip.title} data-testid="reader-account">{accountChip.text}</span>{/if}
 					<span class="lm-reader__date" title={fullDate(m.date)}>{listDate(m.date)}</span>
 				</div>
 				{#if details}
@@ -279,10 +343,37 @@
 				{/if}
 			</header>
 
+			{#each m.trust.warnings as w, i (i)}
+				<div class="lm-banner lm-banner--danger" role="alert">
+					<ShieldAlert size={16} aria-hidden="true" />
+					<span>{warningText(w)}</span>
+				</div>
+			{/each}
+			{#if m.trust.linkMismatches}
+				<div class="lm-banner lm-banner--warn" role="note">
+					<Link2Off size={16} aria-hidden="true" />
+					<span>{t("trust.links", { n: m.trust.linkMismatches })}</span>
+				</div>
+			{/if}
+			{#if m.trust.replyToDomain}
+				<div class="lm-banner lm-banner--quiet" role="note">
+					<Undo2 size={16} aria-hidden="true" />
+					<span>{t("trust.replyTo", { domain: m.trust.replyToDomain })}</span>
+				</div>
+			{/if}
+			{#if m.trust.trackers && !(m.remoteContent && !mail.allowRemote)}
+				<div class="lm-banner lm-banner--quiet" role="note">
+					<EyeOff size={16} aria-hidden="true" />
+					<span>{t("trust.trackersAlways", { n: m.trust.trackers })}</span>
+				</div>
+			{/if}
 			{#if m.remoteContent && !mail.allowRemote}
 				<div class="lm-banner">
 					<Image size={16} />
 					<span>{t("message.remoteBlocked")}</span>
+					{#if m.trust.trackers}
+						<Badge tone="neutral" subtle size="sm">{t("trust.trackers", { n: m.trust.trackers })}</Badge>
+					{/if}
 					<span class="lm-spacer"></span>
 					<Button variant="outlined" size="sm" onclick={() => mail.showImages()}>{t("message.showImages")}</Button>
 					{#if m.from[0]}
@@ -301,11 +392,22 @@
 			{/if}
 			{#if unsubscribe}
 				<div class="lm-banner lm-banner--quiet">
-					<span>{t("message.listMail")}</span>
-					<span class="lm-spacer"></span>
-					<Button variant="ghost" size="sm" onclick={unsubscribeNow}>{t("message.unsubscribe")}</Button>
+					{#if unsubscribe.unsubscribedAt}
+						<BellOff size={16} aria-hidden="true" />
+						<span>{t("unsubscribe.unsubscribed", { date: shortDate(unsubscribe.unsubscribedAt) })}</span>
+						<span class="lm-spacer"></span>
+						<Button variant="ghost" size="sm" onclick={() => (unsubscribeOpen = true)}>{t("unsubscribe.again")}</Button>
+					{:else}
+						<span>{t("message.listMail")}</span>
+						<span class="lm-spacer"></span>
+						<Button variant="ghost" size="sm" onclick={() => (unsubscribeOpen = true)}>{t("message.unsubscribe")}</Button>
+					{/if}
 				</div>
 			{/if}
+			{#if m.pgp}<PgpNotice message={m} />{/if}
+			{#each m.invites ?? [] as inv, i (`${m.folder}:${m.uid}:${i}`)}
+				<InviteCard message={m} invite={inv} />
+			{/each}
 
 			{#if showHeaders}
 				<table class="lm-headers">
@@ -317,6 +419,8 @@
 				</table>
 			{/if}
 
+			<AiSummary bind:this={summary} target={ref} />
+
 			{#if thread.length > 1}
 				<section class="lm-thread" aria-label={t("thread.title")}>
 					<button type="button" class="lm-thread__toggle" aria-expanded={threadOpen} onclick={() => (threadOpen = !threadOpen)}>
@@ -326,7 +430,7 @@
 					</button>
 					{#if threadOpen}
 						<ol class="lm-thread__list">
-							{#each thread as s (keyOf(s.folder, s.uid))}
+							{#each thread as s (keyOfMessage(s))}
 								{@const current = s.folder === m.folder && s.uid === m.uid}
 								<li>
 									<button type="button" class="lm-thread__item" class:lm-thread__item--current={current} class:lm-thread__item--unread={!s.flags.seen} aria-current={current ? "true" : undefined} onclick={() => openFromThread(s)}>
@@ -345,7 +449,7 @@
 				{#key `${m.folder}:${m.uid}:${mail.allowRemote}`}
 					<MessageFrame html={m.html} remote={mail.allowRemote} title={m.subject || t("message.noSubject")} dark={colorScheme.isDark} />
 				{/key}
-			{:else}
+			{:else if !(m.pgp?.encrypted && m.pgp.decryption !== "decrypted")}
 				<p class="lm-hint lm-reader__nobody">{t("message.noBody")}</p>
 			{/if}
 
@@ -374,11 +478,16 @@
 									<span class="lm-file__name lm-ellipsis" title={a.filename}>{a.filename}</span>
 									<span class="lm-hint">{size(a.size)}</span>
 								</div>
+								{#if isKeyFile(a)}
+									<Tooltip content={t("pgp.importKey")}>
+										<IconButton variant="text" size="sm" aria-label={t("pgp.importKey")} onclick={() => pgp.importAttachment(m, a)}><KeyRound size={15} /></IconButton>
+									</Tooltip>
+								{/if}
 								<Tooltip content={isDesktop ? t("attachment.open") : t("attachment.preview")}>
-									<IconButton variant="text" size="sm" aria-label={t("attachment.open")} onclick={() => openAttachment(m.folder, m.uid, a.part)}><ExternalLink size={15} /></IconButton>
+									<IconButton variant="text" size="sm" aria-label={t("attachment.open")} onclick={() => openAttachment(m.folder, m.uid, a.part, m.account)}><ExternalLink size={15} /></IconButton>
 								</Tooltip>
 								<Tooltip content={t("attachment.download")}>
-									<IconButton variant="text" size="sm" aria-label={t("attachment.download")} onclick={() => saveAttachment(m.folder, m.uid, a.part)}><Download size={15} /></IconButton>
+									<IconButton variant="text" size="sm" aria-label={t("attachment.download")} onclick={() => saveAttachment(m.folder, m.uid, a.part, m.account)}><Download size={15} /></IconButton>
 								</Tooltip>
 							</li>
 						{/each}
@@ -393,8 +502,12 @@
 	<Lightbox open items={lightboxItems} index={lightbox} onclose={() => (lightbox = -1)} />
 {/if}
 
-<Dialog open={source !== null} title={t("action.viewSource")} size="xl" onOpenChange={(o) => !o && (source = null)}>
-	<pre class="lm-source">{source}</pre>
+{#if m?.unsubscribeInfo}
+	<UnsubscribeDialog message={m} bind:open={unsubscribeOpen} />
+{/if}
+
+<Dialog open={mail.source !== null} title={t("action.viewSource")} size="xl" onOpenChange={(o) => !o && (mail.source = null)}>
+	<pre class="lm-source">{mail.source}</pre>
 </Dialog>
 
 <style>
@@ -443,6 +556,13 @@
 		display: flex;
 		align-items: flex-start;
 		gap: var(--ca-space-3-5);
+	}
+	.lm-reader__marks {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--ca-space-2-5);
+		margin-top: var(--ca-space-2);
 	}
 	.lm-reader__subject h1 {
 		flex: 1;
@@ -542,6 +662,17 @@
 	}
 	.lm-banner--quiet {
 		border-left-color: var(--ca-outline-default);
+	}
+	.lm-banner--danger {
+		border-color: var(--lm-danger);
+		border-left-color: var(--lm-danger);
+		color: var(--ca-text-primary);
+	}
+	.lm-banner--danger :global(svg) {
+		color: var(--lm-danger);
+	}
+	.lm-banner--warn {
+		border-left-color: var(--lm-flag);
 	}
 	.lm-headers {
 		margin: 0 var(--ca-space-7) var(--ca-space-4);

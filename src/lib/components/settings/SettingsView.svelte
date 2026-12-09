@@ -1,34 +1,29 @@
 <script lang="ts">
 	import { Button, FormSection, SegmentedControl, Select, SettingItem, Switch, toast } from "@codeatlasdev/ui";
-	import { BookOpen, Filter, Folder, Info, PenLine, Plane, Settings, UserRound, Users } from "@lucide/svelte";
 	import { desktop, isDesktop, isMobile } from "../../api";
 	import { app } from "../../state/app.svelte";
+	import { mail } from "../../state/mail.svelte";
+	import { SETTINGS_ICONS, settingsSectionLabel, settingsSections } from "../../navigation";
 	import { updates } from "../../state/updates.svelte";
+	import { UNDO_SEND_CHOICES } from "../../state/outbox.svelte";
 	import { errorText, t } from "../../i18n/index.svelte";
 	import { requestNotificationPermission } from "../../notify";
+	import { push } from "../../state/push.svelte";
 	import type { DesktopSettings, Settings as S } from "../../types";
 	import IdentitiesSettings from "./IdentitiesSettings.svelte";
 	import FoldersSettings from "./FoldersSettings.svelte";
 	import FiltersSettings from "./FiltersSettings.svelte";
 	import VacationSettings from "./VacationSettings.svelte";
 	import AccountsSettings from "./AccountsSettings.svelte";
+	import ScreenerSettings from "./ScreenerSettings.svelte";
+	import AiSettings from "./AiSettings.svelte";
+	import CacheSettings from "./CacheSettings.svelte";
+	import DavSettings from "./DavSettings.svelte";
+	import PgpSettings from "./PgpSettings.svelte";
 
-	type Section = "general" | "reading" | "composing" | "identities" | "folders" | "filters" | "vacation" | "accounts" | "about";
-	let section = $state<Section>("general");
-
-	const sections = $derived(
-		[
-			{ id: "general", label: t("settings.general"), icon: Settings },
-			{ id: "reading", label: t("settings.reading"), icon: BookOpen },
-			{ id: "composing", label: t("settings.composing"), icon: PenLine },
-			{ id: "identities", label: t("settings.identities"), icon: UserRound },
-			{ id: "folders", label: t("settings.folders"), icon: Folder },
-			app.account?.filters && { id: "filters", label: t("settings.filters"), icon: Filter },
-			app.account?.filters && { id: "vacation", label: t("settings.vacation"), icon: Plane },
-			isDesktop && { id: "accounts", label: t("settings.accounts"), icon: Users },
-			{ id: "about", label: t("settings.about"), icon: Info },
-		].filter(Boolean) as { id: Section; label: string; icon: typeof Settings }[],
-	);
+	const sections = $derived(settingsSections().map((id) => ({ id, label: settingsSectionLabel(id), icon: SETTINGS_ICONS[id] })));
+	// The section a command chose may not exist for this account (no filters).
+	const section = $derived(sections.some((x) => x.id === app.settingsSection) ? app.settingsSection : "general");
 
 	const s = $derived(app.settings);
 
@@ -42,6 +37,31 @@
 			return;
 		}
 		set("notifications", on);
+	}
+
+	// Notifications with the tab closed (Web Push): the webmail only, when
+	// the server has them on.
+	const pushShown = $derived(push.blocker !== "desktop" && push.blocker !== "server");
+	const pushUsable = $derived(!push.blocker && push.permission !== "denied");
+	const pushHint = $derived(
+		push.blocker === "insecure"
+			? t("push.blocked.insecure")
+			: push.blocker === "browser"
+				? t("push.blocked.browser")
+				: push.permission === "denied"
+					? t("push.blocked.permission")
+					: t("push.closed.hint"),
+	);
+	// The switch follows the browser's subscription, also when turning it on
+	// failed (permission refused) or a command changed it.
+	let pushChecked = $state(push.enabled);
+	$effect(() => {
+		pushChecked = push.enabled;
+	});
+
+	async function togglePush(on: boolean) {
+		await push.toggle(on);
+		pushChecked = push.enabled;
 	}
 
 	// Tray and start with the system belong to the app, not to the account.
@@ -68,7 +88,7 @@
 	<nav class="lm-settings__nav" aria-label={t("nav.settings")}>
 		<div class="lm-bar"><span class="lm-bar__title">{t("nav.settings")}</span></div>
 		{#each sections as item (item.id)}
-			<button type="button" class:active={section === item.id} aria-current={section === item.id ? "page" : undefined} onclick={() => (section = item.id)}>
+			<button type="button" class:active={section === item.id} aria-current={section === item.id ? "page" : undefined} onclick={() => (app.settingsSection = item.id)}>
 				<item.icon size={16} />
 				{item.label}
 			</button>
@@ -97,6 +117,14 @@
 					<SettingItem label={t("settings.notifications.new")} description={t("settings.notifications.hint")}>
 						<Switch checked={s.notifications} aria-label={t("settings.notifications.new")} onchange={toggleNotifications} />
 					</SettingItem>
+					{#if pushShown}
+						<SettingItem label={t("push.closed")} description={pushHint}>
+							<Switch bind:checked={pushChecked} disabled={!pushUsable || push.busy} aria-label={t("push.closed")} onchange={togglePush} />
+						</SettingItem>
+						<SettingItem label={t("push.preview")} description={t("push.preview.hint")}>
+							<Switch checked={s.pushPreview} disabled={!pushUsable} aria-label={t("push.preview")} onchange={(v) => set("pushPreview", v)} />
+						</SettingItem>
+					{/if}
 				</FormSection>
 				{#if system}
 					<FormSection title={t("settings.system")} layout="list">
@@ -108,6 +136,7 @@
 						</SettingItem>
 					</FormSection>
 				{/if}
+				<CacheSettings />
 			{:else if section === "reading"}
 				<h2>{t("settings.reading")}</h2>
 				<FormSection title={t("settings.reading.messages")} layout="list">
@@ -131,6 +160,9 @@
 					<SettingItem label={t("settings.pageSize")}>
 						<Select size="sm" value={String(s.pageSize)} options={opts([["50", "50"], ["100", "100"], ["200", "200"], ["500", "500"]])} onchange={(v) => set("pageSize", Number(v))} />
 					</SettingItem>
+					<SettingItem label={t("conversations.group")} description={t("conversations.groupHint")}>
+						<Switch checked={s.groupConversations} aria-label={t("conversations.group")} onchange={(v) => mail.setGrouping(v)} />
+					</SettingItem>
 				</FormSection>
 				{#if s.trustedSenders.length}
 					<FormSection title={t("settings.trusted")} description={t("settings.trusted.hint")} layout="list">
@@ -141,6 +173,7 @@
 						{/each}
 					</FormSection>
 				{/if}
+				<ScreenerSettings />
 			{:else if section === "composing"}
 				<h2>{t("settings.composing")}</h2>
 				<FormSection title={t("settings.composing.messages")} layout="list">
@@ -153,12 +186,22 @@
 					<SettingItem label={t("settings.saveSent")} description={t("settings.saveSent.hint")}>
 						<Switch checked={s.saveSent} aria-label={t("settings.saveSent")} onchange={(v) => set("saveSent", v)} />
 					</SettingItem>
+					<SettingItem label={t("settings.undoSend")} description={t("settings.undoSend.hint")}>
+						<Select
+							size="sm"
+							value={String(s.undoSendSeconds)}
+							options={UNDO_SEND_CHOICES.map((n) => ({ value: String(n), label: n === 0 ? t("settings.undoSend.off") : t("settings.undoSend.seconds", { n }) }))}
+							onchange={(v) => set("undoSendSeconds", Number(v))}
+						/>
+					</SettingItem>
 					<SettingItem label={t("settings.autosave")}>
 						<Select size="sm" value={String(s.autosaveSeconds)} options={opts([["30", t("settings.autosave.every", { n: 30 })], ["60", t("settings.autosave.every", { n: 60 })], ["300", t("settings.autosave.every", { n: 300 })], ["0", t("settings.autosave.off")]])} onchange={(v) => set("autosaveSeconds", Number(v))} />
 					</SettingItem>
 				</FormSection>
 			{:else if section === "identities"}
 				<IdentitiesSettings />
+			{:else if section === "openpgp"}
+				<PgpSettings />
 			{:else if section === "folders"}
 				<FoldersSettings />
 			{:else if section === "filters"}
@@ -167,6 +210,10 @@
 				<VacationSettings />
 			{:else if section === "accounts"}
 				<AccountsSettings />
+			{:else if section === "ai"}
+				<AiSettings />
+			{:else if section === "calendars"}
+				<DavSettings />
 			{:else}
 				<h2>{t("settings.about")}</h2>
 				<div class="lm-about">

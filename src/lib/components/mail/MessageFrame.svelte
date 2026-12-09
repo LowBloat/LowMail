@@ -6,7 +6,9 @@
 	 */
 	import { openExternal } from "../../api";
 	import { frameTheme } from "../../frame-theme";
+	import { t } from "../../i18n/index.svelte";
 	import { compose } from "../../state/compose.svelte";
+	import { confirm } from "../../state/dialogs.svelte";
 
 	let { html, remote = false, title, dark = false }: { html: string; remote?: boolean; title: string; dark?: boolean } = $props();
 
@@ -30,6 +32,7 @@ body{margin:0;padding:${padY} ${padX};font:${theme.font}/1.55 ${theme.family};ov
 img{max-width:100%;height:auto}
 pre{white-space:pre-wrap}
 a{color:${theme.link}}
+a[data-lm-link-host]{text-decoration:underline wavy}
 blockquote[type=cite]{margin:0 0 0 .8ex;padding-left:1ex;border-left:${theme.stroke} solid ${theme.quote}}
 .lm-plain{white-space:pre-wrap}
 .lm-plain blockquote[type=cite]{color:${theme.muted}}
@@ -50,9 +53,12 @@ blockquote[type=cite]{margin:0 0 0 .8ex;padding-left:1ex;border-left:${theme.str
 		observer = new ResizeObserver(() => fit());
 		observer.observe(d.documentElement);
 		for (const img of Array.from(d.images)) img.addEventListener("load", fit, { once: true });
-		// Show where links go (phishing links hide behind other text).
+		// Show where links really go (phishing links hide behind other text).
+		// The mail's own titles could show another address, so they give way,
+		// on the link and on anything inside it.
 		for (const a of Array.from(d.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
-			if (!a.title) a.title = a.getAttribute("href") ?? "";
+			a.title = a.getAttribute("href") ?? "";
+			for (const inner of Array.from(a.querySelectorAll("[title]"))) inner.removeAttribute("title");
 		}
 		// Middle clicks would open links inside the app.
 		d.addEventListener("auxclick", (e) => {
@@ -68,9 +74,36 @@ blockquote[type=cite]{margin:0 0 0 .8ex;padding-left:1ex;border-left:${theme.str
 			} else if (/^mailto:/i.test(href)) {
 				void compose.mailto(href);
 			} else if (/^(https?|tel|sms):/i.test(href)) {
-				void openExternal(href);
+				void openLink(href, a.getAttribute("data-lm-link-host"));
 			}
 		});
+	}
+
+	/** The host a link opens, as the browser reads it (punycode shown as is). */
+	function hostOf(href: string): string {
+		try {
+			return new URL(href).hostname;
+		} catch {
+			return href;
+		}
+	}
+
+	/**
+	 * Opens a link outside the app. The engine marks links whose text shows
+	 * another site (`data-lm-link-host`); those ask first, naming both hosts.
+	 */
+	async function openLink(href: string, shownHost: string | null) {
+		if (shownHost) {
+			const ok = await confirm({
+				title: t("trust.link.title"),
+				description: t("trust.link.text", { shown: shownHost, actual: hostOf(href) }),
+				confirmLabel: t("trust.link.open"),
+				cancelLabel: t("action.cancel"),
+				destructive: true,
+			});
+			if (!ok) return;
+		}
+		void openExternal(href);
 	}
 
 	$effect(() => () => observer?.disconnect());

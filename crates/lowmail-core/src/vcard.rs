@@ -79,6 +79,135 @@ pub fn export(contacts: &[Contact]) -> String {
     out
 }
 
+/// The fields CardDAV sync compares, in one string: two versions of a
+/// contact are the same card when these are equal.
+pub fn sync_fields(c: &Contact) -> String {
+    let emails: Vec<String> = c.emails.iter().map(|e| e.trim().to_lowercase()).collect();
+    let phones: Vec<&str> = c.phones.iter().map(|p| p.trim()).collect();
+    serde_json::json!([
+        c.name.trim(),
+        emails,
+        phones,
+        c.organization.trim(),
+        c.job_title.trim(),
+        c.notes.trim_end(),
+        c.birthday.as_deref().unwrap_or("").trim(),
+        c.groups,
+    ])
+    .to_string()
+}
+
+/// The card to write for `c`: the server's card `raw` with the contact's
+/// fields put in (lines whose value did not change stay as the server wrote
+/// them, with their parameters; properties LowMail does not show, like
+/// photos and addresses, stay too), or a new vCard 3.0 with `uid`.
+pub fn write_card(raw: Option<&str>, uid: &str, c: &Contact) -> String {
+    let old = raw.and_then(|r| import(r).into_iter().next()).unwrap_or_default();
+    let lines: Vec<String> = match raw {
+        Some(r) => {
+            let all = unfold(r);
+            let start = all.iter().position(|l| l.trim().eq_ignore_ascii_case("BEGIN:VCARD"));
+            let end = all.iter().position(|l| l.trim().eq_ignore_ascii_case("END:VCARD"));
+            match (start, end) {
+                (Some(s), Some(e)) if e > s => all[s + 1..e].to_vec(),
+                _ => Vec::new(),
+            }
+        }
+        None => Vec::new(),
+    };
+    let version4 = lines.iter().any(|l| l.trim().eq_ignore_ascii_case("VERSION:4.0"));
+    let name = if c.name.is_empty() { c.emails.first().cloned().unwrap_or_default() } else { c.name.clone() };
+    let same_name = !old.name.is_empty() && old.name == name;
+    let mut kept: Vec<String> = Vec::new();
+    let mut kept_emails: Vec<String> = Vec::new();
+    let mut kept_phones: Vec<String> = Vec::new();
+    for line in &lines {
+        let Some((prop, value)) = property(line) else { continue };
+        let keep = match prop.as_str() {
+            "FN" | "N" => same_name,
+            "EMAIL" => {
+                let e = unescape(value.trim()).trim().to_string();
+                let wanted =
+                    c.emails.iter().any(|x| x.trim().eq_ignore_ascii_case(&e)) && !kept_emails.iter().any(|x| x.eq_ignore_ascii_case(&e));
+                if wanted {
+                    kept_emails.push(e);
+                }
+                wanted
+            }
+            "TEL" => {
+                let p = unescape(value.trim().trim_start_matches("tel:")).trim().to_string();
+                let wanted = c.phones.iter().any(|x| x.trim() == p) && !kept_phones.contains(&p);
+                if wanted {
+                    kept_phones.push(p);
+                }
+                wanted
+            }
+            "ORG" => old.organization == c.organization,
+            "TITLE" => old.job_title == c.job_title,
+            "BDAY" => old.birthday == c.birthday,
+            "NOTE" => old.notes == c.notes,
+            "CATEGORIES" => old.groups == c.groups,
+            // Rewritten below, or left out (the server sets its own).
+            "REV" | "BEGIN" | "END" => false,
+            _ => true,
+        };
+        if keep {
+            kept.push(line.clone());
+        }
+    }
+    let present = |p: &str| kept.iter().any(|l| property(l).is_some_and(|(n, _)| n == p));
+    let mut out = String::from("BEGIN:VCARD\r\n");
+    if !present("VERSION") {
+        out.push_str("VERSION:3.0\r\n");
+    }
+    for line in &kept {
+        out.push_str(&fold(line));
+    }
+    if !present("UID") {
+        out.push_str(&fold(&format!("UID:{}", escape(uid))));
+    }
+    if !present("FN") {
+        out.push_str(&fold(&format!("FN:{}", escape(&name))));
+    }
+    if !present("N") {
+        let mut parts = name.rsplitn(2, ' ');
+        let last = parts.next().unwrap_or("");
+        let first = parts.next().unwrap_or("");
+        out.push_str(&fold(&format!("N:{};{};;;", escape(last), escape(first))));
+    }
+    for e in c.emails.iter().map(|e| e.trim()).filter(|e| !e.is_empty()) {
+        if !kept_emails.iter().any(|k| k.eq_ignore_ascii_case(e)) {
+            let line = if version4 { format!("EMAIL:{}", escape(e)) } else { format!("EMAIL;TYPE=INTERNET:{}", escape(e)) };
+            out.push_str(&fold(&line));
+        }
+    }
+    for p in c.phones.iter().map(|p| p.trim()).filter(|p| !p.is_empty()) {
+        if !kept_phones.iter().any(|k| k == p) {
+            let line = if version4 { format!("TEL;VALUE=text:{}", escape(p)) } else { format!("TEL:{}", escape(p)) };
+            out.push_str(&fold(&line));
+        }
+    }
+    if !present("ORG") && !c.organization.is_empty() {
+        out.push_str(&fold(&format!("ORG:{}", escape(&c.organization))));
+    }
+    if !present("TITLE") && !c.job_title.is_empty() {
+        out.push_str(&fold(&format!("TITLE:{}", escape(&c.job_title))));
+    }
+    if !present("BDAY")
+        && let Some(b) = c.birthday.as_ref().map(|b| b.trim()).filter(|b| !b.is_empty() && !b.contains(['\r', '\n']))
+    {
+        out.push_str(&fold(&format!("BDAY:{b}")));
+    }
+    if !present("NOTE") && !c.notes.is_empty() {
+        out.push_str(&fold(&format!("NOTE:{}", escape(&c.notes))));
+    }
+    if !present("CATEGORIES") && !c.groups.is_empty() {
+        out.push_str(&fold(&format!("CATEGORIES:{}", c.groups.iter().map(|g| escape(g)).collect::<Vec<_>>().join(","))));
+    }
+    out.push_str("END:VCARD\r\n");
+    out
+}
+
 /// Splits on `sep` unless escaped with a backslash.
 fn split_unescaped(s: &str, sep: char) -> Vec<String> {
     let mut out = vec![String::new()];
@@ -119,9 +248,10 @@ fn decode_qp(value: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-pub fn import(text: &str) -> Vec<Contact> {
-    // Unfold: a line starting with a space or tab continues the previous one
-    // (and vCard 2.1 quoted-printable soft breaks end with '=').
+/// Content lines with folding undone: a line starting with a space or tab
+/// continues the previous one (and vCard 2.1 quoted-printable soft breaks
+/// end with '=').
+fn unfold(text: &str) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for raw in text.replace("\r\n", "\n").split('\n') {
         if (raw.starts_with(' ') || raw.starts_with('\t')) && !lines.is_empty() {
@@ -134,15 +264,26 @@ pub fn import(text: &str) -> Vec<Contact> {
             lines.push(raw.to_string());
         }
     }
+    lines
+}
+
+/// A content line's property name (without its `item1.` group) and value
+/// (quoted-printable decoded, still escaped).
+fn property(line: &str) -> Option<(String, String)> {
+    let (head, value) = line.split_once(':')?;
+    let mut params = head.split(';');
+    let name = params.next().unwrap_or("").to_ascii_uppercase();
+    let name = name.rsplit('.').next().unwrap_or(&name).to_string(); // item1.EMAIL
+    let quoted_printable = params.any(|p| p.to_ascii_uppercase().contains("QUOTED-PRINTABLE"));
+    let value = if quoted_printable { decode_qp(value) } else { value.to_string() };
+    Some((name, value))
+}
+
+pub fn import(text: &str) -> Vec<Contact> {
     let mut out = Vec::new();
     let mut current: Option<Contact> = None;
-    for line in lines {
-        let Some((head, value)) = line.split_once(':') else { continue };
-        let mut params = head.split(';');
-        let name = params.next().unwrap_or("").to_ascii_uppercase();
-        let name = name.rsplit('.').next().unwrap_or(&name).to_string(); // item1.EMAIL
-        let params: Vec<String> = params.map(|p| p.to_ascii_uppercase()).collect();
-        let value = if params.iter().any(|p| p.contains("QUOTED-PRINTABLE")) { decode_qp(value) } else { value.to_string() };
+    for line in unfold(text) {
+        let Some((name, value)) = property(&line) else { continue };
         match name.as_str() {
             "BEGIN" if value.eq_ignore_ascii_case("VCARD") => current = Some(Contact::default()),
             "END" if value.eq_ignore_ascii_case("VCARD") => {
@@ -339,6 +480,32 @@ mod tests {
         let text = "BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Concei=C3=A7=C3=A3o;Jo=C3=A3o;;;\r\nEMAIL;INTERNET:joao@example.com\r\nEND:VCARD\r\n";
         let c = import(text);
         assert_eq!(c[0].name, "João Conceição");
+    }
+
+    #[test]
+    fn cards_keep_what_the_contact_does_not_hold() {
+        let raw = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:srv-1\r\nFN:Ana Souza\r\nN:Souza;Ana;;;\r\nEMAIL;TYPE=WORK:ana@example.com\r\nTEL;TYPE=CELL:+55 11 9999\r\nADR;TYPE=HOME:;;Rua A\\, 1;São Paulo;;;BR\r\nPHOTO;VALUE=uri:https://example.com/a.jpg\r\nREV:2020-01-01T00:00:00Z\r\nEND:VCARD\r\n";
+        let mut c = import(raw).remove(0);
+        // Unchanged: the same lines come back.
+        let same = write_card(Some(raw), "ignored", &c);
+        assert!(same.contains("EMAIL;TYPE=WORK:ana@example.com") && same.contains("TEL;TYPE=CELL:+55 11 9999"));
+        assert!(same.contains("ADR;TYPE=HOME:;;Rua A\\, 1;São Paulo;;;BR") && same.contains("UID:srv-1") && !same.contains("ignored"));
+        assert!(!same.contains("REV:"));
+        assert_eq!(sync_fields(&import(&same)[0]), sync_fields(&c));
+        // Changed: new values in, removed ones out, the rest kept.
+        c.name = "Ana S. Souza".into();
+        c.emails = vec!["ana@example.com".into(), "ana@new.example".into()];
+        c.phones.clear();
+        c.groups = vec!["Clientes".into()];
+        let changed = write_card(Some(raw), "ignored", &c);
+        let back = import(&changed).remove(0);
+        assert_eq!(back.name, "Ana S. Souza");
+        assert_eq!(back.emails, vec!["ana@example.com", "ana@new.example"]);
+        assert!(back.phones.is_empty() && back.groups == vec!["Clientes"]);
+        assert!(changed.contains("PHOTO;VALUE=uri:https://example.com/a.jpg") && !changed.contains("N:Souza;Ana;;;"));
+        // New cards get the contact's id.
+        let fresh = write_card(None, "id-1", &back);
+        assert!(fresh.starts_with("BEGIN:VCARD\r\nVERSION:3.0\r\n") && fresh.contains("UID:id-1"));
     }
 
     #[test]

@@ -4,6 +4,8 @@ pub mod app;
 pub mod assets;
 pub mod check;
 pub mod config;
+pub mod oauth;
+pub mod push;
 pub mod sessions;
 
 use std::net::SocketAddr;
@@ -15,13 +17,51 @@ use lowmail_core::store::Store;
 
 use crate::app::AppState;
 use crate::config::Config;
-use crate::sessions::{LoginLimiter, Sessions};
 
 /// The router and its state for `config`, without listening.
 pub fn build(config: Config) -> anyhow::Result<(axum::Router, Arc<AppState>)> {
-    let store = Arc::new(Store::open(&config.data_dir.join("lowmail.db")).context("opening the database")?);
-    let state = Arc::new(AppState { config, store, sessions: Sessions::default(), limiter: LoginLimiter::default() });
+    build_with(config, oauth::WebOAuth::from_env()?)
+}
+
+/// `build` with the OAuth providers given rather than read from the
+/// environment.
+pub fn build_with(config: Config, oauth: Option<oauth::WebOAuth>) -> anyhow::Result<(axum::Router, Arc<AppState>)> {
+    let db = config.data_dir.join("lowmail.db");
+    let store = Arc::new(Store::open(&db).context("opening the database")?);
+    let push = if config.web_push { Some(Arc::new(push::Push::open(&db, config.push_subject())?)) } else { None };
+    let mut state = AppState::new(config, store);
+    state.push = push;
+    state.ai = Arc::new(config::ai_policy()?);
+    state.oauth = oauth.map(Arc::new);
+    state.dav = config::dav_policy()?;
+    let state = Arc::new(state);
     Ok((app::router(state.clone()), state))
+}
+
+/// Resolves on Ctrl+C or, on Unix, SIGTERM (what `docker stop` and systemd
+/// send).
+async fn stop_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let term = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            Err(e) => {
+                tracing::warn!("cannot listen for SIGTERM: {e}");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let term = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = term => {}
+    }
 }
 
 fn state_config_hosts(state: &AppState) -> Vec<String> {
@@ -46,6 +86,15 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
         "LowMail {} listening on http://{listen}",
         env!("CARGO_PKG_VERSION")
     );
+    match config.mail_cache {
+        // Copies of sessions a crash or a restart cut short go too.
+        config::MailCacheMode::Session => {
+            let _ = std::fs::remove_dir_all(config.cache_dir());
+            tracing::info!("mail cache on for each session, wiped at sign-out");
+        }
+        config::MailCacheMode::On => tracing::info!("mail cache on: copies of mail are kept in {}", config.cache_dir().display()),
+        config::MailCacheMode::Off => {}
+    }
     if !assets::available() {
         tracing::warn!("the web interface is missing: run `bun run build` before building the server");
     }
@@ -64,10 +113,15 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
         }
     });
     let listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("listening on {listen}"))?;
+    let stopping = state.clone();
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+        .with_graceful_shutdown(async move {
+            stop_signal().await;
             tracing::info!("shutting down");
+            // Messages held for "undo send" go out before the process ends,
+            // then the event streams close so open tabs do not hold the
+            // shutdown back.
+            stopping.shutdown().await;
         })
         .await?;
     Ok(())

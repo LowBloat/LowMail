@@ -3,7 +3,9 @@
 //! or cPanel serves IMAP there), on the usual ports. A server wins only when
 //! its certificate is valid for its name, so a web host answering on
 //! `imap.<domain>` with someone else's certificate is skipped. Everything it
-//! picks can be changed.
+//! picks can be changed. Gmail and Outlook / Microsoft 365 (also behind a
+//! domain of your own, by its MX hosts) get their known servers, and the
+//! interface offers to sign in with them through OAuth.
 
 use std::time::Duration;
 
@@ -13,6 +15,7 @@ use tokio::net::TcpStream;
 use crate::error::{Error, Result};
 use crate::model::{AccountConfig, Endpoint, Security};
 use crate::net;
+use crate::oauth::{self, ProviderKind};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -148,14 +151,66 @@ fn ports(hosts: &[String], first: (u16, Security), second: (u16, Security)) -> V
     hosts.iter().flat_map(|h| [(h.clone(), first.0, first.1), (h.clone(), second.0, second.1)]).collect()
 }
 
-pub async fn discover(email: &str) -> Result<AccountConfig> {
-    let email = email.trim().to_ascii_lowercase();
-    let domain = email
+/// The OAuth provider of addresses at well-known domains.
+pub fn provider_for_domain(domain: &str) -> Option<ProviderKind> {
+    let domain = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+    match domain.as_str() {
+        "gmail.com" | "googlemail.com" => Some(ProviderKind::Google),
+        "outlook.com" | "hotmail.com" | "live.com" | "msn.com" | "passport.com" => Some(ProviderKind::Microsoft),
+        d if d.starts_with("outlook.") || d.starts_with("hotmail.") || d.starts_with("live.") => {
+            // Country domains: outlook.com.br, hotmail.co.uk, live.fr…
+            let rest = d.split_once('.').map(|(_, r)| r).unwrap_or("");
+            (rest.len() <= 6 && !rest.is_empty() && rest.split('.').all(|p| p.len() <= 3)).then_some(ProviderKind::Microsoft)
+        }
+        _ => None,
+    }
+}
+
+/// The OAuth provider behind a domain's mail exchangers: Google Workspace
+/// (`aspmx.l.google.com`, `smtp.google.com`) or Microsoft 365
+/// (`<tenant>.mail.protection.outlook.com`).
+pub fn provider_for_mx(hosts: &[String]) -> Option<ProviderKind> {
+    let first = hosts.first()?.trim_end_matches('.').to_ascii_lowercase();
+    if first.ends_with(".google.com") || first.ends_with(".googlemail.com") {
+        Some(ProviderKind::Google)
+    } else if first.ends_with(".mail.protection.outlook.com") || first.ends_with(".olc.protection.outlook.com") {
+        Some(ProviderKind::Microsoft)
+    } else {
+        None
+    }
+}
+
+fn domain_of(email: &str) -> Result<String> {
+    email
+        .trim()
+        .to_ascii_lowercase()
         .rsplit_once('@')
         .map(|(_, d)| d.to_string())
         .filter(|d| d.contains('.'))
-        .ok_or_else(|| Error::invalid("Enter a valid e-mail address."))?;
+        .ok_or_else(|| Error::invalid("Enter a valid e-mail address."))
+}
+
+/// The OAuth provider that hosts `email`'s mail: by domain, else by MX.
+pub async fn oauth_provider(email: &str) -> Option<ProviderKind> {
+    let domain = domain_of(email).ok()?;
+    match provider_for_domain(&domain) {
+        Some(kind) => Some(kind),
+        None => provider_for_mx(&mx_hosts(&domain).await),
+    }
+}
+
+pub async fn discover(email: &str) -> Result<AccountConfig> {
+    let email = email.trim().to_ascii_lowercase();
+    let domain = domain_of(&email)?;
+    // Gmail and Outlook, also behind a domain of one's own: their servers
+    // are known.
+    if let Some(account) = provider_for_domain(&domain).and_then(|kind| oauth::mail_servers(kind, &email)) {
+        return Ok(account);
+    }
     let mx = mx_hosts(&domain).await;
+    if let Some(account) = provider_for_mx(&mx).and_then(|kind| oauth::mail_servers(kind, &email)) {
+        return Ok(account);
+    }
     let with_mx = |mut hosts: Vec<String>| {
         for h in &mx {
             if !hosts.contains(h) {
@@ -190,4 +245,37 @@ pub async fn discover(email: &str) -> Result<AccountConfig> {
         sieve,
         smtp_auth: true,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_providers() {
+        assert_eq!(provider_for_domain("gmail.com"), Some(ProviderKind::Google));
+        assert_eq!(provider_for_domain("Hotmail.co.uk"), Some(ProviderKind::Microsoft));
+        assert_eq!(provider_for_domain("outlook.com.br"), Some(ProviderKind::Microsoft));
+        assert_eq!(provider_for_domain("live.fr"), Some(ProviderKind::Microsoft));
+        assert_eq!(provider_for_domain("outlook.example-company.com"), None);
+        assert_eq!(provider_for_domain("example.com"), None);
+        let mx = |h: &str| vec![h.to_string(), "other.example.net".to_string()];
+        assert_eq!(provider_for_mx(&mx("aspmx.l.google.com")), Some(ProviderKind::Google));
+        assert_eq!(provider_for_mx(&mx("smtp.google.com.")), Some(ProviderKind::Google));
+        assert_eq!(provider_for_mx(&mx("contoso-com.mail.protection.outlook.com")), Some(ProviderKind::Microsoft));
+        assert_eq!(provider_for_mx(&mx("mx1.mxroute.com")), None);
+        assert_eq!(provider_for_mx(&[]), None);
+    }
+
+    #[tokio::test]
+    async fn known_providers_get_their_servers_without_probing() {
+        let gmail = discover("Ana@Gmail.com").await.unwrap();
+        assert_eq!(
+            (gmail.imap.host.as_str(), gmail.smtp.host.as_str(), gmail.email.as_str()),
+            ("imap.gmail.com", "smtp.gmail.com", "ana@gmail.com")
+        );
+        assert!(gmail.sieve.is_none());
+        assert_eq!(discover("bo@outlook.com").await.unwrap().imap.host, "outlook.office365.com");
+        assert!(discover("no-domain").await.is_err());
+    }
 }
