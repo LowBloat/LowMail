@@ -17,6 +17,10 @@
  *                     instead of building one
  *   E2E_CHANNEL       a browser installed on this machine instead of the
  *                     bundled Chromium, e.g. `msedge` or `chrome`
+ *
+ * The bundled Chromium runs as the full browser in its new headless mode,
+ * not the lighter headless shell: the shell always reports notifications as
+ * blocked, so the push settings could not be tested.
  */
 import { defineConfig, devices } from "@playwright/test";
 import { dataDir } from "./e2e/run-dir";
@@ -47,7 +51,7 @@ export default defineConfig({
 	projects: [
 		{
 			name: "chromium",
-			use: { ...devices["Desktop Chrome"], viewport: { width: 1400, height: 900 }, channel: process.env.E2E_CHANNEL || undefined },
+			use: { ...devices["Desktop Chrome"], viewport: { width: 1400, height: 900 }, channel: process.env.E2E_CHANNEL || "chromium" },
 		},
 	],
 	webServer: {
