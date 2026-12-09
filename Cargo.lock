@@ -3518,7 +3518,7 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
 name = "lowmail-core"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "ammonia",
  "anyhow",
@@ -3559,7 +3559,7 @@ dependencies = [
 
 [[package]]
 name = "lowmail-desktop"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "futures",
  "keyring",
@@ -3587,7 +3587,7 @@ dependencies = [
 
 [[package]]
 name = "lowmail-server"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -3618,7 +3618,7 @@ dependencies = [
 
 [[package]]
 name = "lowmail-testserver"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-imap",
