@@ -201,7 +201,7 @@ func TestUploadSendAndDownload(t *testing.T) {
 		t.Error(got)
 	}
 	// A session of the engine: folders with their roles, and no such method.
-	if r := b.call("folders.list", nil); !strings.Contains(r.body, `"role":"sent"`) {
+	if r := b.call("folders.list", object{}); !strings.Contains(r.body, `"role":"sent"`) {
 		t.Error(r.body)
 	}
 	if r := b.post("/api/rpc/no.such", object{}); r.status != 404 {

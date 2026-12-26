@@ -17,8 +17,19 @@ import (
 	"github.com/LowBloat/LowMail/internal/oauth"
 )
 
+// ErrUnanswered marks the error of a Send that gave the server the whole
+// message and did not get its answer: the message may have gone out, and
+// sending it again may deliver it twice.
+var ErrUnanswered = errors.New("the server did not answer for the message")
+
+// unanswered is an error that ErrUnanswered marks.
+type unanswered struct{ error }
+
+func (e unanswered) Is(target error) bool { return target == ErrUnanswered }
+func (e unanswered) Unwrap() error        { return e.error }
+
 // Send sends an already built message to recipients. It goes to all of them
-// or, when the server refuses one, to none.
+// or, when the server refuses one, to none. See ErrUnanswered.
 func Send(ctx context.Context, account *model.AccountConfig, credentials oauth.Credentials, from string, recipients []string, raw []byte) error {
 	if len(recipients) == 0 {
 		return apperr.NewInvalid("Add at least one recipient.")
@@ -65,10 +76,14 @@ func signIn(ctx context.Context, account *model.AccountConfig, credentials oauth
 			err = use(c)
 			c.close()
 		}
+		inDoubt := errors.Is(err, ErrUnanswered)
 		if ctx.Err() != nil && err != nil {
 			err = ctx.Err()
 		}
-		return struct{}{}, appError(err, secret)
+		if err = appError(err, secret); inDoubt {
+			err = unanswered{err}
+		}
+		return struct{}{}, err
 	})
 	return err
 }

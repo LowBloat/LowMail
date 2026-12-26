@@ -194,6 +194,23 @@ func TestHugeText(t *testing.T) {
 	}
 }
 
+func TestShowText(t *testing.T) {
+	text, html := ShowText("Hi <b>Ana</b>\n> https://example.com/", false)
+	if model.Str(text) != "Hi <b>Ana</b>\n> https://example.com/" {
+		t.Errorf("text %q", model.Str(text))
+	}
+	if m := parse(t, "Subject: x\r\n\r\n"+*text); model.Str(html) != model.Str(m.HTML) {
+		t.Errorf("HTML %q, in a message %q", model.Str(html), model.Str(m.HTML))
+	}
+	if text, html := ShowText(" \n", false); text != nil || html != nil {
+		t.Error("blanks are something to see")
+	}
+	text, html = ShowText(strings.Repeat(">", maxBody), false)
+	if len(*text) >= maxBody/10 || len(*html) > 2*maxBody {
+		t.Errorf("%d bytes of HTML for %d of text", len(*html), len(*text))
+	}
+}
+
 func TestCut(t *testing.T) {
 	for _, c := range []struct {
 		text string

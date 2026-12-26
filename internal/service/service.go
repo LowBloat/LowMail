@@ -500,9 +500,6 @@ func (w *work) wait(ctx context.Context) {
 	}
 }
 
-// errMissing is for what is not written yet.
-var errMissing = apperr.NewInternal("Not implemented.")
-
 // nowMS is the time as the store and the interface have it: milliseconds
 // since the epoch.
 func nowMS() int64 { return time.Now().UnixMilli() }

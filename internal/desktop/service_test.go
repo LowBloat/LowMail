@@ -50,14 +50,23 @@ func TestWithMailServer(t *testing.T) {
 		t.Errorf("folders %s", got)
 	}
 	a.mustCall("watch", ofAccount+`}`)
-	uid := server.Deliver(alice, "INBOX", []byte("From: bob@lowmail.test\r\nSubject: =?utf-8?q?Ol=C3=A1?=\r\nMIME-Version: 1.0\r\n"+
-		"Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nOi\r\n"+
-		"--b\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=nota.txt\r\n\r\nconteudo\r\n--b--\r\n"))
+	deliver := func() uint32 {
+		return server.Deliver(alice, "INBOX", []byte("From: bob@lowmail.test\r\nSubject: =?utf-8?q?Ol=C3=A1?=\r\nMIME-Version: 1.0\r\n"+
+			"Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nOi\r\n"+
+			"--b\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=nota.txt\r\n\r\nconteudo\r\n--b--\r\n"))
+	}
+	uid := deliver()
 	arrived := `mail-event {"accountId":"` + saved.ID + `","event":{"type":"newMail"`
+	// What was there when the watch began is not new, and nothing tells when
+	// that is: mail comes again until one is announced.
+	again := time.NewTicker(time.Second)
+	defer again.Stop()
 	for timeout := time.After(20 * time.Second); ; {
 		var event string
 		select {
 		case event = <-a.native.events:
+		case <-again.C:
+			deliver()
 		case <-timeout:
 			t.Fatal("the new message was not announced")
 		}

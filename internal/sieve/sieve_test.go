@@ -98,6 +98,24 @@ func TestConditions(t *testing.T) {
 	}
 }
 
+// A rule whose conditions were all dropped would be for every message.
+func TestCheck(t *testing.T) {
+	useless := []Condition{{Field: FieldSize, Op: OpOver, Value: "big"}, {Field: FieldHeader, Op: OpIs, Value: "x"}}
+	for _, c := range []struct {
+		rule Rule
+		ok   bool
+	}{
+		{Rule{Enabled: true, Conditions: useless}, false},
+		{Rule{Enabled: false, Conditions: useless}, true},
+		{Rule{Enabled: true}, true}, // it was asked for
+		{Rule{Enabled: true, Conditions: append(useless, Condition{Field: FieldFrom, Op: OpIs, Value: "x@y"})}, true},
+	} {
+		if err := (&Filters{Rules: []Rule{newsletters().Rules[0], c.rule}}).Check(); (err == nil) != c.ok {
+			t.Errorf("%+v: %v", c.rule, err)
+		}
+	}
+}
+
 func TestActions(t *testing.T) {
 	var g generator
 	got := g.actions(&Rule{Stop: true, Actions: []Action{

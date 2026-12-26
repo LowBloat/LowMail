@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -32,6 +33,8 @@ type fakeServer struct {
 	implicit bool
 	// inject is sent in clear right after the reply to STARTTLS.
 	inject string
+	// received is called when the message is, in place of an answer.
+	received func()
 
 	mu       sync.Mutex
 	commands []string
@@ -135,7 +138,15 @@ func (s *fakeServer) serve(conn net.Conn) {
 			s.mu.Lock()
 			s.data = data.String()
 			s.mu.Unlock()
-			if reply := s.replies["."]; reply != "" {
+			reply, set := s.replies["."]
+			if s.received != nil {
+				s.received()
+				continue
+			}
+			if set && reply == "" { // hangs up
+				return
+			}
+			if set {
 				say(reply)
 			} else {
 				say("250 2.0.0 Queued")
@@ -446,6 +457,43 @@ func TestRefusals(t *testing.T) {
 		if got := s.sent(); got[len(got)-1] != "QUIT" || got[len(got)-2] != c.last {
 			t.Errorf("%v: sent %q", c.replies, got)
 		}
+	}
+}
+
+// Only after the whole message is there a doubt about where it went.
+func TestUnanswered(t *testing.T) {
+	const message = "Could not reach the outgoing server."
+	for _, c := range []struct {
+		command, reply string
+		kind           apperr.Kind
+		message        string
+		detail         string
+		inDoubt        bool
+	}{
+		{".", "", apperr.Network, message, "response error: incomplete response", true},
+		{".", "what", apperr.Network, message, "response error: invalid response", true},
+		{".", "354 go on", apperr.Network, message, "response error: unexpected reply 354: go on", true},
+		{".", "451 4.3.0 Later", apperr.Server, "The outgoing server refused the message.", "transient error (451): 4.3.0 Later", false},
+		{"DATA", "", apperr.Network, message, "response error: incomplete response", false},
+		{"RCPT", "", apperr.Network, message, "response error: incomplete response", false},
+	} {
+		s := (&fakeServer{offers: everything, replies: map[string]string{c.command: c.reply}}).start(t)
+		err := Send(t.Context(), s.account(t), oauth.WithPassword("x"), "a@example.com", []string{"b@example.com"}, []byte("x"))
+		wantError(t, err, c.kind, c.message, c.detail)
+		if errors.Is(err, ErrUnanswered) != c.inDoubt {
+			t.Errorf("%s answered %q: in doubt is %v", c.command, c.reply, !c.inDoubt)
+		}
+	}
+}
+
+// The user who gives up waiting does not know either.
+func TestUnansweredWhenCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	s := (&fakeServer{offers: everything, received: cancel}).start(t)
+	err := Send(ctx, s.account(t), oauth.WithPassword("x"), "a@example.com", []string{"b@example.com"}, []byte("x"))
+	wantError(t, err, apperr.Network, "Connection to the server failed.", "context canceled")
+	if !errors.Is(err, ErrUnanswered) {
+		t.Error("not in doubt")
 	}
 }
 

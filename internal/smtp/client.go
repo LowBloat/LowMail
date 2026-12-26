@@ -199,7 +199,8 @@ func (c *client) command(line string) (reply, error) {
 	return c.expect(2, 3)
 }
 
-// data sends the message itself.
+// data sends the message itself. From its last dot on, only a refusal says
+// that the server did not take it.
 func (c *client) data(raw []byte) error {
 	c.allow(envelopeTimeout)
 	if err := c.write("DATA\r\n"); err != nil {
@@ -215,6 +216,9 @@ func (c *client) data(raw []byte) error {
 	}
 	c.allow(deliveryTimeout)
 	_, err := c.expect(2)
+	if _, refused := errors.AsType[*refusal](err); err != nil && !refused {
+		return unanswered{err}
+	}
 	return err
 }
 

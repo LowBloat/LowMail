@@ -74,6 +74,8 @@ type Conn struct {
 	caps Caps
 	// selected is nil when no folder is.
 	selected *Selected
+	// news counts the times messages came to or went from the selected folder.
+	news int
 	// verdicts are shared by the account's connections.
 	verdicts *verdicts
 	// condStore: SELECT reports HIGHESTMODSEQ and FETCH takes CHANGEDSINCE
@@ -226,8 +228,8 @@ func (c *Conn) receive() (response, error) {
 	if d, ok := r.(*statusData); ok && d.word == "bye" {
 		c.bye = d.text
 	}
-	if c.selected != nil {
-		c.selected.track(r)
+	if c.selected != nil && c.selected.track(r) {
+		c.news++
 	}
 	return r, nil
 }

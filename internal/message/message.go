@@ -105,6 +105,17 @@ func Parse(raw []byte, folder string, uid uint32, flags model.Flags, opts ReadOp
 	return m, nil
 }
 
+// ShowText is a text that is all of a message, as Parse shows it: as much of
+// it as is read, and its HTML view; both nil when there is nothing to see. It
+// is for text that only the caller has, such as a decrypted block.
+func ShowText(text string, allowRemote bool) (shown, html *string) {
+	left := maxBody
+	if shown = visible(cut(text, false, &left)); shown == nil {
+		return nil, nil
+	}
+	return shown, visible(sanitize.Sanitize(sanitize.TextToHTML(*shown), nil, allowRemote).HTML)
+}
+
 func rawHeader(headers mailparse.Headers, name string) *string {
 	value, ok := envelope.RawHeader(headers, name)
 	if !ok {

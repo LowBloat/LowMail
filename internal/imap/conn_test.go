@@ -391,19 +391,19 @@ func TestEnableModSeq(t *testing.T) {
 func TestChangedSince(t *testing.T) {
 	ctx := t.Context()
 	c := script(t, "", `
-		C: A0001 UID FETCH 1:* (UID FLAGS) (CHANGEDSINCE 7 VANISHED)
+		C: A0001 UID FETCH 1:4294967295 (UID FLAGS) (CHANGEDSINCE 7 VANISHED)
 		S: * VANISHED (EARLIER) 300:303,405
 		S: * VANISHED 9
 		S: * 1 FETCH (UID 404 MODSEQ (65402) FLAGS (\Seen))
 		S: * 2 FETCH (UID 406 MODSEQ (75403) FLAGS (\Deleted $label_x))
 		S: A0001 OK FETCH completed
-		C: A0002 UID FETCH 1:* (UID FLAGS) (CHANGEDSINCE 8 VANISHED)
+		C: A0002 UID FETCH 1:4294967295 (UID FLAGS) (CHANGEDSINCE 8 VANISHED)
 		S: * VANISHED (EARLIER) 1:4294967295
 		S: A0002 OK FETCH completed
 	`).inbox(10)
 	c.qResync, c.condStore = true, true
 	got, err := c.ChangedSince(ctx, 7)
-	if err != nil || !got.VanishedKnown || !slices.Equal(got.Vanished, []uint32{300, 301, 302, 303, 405}) || len(got.Changed) != 2 ||
+	if err != nil || !got.VanishedKnown || !slices.Equal(got.Vanished, []uint32{300, 301, 302, 303, 405, 9}) || len(got.Changed) != 2 ||
 		got.Changed[1].Flags.Keywords[0] != "$label_x" {
 		t.Errorf("%+v, %v", got, err)
 	}

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/text/encoding/unicode"
+
 	"github.com/LowBloat/LowMail/internal/apperr"
 	"github.com/LowBloat/LowMail/internal/cache"
 	"github.com/LowBloat/LowMail/internal/compose"
@@ -271,7 +273,12 @@ func (c *Client) dispatchMessages(ctx context.Context, method string, raw jsonte
 		}
 		return answer(raw, func(p messageParams) (source, error) {
 			raw, err := c.raw(ctx, p.Folder, p.UID)
-			return source{strings.ToValidUTF8(string(raw), "\uFFFD")}, err
+			if err != nil {
+				return source{}, err
+			}
+			// U+FFFD in the place of what is not UTF-8.
+			text, err := unicode.UTF8.NewDecoder().Bytes(raw)
+			return source{string(text)}, err
 		})
 	case "messages.flags":
 		return perform(raw, func(p struct {

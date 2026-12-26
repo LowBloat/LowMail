@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -92,7 +93,40 @@ func (u *uploads) remove(ids ...string) {
 // resolveAttachments gets the bytes of the files of a draft, in its order:
 // uploads, parts of messages and whole messages.
 func (c *Client) resolveAttachments(ctx context.Context, list []model.DraftAttachment) ([]model.ResolvedAttachment, error) {
-	return nil, errMissing
+	var files []model.ResolvedAttachment
+	for i := range list {
+		a := &list[i]
+		data, err := c.attached(ctx, a)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, model.ResolvedAttachment{
+			Filename: a.Filename, ContentType: a.ContentType, Bytes: data, Inline: a.Inline, ContentID: a.ContentID,
+		})
+	}
+	return files, nil
+}
+
+// attached is the content of a file of a draft. It may be shared: it must not
+// be changed.
+func (c *Client) attached(ctx context.Context, a *model.DraftAttachment) ([]byte, error) {
+	switch a.Source {
+	case model.SourceUpload:
+		if _, data, ok := c.uploads.get(a.ID); ok {
+			return data, nil
+		}
+		return nil, expired(a)
+	case model.SourcePart:
+		file, err := c.attachment(ctx, a.Folder, a.UID, a.Part)
+		return file.Data, err
+	case model.SourceMessage:
+		return c.raw(ctx, a.Folder, a.UID)
+	}
+	return nil, badParams(missingField("source"))
+}
+
+func expired(a *model.DraftAttachment) error {
+	return apperr.NewNotFound(fmt.Sprintf(`The attached file "%s" expired. Attach it again.`, a.Filename))
 }
 
 // guessType is the MIME type of a file by its extension, for the ones people

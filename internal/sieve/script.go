@@ -97,6 +97,23 @@ func (g *generator) vacation(v *Vacation) {
 	}
 }
 
+// Check refuses a rule whose conditions all test nothing (see test). Without
+// them it would be for every message, and could discard them all.
+func (f *Filters) Check() error {
+	useful := func(c Condition) bool {
+		_, ok := new(generator).test(c)
+		return ok
+	}
+	for i := range f.Rules {
+		r := &f.Rules[i]
+		if r.Enabled && len(r.Conditions) > 0 && !slices.ContainsFunc(r.Conditions, useful) {
+			return apperr.NewInvalid("The filter \"" + r.Name + "\" has no condition that can be tested.").
+				WithDetail("a size must be a number of KB, a header needs its name")
+		}
+	}
+	return nil
+}
+
 func (g *generator) rule(r *Rule) {
 	var tests []string
 	for _, c := range r.Conditions {

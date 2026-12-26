@@ -3,6 +3,7 @@ package imap
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 
 	"github.com/LowBloat/LowMail/internal/apperr"
@@ -46,23 +47,33 @@ type Changes struct {
 	VanishedKnown bool
 }
 
-// track keeps the number of messages current with what the server reports.
-func (s *Selected) track(r response) {
+// track keeps the number of messages current with what the server reports,
+// and tells whether some came or went.
+func (s *Selected) track(r response) (news bool) {
 	switch d := r.(type) {
 	case existsData:
+		news = uint32(d) != s.Exists
 		s.Exists = uint32(d)
 	case expungeData:
 		s.removed(1)
+		news = true
 	case vanishedData:
 		if !d.earlier {
 			for _, uids := range d.uids {
 				s.removed(uids.size())
 			}
+			news = true
 		}
 	}
+	return news
 }
 
 func (s *Selected) removed(n uint64) { s.Exists -= uint32(min(n, uint64(s.Exists))) }
+
+// News changes whenever the server tells of messages that came to, or went
+// from, the selected folder. It may do so in the answer to any command, and
+// does not repeat it: Idle only reports what comes while it runs.
+func (c *Conn) News() int { return c.news }
 
 // IsSelected reports whether path is the folder selected.
 func (c *Conn) IsSelected(path string) bool { return c.selected != nil && c.selected.Path == path }
@@ -148,17 +159,20 @@ func (c *Conn) ChangedSince(ctx context.Context, modSeq uint64) (Changes, error)
 	if c.isEmpty() && !c.qResync {
 		return changes.finish(false), nil
 	}
-	vanished := ""
+	set, vanished := "1:*", ""
 	if c.qResync {
-		vanished = " VANISHED"
+		// Not "1:*" here: the star is the highest UID left, so a server may
+		// keep quiet about newer messages that were removed.
+		set, vanished = fmt.Sprintf("1:%d", uint32(math.MaxUint32)), " VANISHED"
 	}
-	command := fmt.Sprintf("UID FETCH 1:* (UID FLAGS) (CHANGEDSINCE %d%s)", modSeq, vanished)
+	command := fmt.Sprintf("UID FETCH %s (UID FLAGS) (CHANGEDSINCE %d%s)", set, modSeq, vanished)
 	err := c.run(ctx, command, func(r response) {
 		switch d := r.(type) {
 		case vanishedData:
-			if d.earlier {
-				changes.vanished = append(changes.vanished, d.uids...)
-			}
+			// Those removed just now come without EARLIER. They count too:
+			// the changes after them can be in this answer, and then nobody
+			// asks for the time of their removal again.
+			changes.vanished = append(changes.vanished, d.uids...)
 		case *fetchData:
 			changes.add(d)
 		}

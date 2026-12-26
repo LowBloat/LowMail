@@ -61,6 +61,41 @@ func TestIdleKeepsNewsAtItsEdges(t *testing.T) {
 	}
 }
 
+// What the server tells during another command is not repeated either.
+func TestNews(t *testing.T) {
+	c := script(t, "", `
+		C: A0001 UID SEARCH ALL
+		S: * SEARCH 5 6 7
+		S: * 3 EXISTS
+		S: * 1 FETCH (UID 5 FLAGS (\Seen))
+		S: A0001 OK
+		C: A0002 UID SEARCH ALL
+		S: * SEARCH 5 6 7
+		S: * 4 EXISTS
+		S: A0002 OK
+		C: A0003 NOOP
+		S: * 1 EXPUNGE
+		S: * 4 EXISTS
+		S: A0003 OK
+		C: A0004 NOOP
+		S: * VANISHED 8
+		S: A0004 OK
+	`)
+	last := c.inbox(3).News()
+	for i, want := range []bool{false, true, true, true} {
+		var err error
+		if i < 2 {
+			_, err = c.AllUIDs(t.Context())
+		} else {
+			err = c.Noop(t.Context())
+		}
+		if news := c.News(); err != nil || (news != last) != want {
+			t.Errorf("command %d: %d, was %d, %v", i+1, news, last, err)
+		}
+		last = c.News()
+	}
+}
+
 // The wait has an end even when the server says every two minutes that it is
 // still there, as Dovecot does.
 func TestIdleEndsInTime(t *testing.T) {

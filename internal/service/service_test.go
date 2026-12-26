@@ -116,10 +116,9 @@ func TestClose(t *testing.T) {
 	}
 	for range events {
 	}
-	if late, _ := c.Subscribe(); late != nil {
-		if _, open := <-late; open {
-			t.Error("events after Close")
-		}
+	late, _ := c.Subscribe()
+	if _, open := <-late; open {
+		t.Error("events after Close")
 	}
 	if c.spawn(func(context.Context) {}) {
 		t.Error("a goroutine after Close")
