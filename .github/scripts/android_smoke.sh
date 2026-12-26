@@ -56,6 +56,10 @@ screenshot() {
 	adb exec-out screencap -p > "$out/$1.png"
 }
 
+# Play services sets itself up on a new emulator and restarts within a minute,
+# and Android then ends every app whose WebView got fonts from it.
+adb shell pm disable-user --user 0 com.google.android.gms
+
 echo "== New installation"
 adb logcat -c || true
 adb install -r "$apk"

@@ -36,8 +36,7 @@
         </activity>
 
         <!-- AppCompat fetches an emoji font from Google Play services at every
-             start, for text views this app has not. Android would also end the
-             app whenever Play services updates itself. -->
+             start, for text views this app has not. -->
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"
