@@ -20,6 +20,10 @@
   · <a href="docs/roundcube.pt-BR.md">Substituir o Roundcube (pt-BR)</a>
 </p>
 
+<p align="center">
+  <img src="docs/screenshot.png" alt="LowMail on Windows with sample mail: folders and labels on the left, the inbox in the middle, and an open message with two attachments on the right" width="900">
+</p>
+
 ---
 
 LowMail talks to any standard mail server: **IMAP** to read, **SMTP** (submission) to send and **ManageSieve** for server-side filters and the vacation reply. There is no LowMail-specific server component and nothing to change on your mail server: point it at the same hosts and ports your users already use.
