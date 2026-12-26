@@ -48,7 +48,7 @@ func (c *checkRun) fail(step string, err error) {
 
 // ask calls a method of the engine as the interface does.
 func ask[T any](ctx context.Context, client mailClient, method string, params map[string]any) (answer T, err error) {
-	in, err := json.Marshal(params, jsontext.AllowInvalidUTF8(true))
+	in, err := json.Marshal(params, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return answer, err
 	}
