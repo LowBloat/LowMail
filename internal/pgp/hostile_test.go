@@ -575,7 +575,8 @@ func TestSecretPartsAreOnlyLookedAtWhenAskedFor(t *testing.T) {
 	}
 }
 
-func TestNoSecretSubkeyGoesMissingInSilence(t *testing.T) {
+func TestSecretSubkeysWithoutABindingAreLeftOut(t *testing.T) {
+	// Nothing says that it belongs to the key, which is good without it.
 	_, data, _, err := dearmor(readFile(t, "gnupg/keys/nora.sec.asc"))
 	if err != nil {
 		t.Fatal(err)
@@ -585,14 +586,22 @@ func TestNoSecretSubkeyGoesMissingInSilence(t *testing.T) {
 	if p[last-1].tag != tagSecretSubkey || p[last].tag != tagSignature {
 		t.Fatal("another order of packets")
 	}
-	armored, err := enarmor(typeSecret, join(p[:last]...))
-	if err != nil {
-		t.Fatal(err)
+	read := func(p []rawPacket) (*SecretKey, error) {
+		armored, err := enarmor(typeSecret, join(p...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ReadSecretKey(armored)
 	}
-	_, err = ReadSecretKey(armored)
-	wantKind(t, err, apperr.Invalid)
-	if e := apperr.From(err); e.Message != "The key's signatures are not valid." || e.Detail != errNoBinding.Error() {
-		t.Error(e.Message, e.Detail)
+	key, err := read(p[:last])
+	if err != nil || key.Public().CanEncrypt() || len(key.subkeys) != 0 || key.Public().Fingerprint() != readKeyFile(t, "nora.sec.asc").Fingerprint() {
+		t.Error("the key is not read without it", err)
+	}
+	// A binding that is wrong is another matter.
+	p[last].body = flip(p[last].body, -3)
+	_, err = read(p)
+	if wantKind(t, err, apperr.Invalid); err != nil && !strings.HasPrefix(err.Error(), "The key's signatures are not valid.") {
+		t.Error(err)
 	}
 }
 

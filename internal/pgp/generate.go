@@ -50,7 +50,7 @@ func Generate(name, email, passphrase string) (*SecretKey, error) {
 		}
 		return r
 	}, name))
-	id := "<" + strings.TrimSpace(email) + ">"
+	id := "<" + email + ">"
 	if name != "" {
 		id = name + " " + id
 	}

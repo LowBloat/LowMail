@@ -40,7 +40,6 @@ var (
 	errNoKeys        = errors.New("empty input")
 	errTooManySigs   = errors.New("the key has too many signatures")
 	errKeyTooLong    = errors.New("the numbers of the key are too long")
-	errNoBinding     = errors.New("nothing says that a subkey belongs to the key")
 	errPacketOrder   = errors.New("the key does not begin with a key packet")
 	errNoSecretParts = errors.New("the secret parts are not in the file")
 )
@@ -529,7 +528,7 @@ func readKey(parts []component, left *effort) (*PublicKey, *SecretKey, error) {
 			key, secretKey, err := readKeyPacket(part)
 			if err != nil {
 				// Correspondents may have subkeys of a kind that is not known
-				// here; of one's own key nothing may go missing in silence.
+				// here; one's own key would lose a part that is in use.
 				if secret != nil {
 					return nil, nil, packetError{err}
 				}
@@ -550,10 +549,7 @@ func readKey(parts []component, left *effort) (*PublicKey, *SecretKey, error) {
 				return nil, nil, err
 			}
 			if len(own) == 0 {
-				if secret != nil {
-					return nil, nil, errNoBinding
-				}
-				continue
+				continue // Nothing says that it belongs to the key.
 			}
 			if (secret == nil) != (secretKey == nil) {
 				return nil, nil, errPacketOrder
