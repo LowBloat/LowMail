@@ -28,7 +28,6 @@ type fakeHost struct {
 	// picked is what the open dialog answers, saveTo the save dialog.
 	picked []string
 	saveTo string
-	saved  chan string
 }
 
 func (h *fakeHost) record(call string) {

@@ -2,7 +2,9 @@ package desktop
 
 import (
 	"log/slog"
+	"unsafe"
 
+	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -50,13 +52,27 @@ func guardNavigation(_ *application.WebviewWindow, open func(address string)) {
 			open(address)
 		}
 		if decided == allow {
-			answer.Invoke(policyAllow)
+			callBlock(answer, policyAllow)
 		} else {
-			answer.Invoke(policyCancel)
+			callBlock(answer, policyCancel)
 		}
 	})
 	selector := objc.RegisterName("webView:decidePolicyForNavigationAction:decisionHandler:")
 	if !class.AddMethod(selector, decidePolicy, "v@:@@@?") {
 		slog.Error("links are not kept out of the window: the delegate decides by itself")
 	}
+}
+
+// callBlock calls a block that WebKit made: void (^)(NSInteger). Its own
+// Invoke knows only the blocks made in Go.
+func callBlock(block objc.Block, argument uintptr) {
+	// The beginning of every block, as the compilers lay it out
+	// (https://clang.llvm.org/docs/Block-ABI-Apple.html).
+	type layout struct {
+		isa             uintptr
+		flags, reserved int32
+		invoke          uintptr
+	}
+	literal := *(**layout)(unsafe.Pointer(&block))
+	purego.SyscallN(literal.invoke, uintptr(block), argument)
 }

@@ -8,7 +8,6 @@ import (
 )
 
 func ms(n int64) *int64 { return &n }
-func yes() *bool        { b := true; return &b }
 func no() *bool         { b := false; return &b }
 
 // parseTests are responses as servers send them, with what they mean.
