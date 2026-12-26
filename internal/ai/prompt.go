@@ -202,6 +202,8 @@ func summarize(mails []MailText, language string) (Request, bool) {
 		in = "Write in Brazilian Portuguese."
 	case strings.HasPrefix(code, "en"):
 		in = "Write in English."
+	case strings.HasPrefix(code, "vi"):
+		in = "Write in Vietnamese."
 	}
 	return Request{
 		System: preamble + fmt.Sprintf(summarizeTask, what, in),

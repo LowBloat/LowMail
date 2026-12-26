@@ -120,10 +120,10 @@ export function addMonths(d: Date, n: number): Date {
 	return new Date(d.getFullYear(), d.getMonth() + n, 1);
 }
 
-/** The 42 days of a month's grid, from the Sunday on or before the 1st. */
-export function monthGrid(month: Date): Date[] {
+/** The 42 days of a month's grid, from the first day of the week (0: Sunday) on or before the 1st. */
+export function monthGrid(month: Date, weekStart = 0): Date[] {
 	const first = new Date(month.getFullYear(), month.getMonth(), 1);
-	const start = addDays(first, -first.getDay());
+	const start = addDays(first, -((first.getDay() - weekStart + 7) % 7));
 	return Array.from({ length: 42 }, (_, i) => addDays(start, i));
 }
 

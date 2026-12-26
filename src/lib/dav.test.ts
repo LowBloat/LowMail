@@ -28,6 +28,9 @@ describe("agenda dates", () => {
 		expect(grid[0].getDay()).toBe(0);
 		expect(dayKey(grid[0])).toBe("2026-11-29");
 		expect(grid.some((d) => dayKey(d) === "2026-12-31")).toBe(true);
+		// From Monday: a month that starts on a Sunday has the week before it.
+		expect(dayKey(monthGrid(new Date(2026, 11, 17), 1)[0])).toBe("2026-11-30");
+		expect(dayKey(monthGrid(new Date(2026, 10, 1), 1)[0])).toBe("2026-10-26");
 	});
 
 	test("events fall on every day they cover", () => {

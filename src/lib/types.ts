@@ -496,7 +496,7 @@ export interface DesktopSettings {
 
 /** Preferences, stored per account on the server or in the desktop database. */
 export interface Settings {
-	language: "auto" | "pt-BR" | "en";
+	language: "auto" | "pt-BR" | "en" | "vi";
 	theme: "system" | "light" | "dark";
 	layout: "columns" | "rows" | "list";
 	density: "compact" | "comfortable";

@@ -280,6 +280,8 @@ describe("folders", () => {
 		expect(resolveFolder("inbox", folders)).toBe("INBOX");
 		expect(resolveFolder("Caixa de entrada", folders)).toBe("INBOX");
 		expect(resolveFolder("enviados", folders)).toBe("Sent");
+		expect(resolveFolder("Đã gửi", folders)).toBe("Sent");
+		expect(resolveFolder("hộp thư đến", folders)).toBe("INBOX");
 		expect(resolveFolder("projetos", folders)).toBe("Projetos");
 		expect(resolveFolder("projetos/relatorios", folders)).toBe("Projetos/Relat&APM-rios");
 		expect(resolveFolder("Relatórios", folders)).toBe("Projetos/Relat&APM-rios");

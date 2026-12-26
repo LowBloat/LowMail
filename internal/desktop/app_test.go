@@ -400,12 +400,13 @@ func TestTray(t *testing.T) {
 	a := newTestApp(t)
 	a.mustCall("set_tray_language", `{"language":"pt-BR"}`)
 	a.mustCall("set_tray_language", `{"language":"en"}`)
+	a.mustCall("set_tray_language", `{"language":"vi"}`)
 	a.mustCall("set_tray_unread", `{"count":3,"text":"3 não lidas"}`)
 	a.mustCall("set_tray_unread", `{"count":0,"text":"3"}`)
 	a.mustCall("set_tray_unread", `{"count":2,"text":" "}`)
 	a.mustCall("set_tray_unread", `{"count":1,"text":"`+strings.Repeat("é", 130)+`"}`)
 	want := []string{
-		"labels Abrir o LowMail/Sair do LowMail", "labels Open LowMail/Quit LowMail",
+		"labels Abrir o LowMail/Sair do LowMail", "labels Open LowMail/Quit LowMail", "labels Mở LowMail/Thoát LowMail",
 		"tooltip 3 não lidas", "tooltip LowMail", "tooltip LowMail", "tooltip " + strings.Repeat("é", 120),
 	}
 	if got := a.native.recorded(); !slices.Equal(got, want) {

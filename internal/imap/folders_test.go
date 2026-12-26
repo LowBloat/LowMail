@@ -8,6 +8,7 @@ import (
 
 	"github.com/LowBloat/LowMail/internal/apperr"
 	"github.com/LowBloat/LowMail/internal/model"
+	"github.com/LowBloat/LowMail/internal/utf7"
 )
 
 // outline is a folder list in one line per folder: indented by its depth,
@@ -53,6 +54,24 @@ Projetos
 	}
 	if p := folders[4].Parent; p == nil || *p != "INBOX.Projetos" || folders[4].Name != "Relatórios" {
 		t.Errorf("%+v", folders[4])
+	}
+}
+
+func TestRolesByVietnameseNames(t *testing.T) {
+	var raw []listData
+	for _, path := range []string{"INBOX", "Mục đã Gửi", "Thư nháp", "Thùng rác", "Thư rác", "LƯU TRỮ", "Dự án"} {
+		raw = append(raw, listData{delimiter: "/", path: utf7.Encode(path)})
+	}
+	want := `INBOX [inbox] *
+Thư nháp [drafts]
+Mục đã Gửi [sent]
+LƯU TRỮ [archive]
+Thư rác [junk]
+Thùng rác [trash]
+Dự án
+`
+	if got := outline(buildTree(raw, "", "/", nil, nil)); got != want {
+		t.Errorf("got\n%s", got)
 	}
 }
 

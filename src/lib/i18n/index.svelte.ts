@@ -1,24 +1,49 @@
 /**
- * Interface text in Portuguese (Brazil) and English. `t("key", { n: 2 })`
- * reads the current language reactively; `{name}` placeholders are filled
- * from the second argument. Plural forms use `key.one` / `key.other`.
+ * Interface text in Portuguese (Brazil), English and Vietnamese.
+ * `t("key", { n: 2 })` reads the current language reactively; `{name}`
+ * placeholders are filled from the second argument. Plural forms use
+ * `key.one` / `key.other`.
  */
-import { setLocale } from "@codeatlasdev/ui";
+import { registerLocale, setLocale } from "@codeatlasdev/ui";
 import { en } from "./en";
 import { pt } from "./pt";
+import { vi } from "./vi";
+import { viComponents } from "./vi-components";
 
-export type Lang = "pt-BR" | "en";
+export type Lang = "pt-BR" | "en" | "vi";
 export type Dict = Record<string, string>;
 
-const dictionaries: Record<Lang, Dict> = { "pt-BR": pt, en };
+interface Language {
+	/** Its own name, for the settings. */
+	name: string;
+	dict: Dict;
+	dateLocale: string;
+	/** The first column of the agenda's month (0: Sunday). */
+	weekStart: number;
+}
 
-function detect(): Lang {
-	const langs = typeof navigator !== "undefined" ? navigator.languages ?? [navigator.language] : [];
-	for (const l of langs) {
-		if (l?.toLowerCase().startsWith("pt")) return "pt-BR";
-		if (l?.toLowerCase().startsWith("en")) return "en";
+export const languages: Record<Lang, Language> = {
+	"pt-BR": { name: "Português (Brasil)", dict: pt, dateLocale: "pt-BR", weekStart: 0 },
+	en: { name: "English", dict: en, dateLocale: "en-US", weekStart: 0 },
+	vi: { name: "Tiếng Việt", dict: vi, dateLocale: "vi-VN", weekStart: 1 },
+};
+
+// The component library has the other two.
+registerLocale("vi", viComponents);
+
+/** The first of the reader's languages the interface has; Portuguese without one. */
+export function pickLanguage(wanted: readonly string[]): Lang {
+	const known = Object.keys(languages) as Lang[];
+	for (const tag of wanted) {
+		const base = tag?.toLowerCase().split("-")[0];
+		const found = known.find((l) => l.split("-")[0] === base);
+		if (found) return found;
 	}
 	return "pt-BR";
+}
+
+function detect(): Lang {
+	return pickLanguage(typeof navigator !== "undefined" ? (navigator.languages ?? [navigator.language]) : []);
 }
 
 class I18n {
@@ -27,7 +52,7 @@ class I18n {
 	set(choice: "auto" | Lang) {
 		this.lang = choice === "auto" ? detect() : choice;
 		try {
-			setLocale(this.lang === "pt-BR" ? "pt-BR" : "en");
+			setLocale(this.lang);
 		} catch {
 			// The component library may not know the language; it keeps its own.
 		}
@@ -35,14 +60,18 @@ class I18n {
 	}
 
 	get dateLocale() {
-		return this.lang === "pt-BR" ? "pt-BR" : "en-US";
+		return languages[this.lang].dateLocale;
+	}
+
+	get weekStart() {
+		return languages[this.lang].weekStart;
 	}
 }
 
 export const i18n = new I18n();
 
 export function t(key: string, vars?: Record<string, string | number>): string {
-	const dict = dictionaries[i18n.lang];
+	const { dict } = languages[i18n.lang];
 	let text: string | undefined;
 	if (vars && typeof vars.n === "number") {
 		const form = vars.n === 1 ? "one" : "other";

@@ -218,14 +218,11 @@ func (s *Scheduled) Reschedule(id string, sendAt, now int64) (model.ScheduledIte
 	if err := checkTime(sendAt, now); err != nil {
 		return model.ScheduledItem{}, err
 	}
-	if err := s.store.Reschedule(s.owner, id, sendAt); err != nil {
-		return model.ScheduledItem{}, err
-	}
-	s.changed()
-	record, err := s.find(id)
+	record, err := s.store.Reschedule(s.owner, id, sendAt)
 	if err != nil {
 		return model.ScheduledItem{}, err
 	}
+	s.changed()
 	return item(record), nil
 }
 

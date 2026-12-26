@@ -107,11 +107,25 @@ var (
 		cc:         "Cc",
 		dateLayout: "Jan 2, 2006, 15:04",
 	}
+	vietnamese = words{
+		on:         "Vào",
+		wrote:      "đã viết",
+		forwarded:  "---------- Thư được chuyển tiếp ----------",
+		from:       "Từ",
+		date:       "Ngày",
+		subject:    "Chủ đề",
+		to:         "Đến",
+		cc:         "Cc",
+		dateLayout: "02/01/2006 15:04",
+	}
 )
 
 func (s QuoteStyle) words() words {
-	if strings.HasPrefix(netx.LowerASCII(s.Locale), "pt") {
+	switch locale := netx.LowerASCII(s.Locale); {
+	case strings.HasPrefix(locale, "pt"):
 		return portuguese
+	case strings.HasPrefix(locale, "vi"):
+		return vietnamese
 	}
 	return english
 }

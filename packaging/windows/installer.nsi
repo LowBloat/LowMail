@@ -120,11 +120,14 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 
+; The setup speaks the language of Windows when it is here, else the first.
 !insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "Vietnamese"
 
 LangString createDesktop ${LANG_ENGLISH} "Create desktop shortcut"
 LangString appRunning ${LANG_ENGLISH} "${PRODUCTNAME} is running. Close it first, then try again."
 LangString appRunningOkKill ${LANG_ENGLISH} "${PRODUCTNAME} is running.$\nClick OK to close it."
+LangString appClosing ${LANG_ENGLISH} "Closing ${PRODUCTNAME}..."
 LangString failedToKillApp ${LANG_ENGLISH} "Could not close ${PRODUCTNAME}. Close it and try again."
 LangString deleteAppData ${LANG_ENGLISH} "Also delete the settings and mail kept on this computer"
 LangString webview2Downloading ${LANG_ENGLISH} "Downloading the WebView2 runtime..."
@@ -133,6 +136,19 @@ LangString webview2Installed ${LANG_ENGLISH} "WebView2 runtime installed."
 LangString webview2Failed ${LANG_ENGLISH} "Could not install the WebView2 runtime, which ${PRODUCTNAME} needs. Check the internet connection and try again."
 LangString msiRemoving ${LANG_ENGLISH} "Removing the copy of ${PRODUCTNAME} installed for all users..."
 LangString msiFailed ${LANG_ENGLISH} "Could not remove the copy of ${PRODUCTNAME} installed for all users (MSI). Remove it in Settings > Apps, then run this setup again."
+
+LangString createDesktop ${LANG_VIETNAMESE} "Tạo lối tắt trên màn hình nền"
+LangString appRunning ${LANG_VIETNAMESE} "${PRODUCTNAME} đang chạy. Hãy đóng ứng dụng rồi thử lại."
+LangString appRunningOkKill ${LANG_VIETNAMESE} "${PRODUCTNAME} đang chạy.$\nBấm OK để đóng ứng dụng."
+LangString appClosing ${LANG_VIETNAMESE} "Đang đóng ${PRODUCTNAME}..."
+LangString failedToKillApp ${LANG_VIETNAMESE} "Không đóng được ${PRODUCTNAME}. Hãy tự đóng ứng dụng rồi thử lại."
+LangString deleteAppData ${LANG_VIETNAMESE} "Xóa cả cài đặt và thư được lưu trên máy tính này"
+LangString webview2Downloading ${LANG_VIETNAMESE} "Đang tải WebView2 Runtime..."
+LangString webview2Installing ${LANG_VIETNAMESE} "Đang cài đặt WebView2 Runtime..."
+LangString webview2Installed ${LANG_VIETNAMESE} "Đã cài đặt WebView2 Runtime."
+LangString webview2Failed ${LANG_VIETNAMESE} "Không cài đặt được WebView2 Runtime mà ${PRODUCTNAME} cần. Hãy kiểm tra kết nối internet rồi thử lại."
+LangString msiRemoving ${LANG_VIETNAMESE} "Đang gỡ bản ${PRODUCTNAME} đã cài cho mọi người dùng..."
+LangString msiFailed ${LANG_VIETNAMESE} "Không gỡ được bản ${PRODUCTNAME} đã cài cho mọi người dùng (MSI). Hãy gỡ trong Cài đặt > Ứng dụng rồi chạy lại bộ cài đặt này."
 
 ; Ends the installation with an error. A silent install writes the message
 ; to the console it was started from, if any.
@@ -175,7 +191,7 @@ LangString msiFailed ${LANG_ENGLISH} "Could not remove the copy of ${PRODUCTNAME
           Abort "$(appRunning)"
         ${EndIf}
         kill_${UniqueID}:
-          DetailPrint "Closing ${PRODUCTNAME}..."
+          DetailPrint "$(appClosing)"
           System::Call 'RSTRTMGR::RmShutdown(p R0, i ${RmForceShutdown}, p 0) i .r0'
           ${If} $0 <> 0
             !insertmacro RestartManager_EndSession $R0

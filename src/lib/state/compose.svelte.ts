@@ -6,6 +6,7 @@ import { toast } from "@codeatlasdev/ui";
 import { callAs, currentAccountId, isDesktop, upload } from "../api";
 import { errorText, i18n, t } from "../i18n/index.svelte";
 import { escapeHtml, htmlToText, whenText } from "../format";
+import { mentionsAttachment } from "../attachment-reminder";
 import { SIGNATURE_CLASS, plainToHtml, signatureBlock } from "../editor/html";
 import type { Address, ComposeMode, Draft, DraftAttachment, Identity, MessageRef, ScheduledItem, SendResult } from "../types";
 import { app } from "./app.svelte";
@@ -355,7 +356,7 @@ class ComposeState {
 
 	private mentionsAttachment(d: Draft) {
 		const body = d.html !== null ? htmlToText(d.html.split("<blockquote")[0]) : d.text.split(/\n>/)[0];
-		return /\b(anexo|anexa|anexad[oa]s?|em anexo|segue anexo|attach(ed|ment|ments)?|enclosed)\b/i.test(`${d.subject}\n${body}`);
+		return mentionsAttachment(`${d.subject}\n${body}`);
 	}
 
 	/** The checks before a message goes out: recipients, subject, files. */
