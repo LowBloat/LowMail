@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { alice, bob, findMessage, folder, goTo, messageList, openFolder, signIn, unique } from "./helpers";
+import { alice, bob, findMessage, goTo, messageList, openFolder, signIn, unique } from "./helpers";
 import { deliver, plainMail } from "./smtp";
 
 async function readingSettings(page: Page) {
@@ -85,6 +85,7 @@ test("screens first-time senders, allows and blocks them", async ({ page }) => {
 
 test("every session counts the senders waiting", async ({ page, browser }) => {
 	const tag = Date.now().toString(36);
+	const senders = ["um", "dois", "tres"].map((name) => `${name}.${tag}@example.org`);
 	const other = await (await browser.newContext()).newPage();
 	await signIn(page, alice);
 	await signIn(other, alice);
@@ -104,30 +105,23 @@ test("every session counts the senders waiting", async ({ page, browser }) => {
 			if (first) await new Promise((resolve) => setTimeout(resolve, 2000));
 			await route.fulfill({ response });
 		});
-		for (const name of ["um", "dois", "tres"]) {
-			const from = `${name}.${tag}@example.org`;
-			await deliver(bob, from, alice.email, plainMail(`${name} <${from}>`, alice.email, unique("Oi"), "Oi!"));
-		}
+		for (const from of senders) await deliver(bob, from, alice.email, plainMail(from, alice.email, unique("Oi"), "Oi!"));
 		// Either session may move a message; both show all of them, and still do after the late answer.
 		const three = "3 messages from new senders";
 		await expect(page.getByTestId("screener-banner")).toContainText(three);
 		await expect(other.getByTestId("screener-banner")).toContainText(three);
-		expect(asked).toBeGreaterThan(1);
 		await page.waitForTimeout(2500);
+		expect(asked).toBeGreaterThan(1);
 		await expect(page.getByTestId("screener-banner")).toContainText(three);
 	} finally {
 		await page.unrouteAll({ behavior: "ignoreErrors" });
-		await folder(page, "Screener").click();
-		const blocks = page.getByTestId("screener").getByRole("button", { name: "Block" });
-		while (await blocks.count()) {
-			const left = await blocks.count();
-			await blocks.first().click();
-			await expect(blocks).toHaveCount(left - 1);
+		// Other tests start without screening, and with nobody waiting.
+		const rpc = async (method: string, data: unknown) => expect(await page.request.post(`/api/rpc/screener.${method}`, { data, headers: { "x-lowmail": "1" } })).toBeOK();
+		await rpc("setEnabled", { enabled: false });
+		for (const email of senders) {
+			await rpc("decide", { email, verdict: "block" });
+			await rpc("forget", { email });
 		}
-		await readingSettings(page);
-		for (const name of ["um", "dois", "tres"]) await page.getByRole("button", { name: `Unblock ${name}.${tag}@example.org` }).click();
-		await screenerSwitch(page).click();
-		await expect(screenerSwitch(page)).not.toBeChecked();
 		await other.context().close();
 	}
 });
