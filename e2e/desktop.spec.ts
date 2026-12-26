@@ -48,8 +48,20 @@ async function start(page: Page): Promise<Backend> {
 		emit: (name, data) => page.evaluate((event) => (window as unknown as { _wails: { dispatchWailsEvent(e: unknown): void } })._wails.dispatchWailsEvent(event), { name, data }),
 		called: (command) => backend.calls.filter(([c]) => c === command).map(([, args]) => args),
 	};
+	const parts = new Map<string, Buffer[]>();
 	await page.route("**/wails/runtime", async (route) => {
-		const { object, method, args } = route.request().postDataJSON() as { object: number; method: number; args: { methodName: string; args: [string, Args] } };
+		let body = route.request().postDataBuffer()!;
+		// The runtime sends a large call in parts; the answer comes to the last.
+		const headers = route.request().headers();
+		const id = headers["x-wails-chunk-id"];
+		if (id) {
+			const sofar = [...(parts.get(id) ?? []), body];
+			parts.set(id, sofar);
+			if (sofar.length < Number(headers["x-wails-chunk-total"])) return route.fulfill({ status: 200 });
+			parts.delete(id);
+			body = Buffer.concat(sofar);
+		}
+		const { object, method, args } = JSON.parse(body.toString("utf8")) as { object: number; method: number; args: { methodName: string; args: [string, Args] } };
 		// `json` would leave out the content type of `false` and `null`.
 		const answer = (value: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(value) });
 		if (object !== 0) {
