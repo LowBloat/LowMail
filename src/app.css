@@ -173,6 +173,18 @@ body {
 	overflow-y: auto;
 }
 
+/* ca-ui-workaround(#2930): a date picker's calendar opened as wide as the window. The kit's `min(100%, …)` on the month
+ * has no limit in a popover sized by its content: same widths, with the 100% as a maximum. */
+.ca-date__content .ca-cal__grid {
+	width: calc(7 * var(--ca-control-height));
+	max-width: 100%;
+}
+@media (pointer: coarse) {
+	.ca-date__content .ca-cal__grid {
+		width: calc(7 * (var(--ca-touch-target) + 2 * var(--ca-border-width)));
+	}
+}
+
 ::selection {
 	background: var(--lm-selection);
 }
