@@ -1,0 +1,32 @@
+Content-Type: multipart/signed; micalg=pgp-sha256;
+ protocol="application/pgp-signature"; boundary="lm-pgp-67fb813b34414284afef7cb50757305b"
+
+This is an OpenPGP/MIME signed message (RFC 4880 and 3156)
+--lm-pgp-67fb813b34414284afef7cb50757305b
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Oi Alice,
+
+Notas da reuni=C3=A3o de hoje:
+
+- Deploy na sexta, 18h
+- Revis=C3=A3o de seguran=C3=A7a com a equipe de infraestrutura
+
+Esta mensagem est=C3=A1 assinada com a minha chave OpenPGP.
+
+Bob
+
+--lm-pgp-67fb813b34414284afef7cb50757305b
+Content-Type: application/pgp-signature; name="signature.asc"
+Content-Description: OpenPGP digital signature
+Content-Disposition: attachment; filename="signature.asc"
+
+-----BEGIN PGP SIGNATURE-----
+
+wnUEABYIAB0WIQSyE/SVlZRC0BM0eoLKcJgO08zC/gUCaxZObQAKCRDKcJgO08zC
+/lonAP43+gymGty0AHQAeTjZE3XiaFfwnhvmthuRNbh/jVqIMAD/Vn1L2Lqrdhst
+/caHgljpFx7XuorAcMnfYPihZQvgTAc=
+=avrO
+-----END PGP SIGNATURE-----
+--lm-pgp-67fb813b34414284afef7cb50757305b--

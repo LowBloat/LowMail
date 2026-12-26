@@ -1,7 +1,7 @@
 <script lang="ts">
 	// labels-snooze-schedule: puts labels on the selected messages or takes
 	// them off (`L`, menus, palette). Typing a new name offers to create it.
-	import { Dialog, toast } from "@codeatlasdev/ui";
+	import { Dialog, TextField, toast } from "@codeatlasdev/ui";
 	import { focusTextField } from "@codeatlasdev/ui/actions";
 	import { Check, Minus, Plus } from "@lucide/svelte";
 	import { labels } from "../../state/labels.svelte";
@@ -10,7 +10,7 @@
 
 	let query = $state("");
 	let active = $state(0);
-	let input: HTMLInputElement | undefined = $state();
+	let input = $state<HTMLInputElement | null>(null);
 	/** The messages the picker acts on, fixed when it opens. */
 	let keys = $state<RowKey[]>([]);
 	/** unified-followup: their account when it is not the open one; its labels are offered. */
@@ -63,7 +63,7 @@
 </script>
 
 <Dialog bind:open={labels.picking} title={t("labels.pickTitle", { n: keys.length })} size="sm">
-	<input bind:this={input} class="lm-input lm-pick__filter" placeholder={t("labels.filter")} aria-label={t("labels.filter")} bind:value={query} onkeydown={onKey} oninput={() => (active = 0)} />
+	<TextField bind:ref={input} label={t("labels.filter")} hideLabel placeholder={t("labels.filter")} bind:value={query} onkeydown={onKey} oninput={() => (active = 0)} />
 	<ul class="lm-pick" role="listbox" aria-label={t("labels.title")} aria-multiselectable="true">
 		{#each options as l, i (l.id)}
 			{@const mark = labels.mark(l, keys)}
@@ -92,18 +92,13 @@
 </Dialog>
 
 <style>
-	.lm-pick__filter {
-		width: 100%;
-		box-sizing: border-box;
-		margin-bottom: var(--ca-space-2-5);
-	}
 	.lm-pick {
 		list-style: none;
-		margin: 0;
+		margin: var(--ca-space-2-5) 0 0;
 		padding: 0;
 		max-height: 50vh;
 		overflow: auto;
-		border: 1px solid var(--ca-outline-subtle);
+		border: 1px solid var(--ca-edge-surface);
 	}
 	.lm-pick__item {
 		width: 100%;
@@ -128,7 +123,7 @@
 		flex-shrink: 0;
 		display: grid;
 		place-items: center;
-		border: 1px solid var(--ca-outline-strong);
+		border: 1px solid var(--ca-edge-boundary);
 	}
 	.lm-pick__none {
 		padding: var(--ca-space-4);

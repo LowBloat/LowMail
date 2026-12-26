@@ -1,22 +1,24 @@
 <script lang="ts">
-	import { Button, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, IconButton, Select, Spinner, Tooltip } from "@codeatlasdev/ui";
+	import { MediaQuery } from "svelte/reactivity";
+	import { Button, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, IconButton, Select, Spinner, Tooltip, formatDate, toast } from "@codeatlasdev/ui";
 	import { CalendarClock, Ellipsis, File as FileIcon, MailQuestionMark, Minus, Paperclip, Send, Sparkles, Trash2, X } from "@lucide/svelte";
 	import { isDesktop, uploadFromDisk } from "../../api";
 	import { compose } from "../../state/compose.svelte";
 	import { unified } from "../../state/unified.svelte";
 	import { FOLLOW_UP_DAYS, FOLLOW_UP_PRESETS, afterDays, choiceOf } from "../../followup";
-	import { t } from "../../i18n/index.svelte";
+	import { i18n, t } from "../../i18n/index.svelte";
 	import { size, whenText } from "../../format";
 	import type { Priority } from "../../types";
 	import RecipientField from "./RecipientField.svelte";
 	import Editor from "./Editor.svelte";
 	import WhenDialog from "../mail/WhenDialog.svelte";
 	import { SCHEDULE_PRESETS, presets } from "../../timing";
-	import { toast } from "@codeatlasdev/ui";
 	import { ai } from "../../state/ai.svelte";
 	import ComposeAi from "./ComposeAi.svelte";
 	import ComposePgp from "./ComposePgp.svelte";
 
+	/** The action bar of a phone has no room for every action: some move to its menu. */
+	const phone = new MediaQuery("max-width: 599.98px");
 	let fileInput: HTMLInputElement | undefined = $state();
 	let laterChoices = $state(presets(SCHEDULE_PRESETS));
 	let pickingLater = $state(false);
@@ -59,7 +61,7 @@
 		else d.followUp = value === "off" ? null : afterDays(Number(value));
 	}
 	const status = $derived(
-		compose.saving ? t("compose.saving") : compose.savedAt ? t("compose.savedAt", { time: new Date(compose.savedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }) : "",
+		compose.saving ? t("compose.saving") : compose.savedAt ? t("compose.savedAt", { time: formatDate(compose.savedAt, i18n.dateLocale, { hour: "2-digit", minute: "2-digit" }) }) : "",
 	);
 
 	function onKeydown(e: KeyboardEvent) {
@@ -120,15 +122,19 @@
 		ondragover={(e) => e.dataTransfer?.types.includes("Files") && e.preventDefault()}
 		ondrop={onDrop}
 	>
-		<div class="lm-bar">
+		<div class="lm-bar" data-ca-audit-ignore="text-zoom: the subject is under it">
 			<span class="lm-bar__title">{title}</span>
 			<span class="lm-hint lm-compose__status" aria-live="polite">{status}</span>
 			<span class="lm-spacer"></span>
 			<Tooltip content={t("compose.minimize")}>
-				<IconButton variant="text" size="sm" aria-label={t("compose.minimize")} onclick={() => compose.hide()}><Minus size={16} /></IconButton>
+				{#snippet triggerChild(props)}
+					<IconButton {...props} variant="ghost" size="sm" aria-label={t("compose.minimize")} onclick={() => compose.hide()}><Minus size={16} /></IconButton>
+				{/snippet}
 			</Tooltip>
 			<Tooltip content={t("compose.close")}>
-				<IconButton variant="text" size="sm" aria-label={t("compose.close")} onclick={() => compose.closeAsking()}><X size={16} /></IconButton>
+				{#snippet triggerChild(props)}
+					<IconButton {...props} variant="ghost" size="sm" aria-label={t("compose.close")} onclick={() => compose.closeAsking()}><X size={16} /></IconButton>
+				{/snippet}
 			</Tooltip>
 		</div>
 
@@ -214,7 +220,9 @@
 				{/if}
 			</DropdownMenu>
 			<Tooltip content={t("compose.attach")}>
-				<IconButton variant="outlined" aria-label={t("compose.attach")} onclick={attach}><Paperclip size={16} /></IconButton>
+				{#snippet triggerChild(props)}
+					<IconButton {...props} variant="outlined" aria-label={t("compose.attach")} onclick={attach}><Paperclip size={16} /></IconButton>
+				{/snippet}
 			</Tooltip>
 			{#if ai.enabled}
 				<DropdownMenu side="top" align="start">
@@ -243,7 +251,9 @@
 				<DropdownMenuSeparator />
 				<DropdownMenuLabel>{isDesktop ? t("followup.ruleDesktopShort") : t("followup.ruleWebShort")}</DropdownMenuLabel>
 			</DropdownMenu>
-			<Button variant="ghost" loading={compose.saving} onclick={() => compose.save()}>{t("compose.saveDraft")}</Button>
+			{#if !phone.current}
+				<Button variant="ghost" loading={compose.saving} onclick={() => compose.save()}>{t("compose.saveDraft")}</Button>
+			{/if}
 			<span class="lm-spacer"></span>
 			<DropdownMenu side="top" align="end">
 				{#snippet triggerChild(props)}
@@ -258,10 +268,19 @@
 				<DropdownMenuSeparator />
 				<DropdownMenuCheckboxItem checked={d.requestReceipt} onCheckedChange={(c) => d && (d.requestReceipt = c)}>{t("compose.requestReceipt")}</DropdownMenuCheckboxItem>
 				<DropdownMenuCheckboxItem checked={d.html !== null} onCheckedChange={(c) => compose.setHtml(c)}>{t("compose.richText")}</DropdownMenuCheckboxItem>
+				{#if phone.current}
+					<DropdownMenuSeparator />
+					<DropdownMenuItem onclick={() => compose.save()}>{t("compose.saveDraft")}</DropdownMenuItem>
+					<DropdownMenuItem onclick={() => compose.discard()}>{t("compose.discard.action")}</DropdownMenuItem>
+				{/if}
 			</DropdownMenu>
-			<Tooltip content={t("compose.discard.action")}>
-				<IconButton variant="text" aria-label={t("compose.discard.action")} onclick={() => compose.discard()}><Trash2 size={16} /></IconButton>
-			</Tooltip>
+			{#if !phone.current}
+				<Tooltip content={t("compose.discard.action")}>
+					{#snippet triggerChild(props)}
+						<IconButton {...props} variant="ghost" aria-label={t("compose.discard.action")} onclick={() => compose.discard()}><Trash2 size={16} /></IconButton>
+					{/snippet}
+				</Tooltip>
+			{/if}
 		</div>
 
 		<input
@@ -322,7 +341,11 @@
 		align-items: center;
 		gap: var(--ca-space-2-5);
 		min-height: var(--lm-field-row);
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
+	}
+	/* The line of the row shows the focus: a ring would box the text in. */
+	.lm-compose__row:has(.lm-compose__subject:focus) {
+		border-bottom-color: var(--ca-edge-focus);
 	}
 	.lm-compose__label {
 		flex: 0 0 var(--lm-label-w);
@@ -345,7 +368,7 @@
 		display: flex;
 		gap: var(--ca-space-3-5);
 		padding: var(--ca-space-3-5) 0 0 var(--ca-space-3-5);
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 		align-self: stretch;
 	}
 	.lm-link {
@@ -366,7 +389,7 @@
 		min-width: 0;
 		height: var(--lm-control-lg);
 		border: 0;
-		outline: none;
+		outline-color: transparent;
 		background: transparent;
 		color: var(--ca-text-primary);
 		font: inherit;
@@ -388,7 +411,7 @@
 		max-width: var(--lm-attach-max-w);
 		height: var(--lm-tool-wide);
 		padding: 0 var(--ca-space-1-5) 0 var(--ca-space-2-5);
-		border: 1px solid var(--ca-outline-default);
+		border: 1px solid var(--lm-edge-frame);
 		background: var(--ca-surface-sunken);
 		font-size: var(--ca-font-size-button);
 	}
@@ -421,13 +444,16 @@
 		min-height: var(--lm-plain-min-h);
 		resize: none;
 		padding: var(--ca-space-4) var(--ca-space-4-5);
-		border: 1px solid var(--ca-outline-default);
+		border: 1px solid var(--ca-edge-boundary);
 		background: var(--ca-surface-base);
 		color: var(--ca-text-primary);
 		font-family: var(--ca-font-mono);
 		font-size: var(--ca-font-size-button);
 		line-height: 1.55;
-		outline: none;
+		outline-color: transparent;
+	}
+	.lm-compose__plain:focus {
+		border-color: var(--ca-edge-focus);
 	}
 	.lm-compose__actions {
 		display: flex;
@@ -443,7 +469,7 @@
 		display: grid;
 		place-items: center;
 		background: color-mix(in oklab, var(--lm-signal) 18%, transparent);
-		border: var(--lm-stroke) dashed var(--ca-outline-strong);
+		border: var(--lm-stroke) dashed var(--ca-edge-boundary);
 		font-size: var(--ca-font-size-h4);
 		font-weight: 700;
 		pointer-events: none;
@@ -453,7 +479,7 @@
 		display: grid;
 		place-items: center;
 	}
-	@media (max-width: 640px) {
+	@media (max-width: 599.98px) {
 		.lm-hide-phone {
 			display: none;
 		}

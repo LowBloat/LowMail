@@ -2,7 +2,7 @@
 	// dav: calendars and contacts on a CalDAV/CardDAV server: the server and
 	// user name (the mail password is used), the address book the contacts
 	// sync with, the calendars shown and where new events go.
-	import { Alert, Button, FormSection, Row, Select, SettingItem, Spinner, Stack, Switch, TextField, toast } from "@codeatlasdev/ui";
+	import { Alert, Button, FormSection, Flex, Select, SettingItem, Spinner, Stack, Switch, TextField, toast } from "@codeatlasdev/ui";
 	import { RefreshCw } from "@lucide/svelte";
 	import { onMount } from "svelte";
 	import type { DavSettings } from "../../dav";
@@ -70,7 +70,7 @@
 	<Alert severity="info">{t("dav.unavailable")}</Alert>
 {:else}
 	<FormSection layout="stack">
-		<Stack gap={12}>
+		<Stack gap="5">
 			<Switch label={t("dav.enable")} bind:checked={enabled} />
 			<TextField
 				label={t("dav.url")}
@@ -82,9 +82,9 @@
 				bind:value={url}
 			/>
 			<TextField label={t("dav.username")} description={t("dav.usernameHint")} placeholder={status.defaultUsername} autocomplete="off" spellcheck={false} bind:value={username} />
-			<Row justify="flex-end" gap={8}>
+			<Flex justify="end" gap="2">
 				<Button variant="filled" loading={saving} onclick={save}>{t("action.save")}</Button>
-			</Row>
+			</Flex>
 		</Stack>
 	</FormSection>
 

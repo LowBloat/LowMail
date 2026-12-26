@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From the interface's theme (src/theme.ts) and the logo. -->
+<resources>
+    <color name="background">#F1F3EE</color>
+    <color name="brand">#B3361F</color>
+    <color name="logo_coral">#FF6F59</color>
+    <color name="logo_ink">#171A17</color>
+    <color name="logo_paper">#F1F3EE</color>
+</resources>

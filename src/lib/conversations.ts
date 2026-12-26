@@ -1,6 +1,6 @@
 /**
  * The message list grouped by conversation (the engine groups, see
- * crates/lowmail-core/src/threads.rs): what a conversation's row shows and
+ * internal/threads): what a conversation's row shows and
  * which rows and messages a list of conversations stands for. No state here,
  * so it can be tested on its own.
  */

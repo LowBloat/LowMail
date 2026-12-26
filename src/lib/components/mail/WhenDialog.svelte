@@ -1,11 +1,11 @@
 <script lang="ts">
 	// labels-snooze-schedule: picks a date and time from presets ("tomorrow
 	// morning") or a custom one. Used to snooze, schedule and reschedule.
-	import { Button, Dialog, Row } from "@codeatlasdev/ui";
-	import { Clock } from "@lucide/svelte";
+	import { Button, DatePicker, Dialog, Flex } from "@codeatlasdev/ui";
 	import { untrack } from "svelte";
 	import { t } from "../../i18n/index.svelte";
 	import { whenText } from "../../format";
+	import { submitOnEnter } from "../../shortcuts";
 	import { defaultCustom, fromLocalInput, presets, toLocalInput, type PresetId } from "../../timing";
 
 	let {
@@ -69,17 +69,15 @@
 			</li>
 		{/each}
 	</ul>
-	<form class="lm-when__custom" onsubmit={submit}>
-		<label class="lm-when__label" for="lm-when-input"><Clock size={14} /> {t("when.custom")}</label>
-		<input id="lm-when-input" class="lm-input" type="datetime-local" bind:value={custom} min={toLocalInput(now.getTime())} aria-invalid={error ? "true" : undefined} oninput={() => (error = "")} />
-		{#if error}<p class="lm-when__error" role="alert">{error}</p>{/if}
+	<form class="lm-when__custom" onsubmit={submit} {@attach submitOnEnter}>
+		<DatePicker label={t("when.custom")} granularity="minute" weekStartsOn="locale" bind:value={custom} minValue={toLocalInput(now.getTime())} {error} onchange={() => (error = "")} />
 	</form>
 	{#if notice}<p class="lm-hint lm-when__notice">{notice}</p>{/if}
 	{#snippet actions()}
-		<Row gap={8} justify="flex-end">
+		<Flex gap="2" justify="end">
 			<Button variant="ghost" onclick={() => (open = false)}>{t("action.cancel")}</Button>
 			<Button variant="filled" onclick={() => submit()}>{confirmLabel}</Button>
-		</Row>
+		</Flex>
 	{/snippet}
 </Dialog>
 
@@ -88,7 +86,7 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		border: 1px solid var(--ca-outline-subtle);
+		border: 1px solid var(--ca-edge-surface);
 	}
 	.lm-when__item {
 		width: 100%;
@@ -110,20 +108,7 @@
 		background: var(--lm-row-open);
 	}
 	.lm-when__custom {
-		display: flex;
-		flex-direction: column;
-		gap: var(--ca-space-1-5);
 		margin-top: var(--ca-space-4);
-	}
-	.lm-when__label {
-		display: flex;
-		align-items: center;
-		gap: var(--ca-space-1-5);
-		font-weight: 600;
-	}
-	.lm-when__error {
-		margin: 0;
-		color: var(--ca-text-danger);
 	}
 	.lm-when__notice {
 		margin: var(--ca-space-3) 0 0;

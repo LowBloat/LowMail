@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { AlertDialog, toast } from "@codeatlasdev/ui";
-	import { callAs, currentAccountId, openExternal } from "../../api";
+	import { callAs, currentAccountId } from "../../api";
+	import { openLink } from "../../open-link";
 	import { app } from "../../state/app.svelte";
 	import { errorDetail, errorText, t } from "../../i18n/index.svelte";
 	import type { Message, UnsubscribeInfo, UnsubscribeMethod, UnsubscribeOption, UnsubscribeResult } from "../../types";
@@ -74,7 +75,7 @@
 		// A page: open it while the click still counts as a user gesture, so
 		// the browser does not block the window.
 		if (chosen.method === "browser" && chosen.url) {
-			await openExternal(chosen.url);
+			await openLink(chosen.url);
 			return;
 		}
 		try {
@@ -87,7 +88,7 @@
 				saveCopy: app.settings.saveSent,
 			});
 			if (result.method === "browser") {
-				if (result.url) await openExternal(result.url);
+				if (result.url) await openLink(result.url);
 				return;
 			}
 			if (m.unsubscribeInfo) m.unsubscribeInfo.unsubscribedAt = result.unsubscribedAt;
@@ -107,7 +108,7 @@
 	/** The toast's button: a page opens at once (the click is the gesture); an e-mail is confirmed in the dialog first. */
 	function tryNext(m: Message, next: UnsubscribeOption) {
 		if (next.method === "browser" && next.url) {
-			void openExternal(next.url);
+			void openLink(next.url);
 		} else if (sameMessage(m, message)) {
 			fallback = next.method;
 			open = true;
@@ -153,7 +154,7 @@
 		gap: var(--ca-space-1) var(--ca-space-3);
 		margin: 0;
 		padding: var(--ca-space-2) var(--ca-space-3);
-		border: 1px solid var(--ca-outline-subtle);
+		border: 1px solid var(--ca-edge-surface);
 		font-size: var(--ca-font-size-body2);
 	}
 	.lm-unsub__label {

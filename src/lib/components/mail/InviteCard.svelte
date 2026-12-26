@@ -9,6 +9,7 @@
 	import { displayName } from "../../format";
 	import { describeRecurrence, describeWhen } from "../../invite-time";
 	import type { Attendee, Invite, Message, MyResponse, PartStat } from "../../types";
+	import LinkedText from "../LinkedText.svelte";
 
 	let { message, invite }: { message: Message; invite: Invite } = $props();
 
@@ -155,7 +156,7 @@
 		{/if}
 		{#if invite.location}
 			<dt><MapPin size={14} aria-label={t("invite.where")} /></dt>
-			<dd class="lm-invite__text">{invite.location}</dd>
+			<dd class="lm-invite__text"><LinkedText text={invite.location} /></dd>
 		{/if}
 		{#if invite.organizer}
 			<dt><User size={14} aria-label={t("invite.organizer")} /></dt>
@@ -241,7 +242,7 @@
 		gap: var(--ca-space-2-5);
 		margin: 0 var(--ca-space-7) var(--ca-space-4);
 		padding: var(--ca-space-3-5) var(--ca-space-4);
-		border: 1px solid var(--ca-outline-default);
+		border: 1px solid var(--lm-edge-frame);
 		border-left: var(--lm-accent) solid var(--lm-signal);
 		background: var(--ca-surface-sunken);
 		font-size: var(--ca-font-size-button);
@@ -342,7 +343,7 @@
 		font-weight: 600;
 		margin-right: var(--ca-space-1);
 	}
-	@media (max-width: 520px) {
+	@container (max-width: 400px) {
 		.lm-invite {
 			margin-left: var(--ca-space-4-5);
 			margin-right: var(--ca-space-4-5);

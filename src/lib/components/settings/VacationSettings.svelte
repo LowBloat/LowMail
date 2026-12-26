@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from "svelte";
-	import { Alert, Button, FormSection, NumberField, Row, Spinner, Stack, Switch, TextArea, TextField } from "@codeatlasdev/ui";
+	import { Alert, Button, FormSection, NumberField, Flex, Spinner, Stack, Switch, TextArea, TextField } from "@codeatlasdev/ui";
 	import { app } from "../../state/app.svelte";
 	import { filters } from "../../state/filters.svelte";
 	import { t } from "../../i18n/index.svelte";
@@ -43,19 +43,19 @@
 		<Alert severity="info">{t("vacation.active")}</Alert>
 	{/if}
 	<FormSection layout="stack">
-		<Stack gap={12}>
+		<Stack gap="5">
 			<Switch label={t("vacation.enabled")} bind:checked={form.enabled} />
-			<Row gap={12} wrap>
+			<Flex gap="3" wrap>
 				<TextField label={t("vacation.start")} type="date" value={form.start ?? ""} onchange={(v) => form && (form.start = v || null)} />
 				<TextField label={t("vacation.end")} type="date" value={form.end ?? ""} onchange={(v) => form && (form.end = v || null)} />
-			</Row>
+			</Flex>
 			<TextField label={t("vacation.subject")} bind:value={form.subject} />
 			<TextArea label={t("vacation.body")} bind:value={form.body} rows={7} />
 			<NumberField label={t("vacation.days")} description={t("vacation.daysHint")} min={1} max={30} bind:value={form.days} />
 			<TextField label={t("vacation.addresses")} description={t("vacation.addressesHint", { email: app.account?.email ?? "" })} bind:value={addresses} />
-			<Row justify="flex-end">
+			<Flex justify="end">
 				<Button variant="filled" loading={filters.saving} onclick={save}>{t("action.save")}</Button>
-			</Row>
+			</Flex>
 		</Stack>
 	</FormSection>
 {/if}

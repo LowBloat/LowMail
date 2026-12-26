@@ -57,7 +57,7 @@
 		gap: var(--ca-space-3);
 		width: min(var(--lm-snackbar-w), calc(100vw - var(--lm-rail-w) - var(--ca-space-8)));
 		padding: var(--ca-space-3) var(--ca-space-3) var(--ca-space-4) var(--ca-space-4);
-		border: 1px solid var(--ca-outline-default);
+		border: 1px solid var(--lm-edge-frame);
 		background: var(--ca-surface-raised);
 		color: var(--ca-text-primary);
 		font-size: var(--ca-font-size-body2);
@@ -117,7 +117,7 @@
 		bottom: 0;
 		--ca-progress-height: var(--lm-accent);
 	}
-	@media (max-width: 640px) {
+	@media (max-width: 599.98px) {
 		.lm-snackbar {
 			left: var(--ca-space-4);
 			width: calc(100vw - var(--ca-space-8));

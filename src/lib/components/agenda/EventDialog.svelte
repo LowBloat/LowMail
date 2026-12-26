@@ -2,13 +2,15 @@
 	// dav: creates, changes and deletes a simple event. A repeating event
 	// keeps its times (only its title, place and notes change); one in a
 	// read-only calendar is only shown.
-	import { Alert, Button, Dialog, Row, Select, Switch, TextArea, TextField, toast } from "@codeatlasdev/ui";
+	import { Alert, Button, DatePicker, Dialog, Flex, Select, Switch, TextArea, TextField, Time, TimeField, parseTime, toast } from "@codeatlasdev/ui";
 	import { Repeat, Trash2 } from "@lucide/svelte";
 	import { untrack } from "svelte";
 	import { fieldsOf, inputOf, newFields, type EventFields, type Occurrence } from "../../dav";
 	import { dav } from "../../state/dav.svelte";
 	import { confirm } from "../../state/dialogs.svelte";
 	import { errorText, t } from "../../i18n/index.svelte";
+	import { submitOnEnter } from "../../shortcuts";
+	import LinkedText from "../LinkedText.svelte";
 
 	let { open = $bindable(false), occurrence, day }: { open?: boolean; occurrence: Occurrence | null; day: Date } = $props();
 
@@ -20,6 +22,8 @@
 	const existing = $derived(occurrence !== null);
 	const readonly = $derived(!!occurrence && !!dav.calendar(occurrence.calendar)?.readonly);
 	const recurring = $derived(!!occurrence?.recurring);
+	/** The times of a repeating event stay as they are. */
+	const fixed = $derived(readonly || recurring);
 	const calendars = $derived(dav.writable.map((c) => ({ value: c.href, label: c.name })));
 
 	// Fresh fields each time it opens.
@@ -32,6 +36,10 @@
 			error = "";
 		});
 	});
+
+	/** The fields keep `HH:MM` text; empty while a time is half typed. */
+	const timeOf = (text: string) => (text ? parseTime(text) : undefined);
+	const textOf = (time: Time | undefined) => time?.toString().slice(0, 5) ?? "";
 
 	async function save(e?: SubmitEvent) {
 		e?.preventDefault();
@@ -79,8 +87,13 @@
 	}
 </script>
 
-<Dialog bind:open title={existing ? t("agenda.edit") : t("agenda.new")} size="md">
-	<form class="lm-event" onsubmit={save}>
+<Dialog
+	bind:open
+	title={existing ? t("agenda.edit") : t("agenda.new")}
+	size="md"
+	data-ca-audit-ignore="button-hierarchy-order, target-size: Save is the last of the footer, Close the cross of the kit's header; the time segments are the kit's"
+>
+	<form class="lm-event" onsubmit={save} {@attach submitOnEnter}>
 		<TextField label={t("agenda.field.title")} bind:value={fields.summary} required disabled={readonly} oninput={() => (error = "")} />
 		{#if recurring}
 			<p class="lm-hint lm-event__note"><Repeat size={14} /> {t("agenda.recurringHint")}</p>
@@ -88,32 +101,31 @@
 		{#if readonly}
 			<Alert severity="info">{t("agenda.readonly")}</Alert>
 		{/if}
-		<Switch label={t("agenda.allDay")} bind:checked={fields.allDay} disabled={readonly || recurring} />
+		<Switch label={t("agenda.allDay")} bind:checked={fields.allDay} disabled={fixed} />
 		<div class="lm-event__times">
-			<label class="lm-event__label" for="lm-event-start">{t("agenda.field.start")}</label>
 			<div class="lm-event__pair">
-				<input id="lm-event-start" class="lm-input" type="date" bind:value={fields.startDate} disabled={readonly || recurring} oninput={() => (error = "")} />
+				<DatePicker label={t("agenda.field.start")} weekStartsOn="locale" bind:value={fields.startDate} disabled={fixed} onchange={() => (error = "")} />
 				{#if !fields.allDay}
-					<input class="lm-input" type="time" aria-label={t("agenda.field.startTime")} bind:value={fields.startTime} disabled={readonly || recurring} oninput={() => (error = "")} />
+					<TimeField label={t("agenda.field.startTime")} value={timeOf(fields.startTime)} disabled={fixed} onchange={(v) => ((fields.startTime = textOf(v)), (error = ""))} />
 				{/if}
 			</div>
-			<label class="lm-event__label" for="lm-event-end">{t("agenda.field.end")}</label>
 			<div class="lm-event__pair">
-				<input id="lm-event-end" class="lm-input" type="date" bind:value={fields.endDate} disabled={readonly || recurring} oninput={() => (error = "")} />
+				<DatePicker label={t("agenda.field.end")} weekStartsOn="locale" bind:value={fields.endDate} disabled={fixed} onchange={() => (error = "")} />
 				{#if !fields.allDay}
-					<input class="lm-input" type="time" aria-label={t("agenda.field.endTime")} bind:value={fields.endTime} disabled={readonly || recurring} oninput={() => (error = "")} />
+					<TimeField label={t("agenda.field.endTime")} value={timeOf(fields.endTime)} disabled={fixed} onchange={(v) => ((fields.endTime = textOf(v)), (error = ""))} />
 				{/if}
 			</div>
 		</div>
 		<TextField label={t("agenda.field.location")} bind:value={fields.location} disabled={readonly} />
 		<TextArea label={t("agenda.field.notes")} bind:value={fields.description} rows={3} maxlength={20000} disabled={readonly} />
+		<LinkedText only text={`${fields.location}\n${fields.description}`} />
 		{#if !existing && calendars.length > 1}
 			<Select label={t("agenda.field.calendar")} value={calendar} options={calendars} onchange={(v) => (calendar = v)} />
 		{/if}
 		{#if error}<p class="lm-event__error" role="alert">{error}</p>{/if}
 	</form>
 	{#snippet actions()}
-		<Row gap={8} justify="flex-end">
+		<Flex gap="2" justify="end">
 			{#if existing && !readonly}
 				<Button variant="ghost" tone="neutral" disabled={busy} onclick={remove}>
 					{#snippet leading()}<Trash2 size={14} />{/snippet}
@@ -125,7 +137,7 @@
 			{#if !readonly}
 				<Button variant="filled" loading={busy} onclick={() => save()}>{t("action.save")}</Button>
 			{/if}
-		</Row>
+		</Flex>
 	{/snippet}
 </Dialog>
 
@@ -143,21 +155,12 @@
 	}
 	.lm-event__times {
 		display: grid;
-		grid-template-columns: max-content 1fr;
-		align-items: center;
-		gap: var(--ca-space-2) var(--ca-space-3);
-	}
-	.lm-event__label {
-		font-size: var(--ca-font-size-button);
-		color: var(--ca-text-secondary);
+		gap: var(--ca-space-3);
 	}
 	.lm-event__pair {
-		display: flex;
-		gap: var(--ca-space-2);
-		min-width: 0;
-	}
-	.lm-event__pair input {
-		flex: 1;
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(var(--lm-event-field-min-w), 1fr));
+		gap: var(--ca-space-3);
 	}
 	.lm-event__error {
 		margin: 0;

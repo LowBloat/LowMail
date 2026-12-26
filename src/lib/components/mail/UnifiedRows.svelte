@@ -39,7 +39,7 @@
 		list-style: none;
 		margin: 0;
 		padding: 0 0 var(--ca-space-2);
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 		margin-bottom: var(--ca-space-2);
 	}
 	.lm-vfolder {

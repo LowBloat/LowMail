@@ -138,4 +138,12 @@
 	}
 </script>
 
-<CommandPalette {modules} bind:open={palette.open} bind:query {onNavigate} shortcut={false} minQueryLength={Number.MAX_SAFE_INTEGER} />
+<CommandPalette
+	{modules}
+	bind:open={palette.open}
+	bind:query
+	{onNavigate}
+	shortcut={false}
+	minQueryLength={Number.MAX_SAFE_INTEGER}
+	data-ca-audit-ignore="text-zoom, target-size: the list of the kit's palette scrolls"
+/>

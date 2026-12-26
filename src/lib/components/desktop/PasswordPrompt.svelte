@@ -64,7 +64,7 @@
 <div class="lm-password">
 	{#if oauth}
 		<AuthCard title={t("oauth.again", { email: account.email })} subtitle={t("oauth.againWhy", { name: oauth.name })}>
-			<Stack gap={12}>
+			<Stack gap="5">
 				{#if busy}<Alert severity="info">{t("oauth.waiting")}</Alert>{/if}
 				{#if error}<Alert severity="error">{error}</Alert>{/if}
 				<Button variant="filled" fullWidth loading={busy} onclick={signInAgain}>
@@ -78,7 +78,7 @@
 	{:else}
 		<AuthCard title={t("account.passwordFor", { email: account.email })} subtitle={t("account.passwordWhy")}>
 			<form onsubmit={submit}>
-				<Stack gap={12}>
+				<Stack gap="5">
 					<TextField label={t("login.password")} type="password" revealable bind:value={password} autocomplete="current-password" />
 					{#if error}<Alert severity="error">{error}</Alert>{/if}
 					<Button variant="filled" type="submit" fullWidth loading={busy}>{t("account.connect")}</Button>

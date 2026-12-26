@@ -1,5 +1,5 @@
 /** New-mail notifications: native on the desktop, the Notification API in browsers. */
-import { isDesktop } from "./api";
+import { desktop, isDesktop } from "./api";
 
 let asked = false;
 
@@ -7,10 +7,7 @@ let asked = false;
 export async function notify(title: string, body: string, onClick?: () => void, tag = "lowmail-new") {
 	if (typeof document !== "undefined" && document.hasFocus()) return;
 	if (isDesktop) {
-		const n = await import("@tauri-apps/plugin-notification");
-		let granted = await n.isPermissionGranted();
-		if (!granted) granted = (await n.requestPermission()) === "granted";
-		if (granted) n.sendNotification({ title, body });
+		await desktop.invoke("notify", { title, body, tag });
 		return;
 	}
 	if (!("Notification" in window)) return;
@@ -29,10 +26,7 @@ export async function notify(title: string, body: string, onClick?: () => void, 
 
 /** Asks for permission from a user gesture (the settings switch). */
 export async function requestNotificationPermission(): Promise<boolean> {
-	if (isDesktop) {
-		const n = await import("@tauri-apps/plugin-notification");
-		return (await n.isPermissionGranted()) || (await n.requestPermission()) === "granted";
-	}
+	if (isDesktop) return desktop.invoke<boolean>("notifications_allowed");
 	if (!("Notification" in window)) return false;
 	return (await Notification.requestPermission()) === "granted";
 }

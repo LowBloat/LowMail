@@ -1,6 +1,6 @@
 <script lang="ts">
 	// labels-snooze-schedule: creates a label or renames and recolours one.
-	import { Button, Dialog, Row, SwatchGroup, TextField } from "@codeatlasdev/ui";
+	import { Button, Dialog, Flex, SwatchGroup, TextField } from "@codeatlasdev/ui";
 	import { focusTextField } from "@codeatlasdev/ui/actions";
 	import { labels } from "../../state/labels.svelte";
 	import { mail } from "../../state/mail.svelte";
@@ -58,10 +58,10 @@
 			<p class="lm-label-form__preview"><span class="lm-label" data-color={color}>{name.trim() || t("labels.name")}</span></p>
 		</form>
 		{#snippet actions()}
-			<Row gap={8} justify="flex-end">
+			<Flex gap="2" justify="end">
 				<Button variant="ghost" onclick={close}>{t("action.cancel")}</Button>
 				<Button variant="filled" loading={saving} disabled={!name.trim()} onclick={() => submit()}>{isNew ? t("action.create") : t("action.save")}</Button>
-			</Row>
+			</Flex>
 		{/snippet}
 	</Dialog>
 {/if}

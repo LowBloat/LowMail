@@ -51,7 +51,7 @@
 	{/snippet}
 	<AuthCard title={t("login.title")} subtitle={domain ? t("login.subtitleDomain", { domain }) : t("login.subtitle")}>
 		<form onsubmit={submit} novalidate>
-			<Stack gap={12}>
+			<Stack gap="5">
 				<TextField
 					label={t("login.email")}
 					type={domain ? "text" : "email"}

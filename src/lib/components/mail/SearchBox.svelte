@@ -4,7 +4,7 @@
 	 * Ctrl+Space opens the list, Enter or Tab picks, Escape closes), the
 	 * filter panel kept in sync with the text, and saving the search.
 	 */
-	import { Button, Checkbox, Popover, Select, Switch } from "@codeatlasdev/ui";
+	import { Button, Checkbox, DateField, Popover, Select, Switch, TextField } from "@codeatlasdev/ui";
 	import { BookmarkPlus, Search, SlidersHorizontal, Sparkles, X } from "@lucide/svelte";
 	import { tick } from "svelte";
 	import { call } from "../../api";
@@ -206,8 +206,8 @@
 		errors = [];
 	}
 
-	function onResidualInput(e: Event & { currentTarget: HTMLInputElement }) {
-		residual = e.currentTarget.value;
+	function onResidualInput(value: string) {
+		residual = value;
 		text = fromPanel({ ...panel, text: residual });
 		errors = [];
 	}
@@ -262,20 +262,11 @@
 				<button {...props} type="button" class="lm-search__tool" class:lm-search__tool--on={searching} aria-label={t("search.filters")} title={t("search.filters")} onclick={openFilters}><SlidersHorizontal size={15} /></button>
 			{/snippet}
 			<form class="lm-filters" onsubmit={(e) => (e.preventDefault(), applyFilters())}>
-				<label class="lm-filters__field">
-					<span>{t("search.text")}</span>
-					<input class="lm-input" type="search" value={residual} oninput={onResidualInput} />
-				</label>
+				<TextField label={t("search.text")} type="search" size="sm" value={residual} oninput={onResidualInput} />
 				<Select label={t("search.scope.label")} size="sm" value={scope} options={scopes} onchange={(v) => (scope = v as SearchScope)} />
 				<div class="lm-filters__row">
-					<label class="lm-filters__field">
-						<span>{t("search.since")}</span>
-						<input class="lm-input" type="date" value={panel.after ?? ""} onchange={(e) => setField("after", e.currentTarget.value || null)} />
-					</label>
-					<label class="lm-filters__field">
-						<span>{t("searchOps.panel.before")}</span>
-						<input class="lm-input" type="date" value={panel.before ?? ""} onchange={(e) => setField("before", e.currentTarget.value || null)} />
-					</label>
+					<DateField native label={t("search.since")} size="sm" value={panel.after ?? ""} onchange={(v) => setField("after", v || null)} />
+					<DateField native label={t("searchOps.panel.before")} size="sm" value={panel.before ?? ""} onchange={(v) => setField("before", v || null)} />
 				</div>
 				<Checkbox label={t("search.unread")} checked={panel.unread} onchange={(c) => setField("unread", c)} />
 				<Checkbox label={t("search.flagged")} checked={panel.flagged} onchange={(c) => setField("flagged", c)} />
@@ -329,12 +320,12 @@
 		gap: var(--ca-space-2);
 		height: var(--lm-control);
 		padding: 0 var(--ca-space-0-5) 0 var(--ca-space-3);
-		border: 1px solid var(--ca-outline-default);
+		border: 1px solid var(--ca-edge-boundary);
 		background: var(--ca-surface-sunken);
 		color: var(--ca-text-secondary);
 	}
 	.lm-search:focus-within {
-		border-color: var(--ca-outline-strong);
+		border-color: var(--ca-edge-focus);
 		background: var(--ca-surface-base);
 	}
 	.lm-search--invalid,
@@ -343,9 +334,10 @@
 	}
 	.lm-search input {
 		flex: 1;
+		align-self: stretch;
 		min-width: 0;
 		border: 0;
-		outline: none;
+		outline-color: transparent;
 		background: transparent;
 		color: var(--ca-text-primary);
 		font: inherit;
@@ -391,7 +383,7 @@
 		padding: var(--ca-space-1-5) 0;
 		list-style: none;
 		background: var(--ca-surface-raised, var(--ca-surface-base));
-		border: 1px solid var(--ca-outline-strong);
+		border: 1px solid var(--ca-edge-boundary);
 	}
 	.lm-suggest__item {
 		display: flex;
@@ -420,15 +412,6 @@
 	.lm-filters__row {
 		display: flex;
 		gap: var(--ca-space-2-5);
-	}
-	.lm-filters__field {
-		display: flex;
-		flex-direction: column;
-		gap: var(--ca-space-1-5);
-		flex: 1;
-		min-width: 0;
-		font-size: var(--ca-font-size-body2);
-		color: var(--ca-text-secondary);
 	}
 	.lm-filters__tip {
 		margin: 0;

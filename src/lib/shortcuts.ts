@@ -66,8 +66,18 @@ function typing(target: EventTarget | null) {
 	return !!el?.closest?.("input, textarea, select, [contenteditable=''], [contenteditable='true'], iframe");
 }
 
+/** Attached to forms with date and time pickers: their parts are not inputs,
+ * so Enter in them does not submit the form by itself. */
+export function submitOnEnter(form: HTMLFormElement) {
+	form.addEventListener("keydown", (e) => {
+		if (e.key !== "Enter" || e.defaultPrevented || (e.target as Element).getAttribute("role") !== "spinbutton") return;
+		e.preventDefault();
+		form.requestSubmit();
+	});
+}
+
 export function modalOpen() {
-	return !!document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"], dialog[open], [role="menu"]');
+	return !!document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"], dialog[open], [role="menu"]:not([data-state="closed"])');
 }
 
 /** The message the reply/forward shortcuts and commands act on. */

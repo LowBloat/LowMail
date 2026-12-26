@@ -4,29 +4,31 @@
 	 * Content-Security-Policy (remote images only when allowed), links opened
 	 * outside the app, height following the content.
 	 */
-	import { openExternal } from "../../api";
 	import { frameTheme } from "../../frame-theme";
-	import { t } from "../../i18n/index.svelte";
-	import { compose } from "../../state/compose.svelte";
-	import { confirm } from "../../state/dialogs.svelte";
+	import { clickedLink } from "../../links";
+	import { frameHead, frameSandbox } from "../../mail-frame";
+	import { follow } from "../../open-link";
 
 	let { html, remote = false, title, dark = false }: { html: string; remote?: boolean; title: string; dark?: boolean } = $props();
 
 	let frame: HTMLIFrameElement | undefined = $state();
 	let height = $state(120);
 	let observer: ResizeObserver | null = null;
+	/** The document the listeners below are on. */
+	let wired: Document | null = null;
+	let search = 0;
 
 	const plainOnly = $derived(/^<div class="lm-plain"/.test(html.trim()));
 	const darkText = $derived(dark && plainOnly);
 
 	const doc = $derived.by(() => {
 		const remoteSrc = remote ? " https: http:" : "";
-		const csp = `default-src 'none'; img-src data: cid:${remoteSrc}; style-src 'unsafe-inline'${remoteSrc}; font-src data:${remoteSrc}; media-src data:`;
+		const sources = `img-src data: cid:${remoteSrc}; style-src 'unsafe-inline'${remoteSrc}; font-src data:${remoteSrc}; media-src data:`;
 		// HTML mail is designed for white paper; plain text follows the app.
 		const theme = frameTheme(darkText ? "dark" : "light");
 		const colors = `color:${theme.text};background:${darkText ? theme.surface : "white"}`;
 		const [padY, padX] = theme.pad.roomy;
-		return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off"><style>
+		return `${frameHead(sources)}<meta http-equiv="x-dns-prefetch-control" content="off"><style>
 html{${colors}}
 body{margin:0;padding:${padY} ${padX};font:${theme.font}/1.55 ${theme.family};overflow-wrap:break-word;${colors}}
 img{max-width:100%;height:auto}
@@ -45,9 +47,10 @@ blockquote[type=cite]{margin:0 0 0 .8ex;padding-left:1ex;border-left:${theme.str
 		height = Math.max(60, Math.ceil(d.documentElement.scrollHeight));
 	}
 
-	function onLoad() {
-		const d = frame?.contentDocument;
-		if (!d) return;
+	/** Takes over a new document of the frame, once. */
+	function wire(d: Document) {
+		if (d === wired) return;
+		wired = d;
 		fit();
 		observer?.disconnect();
 		observer = new ResizeObserver(() => fit());
@@ -60,50 +63,39 @@ blockquote[type=cite]{margin:0 0 0 .8ex;padding-left:1ex;border-left:${theme.str
 			a.title = a.getAttribute("href") ?? "";
 			for (const inner of Array.from(a.querySelectorAll("[title]"))) inner.removeAttribute("title");
 		}
-		// Middle clicks would open links inside the app.
-		d.addEventListener("auxclick", (e) => {
-			if ((e.target as Element | null)?.closest?.("a[href]")) e.preventDefault();
-		});
-		d.addEventListener("click", (e) => {
-			const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+		const onClick = (e: MouseEvent) => {
+			const a = clickedLink(e);
 			if (!a) return;
-			const href = a.getAttribute("href") ?? "";
 			e.preventDefault();
-			if (href.startsWith("#")) {
-				d.getElementById(href.slice(1))?.scrollIntoView();
-			} else if (/^mailto:/i.test(href)) {
-				void compose.mailto(href);
-			} else if (/^(https?|tel|sms):/i.test(href)) {
-				void openLink(href, a.getAttribute("data-lm-link-host"));
-			}
-		});
-	}
-
-	/** The host a link opens, as the browser reads it (punycode shown as is). */
-	function hostOf(href: string): string {
-		try {
-			return new URL(href).hostname;
-		} catch {
-			return href;
-		}
-	}
-
-	/**
-	 * Opens a link outside the app. The engine marks links whose text shows
-	 * another site (`data-lm-link-host`); those ask first, naming both hosts.
-	 */
-	async function openLink(href: string, shownHost: string | null) {
-		if (shownHost) {
-			const ok = await confirm({
-				title: t("trust.link.title"),
-				description: t("trust.link.text", { shown: shownHost, actual: hostOf(href) }),
-				confirmLabel: t("trust.link.open"),
-				cancelLabel: t("action.cancel"),
-				destructive: true,
+			void follow(a.getAttribute("href") ?? "", {
+				shownHost: a.getAttribute("data-lm-link-host"),
+				anchor: (id) => (d.getElementById(id) ?? d.getElementsByName(id)[0])?.scrollIntoView(),
 			});
-			if (!ok) return;
-		}
-		void openExternal(href);
+		};
+		d.addEventListener("click", onClick);
+		// The middle button.
+		d.addEventListener("auxclick", onClick);
+	}
+
+	// The frame's `load` event waits for every image, a slow or dead one
+	// included: links work as soon as the message is on the screen.
+	$effect(() => {
+		void doc;
+		const look = () => {
+			const d = frame?.contentDocument;
+			if (d && d !== wired && d.URL === "about:srcdoc" && d.readyState !== "loading") wire(d);
+			else search = requestAnimationFrame(look);
+		};
+		look();
+		return () => cancelAnimationFrame(search);
+	});
+
+	function onLoad() {
+		cancelAnimationFrame(search);
+		const d = frame?.contentDocument;
+		if (!d) return;
+		wire(d);
+		fit();
 	}
 
 	$effect(() => () => observer?.disconnect());
@@ -114,7 +106,7 @@ blockquote[type=cite]{margin:0 0 0 .8ex;padding-left:1ex;border-left:${theme.str
 	class="lm-frame"
 	{title}
 	srcdoc={doc}
-	sandbox="allow-same-origin"
+	sandbox={frameSandbox()}
 	referrerpolicy="no-referrer"
 	style:height="{height}px"
 	onload={onLoad}
@@ -125,6 +117,6 @@ blockquote[type=cite]{margin:0 0 0 .8ex;padding-left:1ex;border-left:${theme.str
 		display: block;
 		width: 100%;
 		border: 0;
-		background: white;
+		background: var(--lm-paper);
 	}
 </style>

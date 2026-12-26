@@ -1,5 +1,5 @@
 /**
- * Times of calendar invitations (calendar.rs `EventTime`): the engine gives
+ * Times of calendar invitations (internal/calendar): the engine gives
  * the instant when the invitation describes its time zone; otherwise the
  * zone is looked up by name with Intl, and floating times are read in the
  * user's own zone. Dates of all-day events end the day before DTEND.

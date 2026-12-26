@@ -124,7 +124,7 @@
 		align-items: center;
 		margin: var(--ca-space-2) 0 0;
 		padding: var(--ca-space-2) var(--ca-space-2) 0 var(--ca-space-4);
-		border-top: 1px solid var(--ca-outline-subtle);
+		border-top: 1px solid var(--ca-edge-separator);
 	}
 	.lm-labels-head__title {
 		flex: 1;
@@ -182,7 +182,7 @@
 	}
 	.lm-labels-row--drop {
 		background: var(--lm-row-open);
-		outline: 1px dashed var(--ca-outline-strong);
+		outline: 1px dashed var(--ca-edge-boundary);
 		outline-offset: -2px;
 	}
 	.lm-labels-row__run {

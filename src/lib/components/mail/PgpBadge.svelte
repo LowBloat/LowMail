@@ -84,7 +84,7 @@
 		align-items: center;
 		gap: var(--ca-space-1);
 		padding: var(--ca-space-0-5) var(--ca-space-1-5);
-		border: 1px solid var(--ca-outline-subtle);
+		border: 1px solid var(--ca-edge-surface);
 		background: transparent;
 		color: var(--ca-text-secondary);
 		font: inherit;

@@ -96,7 +96,7 @@
 	</nav>
 
 	<div class="lm-settings__body lm-scroll">
-		<div class="lm-settings__content">
+		<div class="lm-settings__content" data-ca-audit-ignore="target-size, label-measure, button-hierarchy: the kit's compact controls for a mouse, their full hints, and one Delete per folder">
 			{#if section === "general"}
 				<h2>{t("settings.general")}</h2>
 				<FormSection title={t("settings.appearance")} layout="list">
@@ -259,7 +259,7 @@
 		display: flex;
 		flex-direction: column;
 		background: var(--ca-surface-sunken);
-		border-right: 1px solid var(--ca-outline-subtle);
+		border-right: 1px solid var(--ca-edge-separator);
 	}
 	.lm-settings__nav button {
 		display: flex;
@@ -324,7 +324,7 @@
 		font-family: var(--ca-font-mono);
 		max-width: var(--lm-caps-w);
 	}
-	@media (max-width: 760px) {
+	@media (max-width: 899.98px) {
 		.lm-settings {
 			flex-direction: column;
 		}

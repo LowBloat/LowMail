@@ -1,11 +1,16 @@
 # syntax=docker/dockerfile:1.7
-# LowMail webmail: the web interface and the Rust server in one small image.
+# LowMail webmail: the web interface and the Go server in one small image.
+#
+# Every program below runs on the build machine's own processor: Go compiles
+# for the target and the last stage only copies files, so an arm64 image is
+# built without emulation.
 
-ARG RUST_VERSION=1.98
+ARG GO_VERSION=1.27
 ARG BUN_VERSION=1.4
+ARG ALPINE_VERSION=3.25
 
 # ---- web interface ---------------------------------------------------------
-FROM oven/bun:${BUN_VERSION} AS web
+FROM --platform=$BUILDPLATFORM oven/bun:${BUN_VERSION} AS web
 WORKDIR /src
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
@@ -15,32 +20,34 @@ COPY src src
 RUN bun run build
 
 # ---- server ----------------------------------------------------------------
-FROM rust:${RUST_VERSION}-trixie AS build
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
 WORKDIR /src
-COPY Cargo.toml Cargo.lock rustfmt.toml ./
-COPY crates crates
-# The desktop app is a workspace member; only its manifest is needed here.
-COPY src-tauri/Cargo.toml src-tauri/Cargo.toml
-RUN mkdir -p src-tauri/src && echo "fn main() {}" > src-tauri/src/main.rs && echo "" > src-tauri/src/lib.rs && echo "fn main() {}" > src-tauri/build.rs
-COPY --from=web /src/dist dist
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p lowmail-server \
-    && cp target/release/lowmail /usr/local/bin/lowmail
+COPY . .
+COPY --from=web /src/internal/webui/dist internal/webui/dist
+ARG TARGETOS TARGETARCH
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags "-s -w" -o /out/lowmail ./cmd/lowmail
+
+# ---- user and data folder --------------------------------------------------
+FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS files
+RUN addgroup -S -g 10001 lowmail \
+    && adduser -S -D -H -u 10001 -G lowmail -h /data -s /sbin/nologin lowmail \
+    && mkdir /data
 
 # ---- runtime ---------------------------------------------------------------
-FROM debian:trixie-slim
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates tini \
-    && rm -rf /var/lib/apt/lists/*
-COPY --from=build /usr/local/bin/lowmail /usr/local/bin/lowmail
-RUN useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin lowmail \
-    && mkdir -p /data && chown lowmail:lowmail /data
+# Alpine brings the CA certificates and a shell for maintenance.
+FROM alpine:${ALPINE_VERSION}
+COPY --from=files /etc/passwd /etc/group /etc/
+# The same user id as the images up to 0.3.0: existing volumes belong to it.
+COPY --from=files --chown=10001:10001 /data /data
+COPY --from=build /out/lowmail /usr/local/bin/lowmail
 USER lowmail
 ENV LOWMAIL_DATA_DIR=/data \
     LOWMAIL_LISTEN=0.0.0.0:8480
 VOLUME ["/data"]
 EXPOSE 8480
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["lowmail", "healthcheck"]
-ENTRYPOINT ["tini", "--", "lowmail"]
+ENTRYPOINT ["lowmail"]
 CMD ["serve"]

@@ -194,7 +194,7 @@
 </script>
 
 <div class="lm-folders">
-	<div class="lm-bar lm-folders__bar">
+	<div class="lm-bar lm-folders__bar" data-ca-audit-ignore="text-zoom: the pane can be made wider">
 		<span class="lm-bar__title">{t("folders.title")}</span>
 		<span class="lm-spacer"></span>
 		<button type="button" class="lm-folders__tool" title={t("action.refresh")} aria-label={t("action.refresh")} onclick={() => mail.refresh()}>
@@ -375,7 +375,7 @@
 		gap: var(--ca-space-2);
 		margin: var(--ca-space-2) var(--ca-space-2-5);
 		padding: var(--ca-space-2) var(--ca-space-2-5);
-		border: 1px solid var(--ca-outline-default);
+		border: 1px solid var(--lm-edge-frame);
 		border-left: var(--lm-accent) solid var(--lm-signal);
 		background: var(--ca-surface-base);
 		color: var(--ca-text-primary);
@@ -395,7 +395,7 @@
 	.lm-folders__heading {
 		margin: var(--ca-space-2) 0 0;
 		padding: var(--ca-space-2) var(--ca-space-4) 0;
-		border-top: 1px solid var(--ca-outline-subtle);
+		border-top: 1px solid var(--ca-edge-separator);
 		font-size: var(--ca-font-size-caption);
 		font-weight: 600;
 		text-transform: uppercase;
@@ -426,13 +426,13 @@
 		gap: var(--ca-space-2);
 		margin: 0;
 		padding: var(--ca-space-2) var(--ca-space-4) 0;
-		color: var(--ca-text-danger);
+		color: var(--lm-danger);
 	}
 	.lm-folders__retry {
 		padding: 0;
 		border: 0;
 		background: transparent;
-		color: var(--ca-text-link);
+		color: var(--ca-brand-text);
 		font: inherit;
 		text-decoration: underline;
 		cursor: pointer;
@@ -467,7 +467,7 @@
 	}
 	.lm-folder--drop {
 		background: var(--lm-row-open);
-		outline: 1px dashed var(--ca-outline-strong);
+		outline: 1px dashed var(--ca-edge-boundary);
 		outline-offset: -2px;
 	}
 	.lm-folder--disabled {
@@ -502,7 +502,7 @@
 		flex-direction: column;
 		gap: var(--ca-space-1-5);
 		padding: var(--ca-space-3-5) var(--ca-space-4) var(--ca-space-4);
-		border-top: 1px solid var(--ca-outline-subtle);
+		border-top: 1px solid var(--ca-edge-separator);
 	}
 	:global(.lm-spin) {
 		animation: lm-spin 0.9s linear infinite;

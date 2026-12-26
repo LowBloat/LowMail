@@ -1,6 +1,6 @@
 /**
  * The AI assistant's pure helpers (no Svelte): the types of its engine
- * methods (`ai.*`, crates/lowmail-core/src/ai), and what the interface does
+ * methods (`ai.*`, internal/ai), and what the interface does
  * with the model's text. Model output is untrusted: it is never rendered as
  * HTML, only split into blocks of text (bullets, a few headings, **bold**)
  * shown with text nodes, and turned into editor paragraphs as plain text.

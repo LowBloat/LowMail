@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Alert, Button, Dialog, Row, Spinner, TextField } from "@codeatlasdev/ui";
+	import { Alert, Button, Dialog, Flex, Spinner, TextField } from "@codeatlasdev/ui";
 	import { onDestroy } from "svelte";
 	import { searchFromAnswer, today } from "../../ai";
 	import { t } from "../../i18n/index.svelte";
@@ -66,10 +66,10 @@
 			<p class="lm-hint">{t("ai.searchNote")}</p>
 		</form>
 		{#snippet actions()}
-			<Row gap={8} justify="flex-end">
+			<Flex gap="2" justify="end">
 				<Button variant="ghost" onclick={close}>{t("action.cancel")}</Button>
 				<Button variant="filled" loading={run?.running} disabled={!request.trim()} onclick={() => generate()}>{t("ai.searchAction")}</Button>
-			</Row>
+			</Flex>
 		{/snippet}
 	</Dialog>
 {/if}

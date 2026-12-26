@@ -1,0 +1,41 @@
+Content-Type: multipart/encrypted;
+ protocol="application/pgp-encrypted"; boundary="lm-pgp-2d790a8e2d0a4135bbe998a5604d6007"
+
+This is an OpenPGP/MIME encrypted message (RFC 4880 and 3156)
+--lm-pgp-2d790a8e2d0a4135bbe998a5604d6007
+Content-Type: application/pgp-encrypted
+Content-Description: PGP/MIME version identification
+
+Version: 1
+
+--lm-pgp-2d790a8e2d0a4135bbe998a5604d6007
+Content-Type: application/octet-stream; name="encrypted.asc"
+Content-Description: OpenPGP encrypted message
+Content-Disposition: inline; filename="encrypted.asc"
+
+-----BEGIN PGP MESSAGE-----
+
+wV4DdjIQLhpInf4SAQdAsp9XMBlOSTaa7aRXSFbCkSuemXYPxiya8iVbA/oCqj4w
++zJy5KrRJjBML3gZoin4b2KwvuXTQKP9jYqJl4ww41ahLxsvI/U+OItqq7DiFu4l
+wV4DdY7O+c8NrvMSAQdAif1HyutOPZt1Ai1uOqUtqh9Ch8F6xNUZLJkmeP/fnR8w
+qnLjYSz2yIDddsUeVs8mw2Z9SwUOain9mQbYOblYpHxNTAG87XSfX/GPlXNoE+QS
+0sJfAa/bmWHut/KaTv9K9MiWbvbpkiUtOaOZRmLbiDo3aNLYO+2QzeIBg7+NaNy3
+nwiSPLEzrXPhOqEmuONL1iYKaGSJLeABhkU7OjbKyl01MC6Y2DMWoOGepVUEdPAr
+mwOUNn0UxFmvuif+yx0bz5ezUx17tucmzvkdE5DmfAOKH+4C6d/3k88SyAYnAlLT
+Bjx5fcIjR10SBDfiKdmYJ2m5vzZUXkh1/hTDBfV1eNwtupUsJ6sT6EEBBz71nVOw
+vzwmdOVSz0YK5bzObA8mBx3QbQ9Uoh2Ww0odjcMERXdIlxUogrVopNKFaviXRxOc
+bvTgDVDnstJ4LFCH6quQDz0v/Ii3zE74PPPDnhNtJp0hiuyCZE5OMLXbABb6A8Fg
+AGTIffD8G4QsvNvCoeW+V8xQHIYFT0PcHvUNISAe7sKvHC4p0bPyms8SJkrXLFR7
+r6deJdkBnqztpk71LJj48EYM9GH2jI56VU+mrQrfIDh8MRwIYtXo0yhlIhYeOCtQ
+cOXmnpPTtTpg96ebo3520sXhoLkZ/BQv1OUJ0i71AeMvhBrIu+jwWQU2wsmngz9f
+ui+dfMpQxVZut9WllPp15wcSxexB6Zkd9wOhqlauCntmS4VYvKsTrnox9Fw4DXAD
+aylcAUOO23x6USxvd5OQgceKNx3Sqe17VR7whfwOrrhF/+XQAw+xIbWU6fnbxG/K
+E38mMEzY4umUTcS5ywhOZ54Tk13qons5rO5EtvK+nwvcCys5xjSj3MPAj267hGUr
+lh5UwMPm/2Oz1H5EcpHqrDxfNW8FWI1g9achifWfdPWBlxYyf/VW9Q9XcHdYHgVw
+sNn5hUVflmXWNQyl/EkiTq6zEvOixLU5iC5QP5yRC92pW4tAxSlkelRkS9TgtcT4
+2yTb+nlvG30tMHKzpb1P4bEs0T4d8e+bG2Q8w4QJrUSRtblQ9wSCX3Jz3d960+vf
+KwCWJKYEHFvzn6tzYVcAyxk4IEO1pD2/FPX8mBlKxYCoiGVZtQj0oOZ28bz7vOw8
+eRH/VLX/IU3CXcbvtJIt6fpGTuyYAZMngmu5yeO+zssRDg==
+=OkEE
+-----END PGP MESSAGE-----
+--lm-pgp-2d790a8e2d0a4135bbe998a5604d6007--

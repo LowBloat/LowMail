@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Dialog, toast } from "@codeatlasdev/ui";
+	import { Dialog, TextField, toast } from "@codeatlasdev/ui";
 	import { focusTextField } from "@codeatlasdev/ui/actions";
 	import { Folder } from "@lucide/svelte";
 	import { mail, parseKey } from "../../state/mail.svelte";
@@ -11,7 +11,7 @@
 	let copy = $state(false);
 	let query = $state("");
 	let active = $state(0);
-	let input: HTMLInputElement | undefined = $state();
+	let input = $state<HTMLInputElement | null>(null);
 
 	$effect(() => {
 		const onMove = (e: Event) => (copy = !!(e as CustomEvent).detail?.copy);
@@ -58,7 +58,7 @@
 </script>
 
 <Dialog bind:open title={copy ? t("move.copyTitle", { n: mail.targets.length }) : t("move.title", { n: mail.targets.length })} size="sm">
-	<input bind:this={input} class="lm-input lm-move__filter" placeholder={t("move.filter")} bind:value={query} onkeydown={onKey} oninput={() => (active = 0)} />
+	<TextField bind:ref={input} label={t("move.filter")} hideLabel placeholder={t("move.filter")} bind:value={query} onkeydown={onKey} oninput={() => (active = 0)} />
 	<ul class="lm-move" role="listbox" aria-label={t("folders.title")}>
 		{#each options as f, i (f.path)}
 			<li role="option" aria-selected={i === active}>
@@ -74,18 +74,13 @@
 </Dialog>
 
 <style>
-	.lm-move__filter {
-		width: 100%;
-		box-sizing: border-box;
-		margin-bottom: var(--ca-space-2-5);
-	}
 	.lm-move {
 		list-style: none;
-		margin: 0;
+		margin: var(--ca-space-2-5) 0 0;
 		padding: 0;
 		max-height: 50vh;
 		overflow: auto;
-		border: 1px solid var(--ca-outline-subtle);
+		border: 1px solid var(--ca-edge-surface);
 	}
 	.lm-move__item {
 		width: 100%;

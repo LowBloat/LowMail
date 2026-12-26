@@ -1,7 +1,7 @@
 <script lang="ts">
 	// dav: the Agenda: the events of the calendars shown, as a month grid or
 	// a list of the coming days, and the editor of simple events.
-	import { Alert, Button, EmptyState, IconButton, SegmentedControl, Spinner, Tooltip, toast } from "@codeatlasdev/ui";
+	import { Alert, Button, EmptyState, IconButton, SegmentedControl, Spinner, Tooltip, formatDate, toast } from "@codeatlasdev/ui";
 	import { CalendarDays, ChevronLeft, ChevronRight, Plus, RefreshCw, Repeat } from "@lucide/svelte";
 	import { addDays, addMonths, byDay, dayKey, monthGrid, span, startOfDay, type Occurrence } from "../../dav";
 	import { dav } from "../../state/dav.svelte";
@@ -29,6 +29,7 @@
 	const enabled = $derived(dav.enabled);
 	const known = $derived(dav.status !== null);
 	const grid = $derived(monthGrid(cursor));
+	const weeks = $derived(Array.from({ length: grid.length / 7 }, (_, i) => grid.slice(i * 7, i * 7 + 7)));
 	const from = $derived(mode === "month" ? grid[0] : cursor);
 	const count = $derived(mode === "month" ? grid.length : LIST_DAYS);
 	const days = $derived(byDay(events, from, count));
@@ -36,16 +37,16 @@
 	const compact = $derived(width < 720);
 	const listDays = $derived(Array.from({ length: LIST_DAYS }, (_, i) => addDays(cursor, i)).filter((d) => days.has(dayKey(d))));
 
-	const monthFmt = $derived(new Intl.DateTimeFormat(i18n.dateLocale, { month: "long", year: "numeric" }));
-	const weekdayFmt = $derived(new Intl.DateTimeFormat(i18n.dateLocale, { weekday: compact ? "narrow" : "short" }));
-	const dayFmt = $derived(new Intl.DateTimeFormat(i18n.dateLocale, { weekday: "long", day: "numeric", month: "long" }));
-	const timeFmt = $derived(new Intl.DateTimeFormat(i18n.dateLocale, { hour: "2-digit", minute: "2-digit" }));
-	const shortFmt = $derived(new Intl.DateTimeFormat(i18n.dateLocale, { day: "numeric", month: "short" }));
+	const monthText = (d: Date) => formatDate(d, i18n.dateLocale, { month: "long", year: "numeric" });
+	const weekdayText = (d: Date) => formatDate(d, i18n.dateLocale, { weekday: compact ? "narrow" : "short" });
+	const dayText = (d: Date) => formatDate(d, i18n.dateLocale, { weekday: "long", day: "numeric", month: "long" });
+	const timeText = (at: number) => formatDate(at, i18n.dateLocale, { hour: "2-digit", minute: "2-digit" });
+	const shortText = (d: Date) => formatDate(d, i18n.dateLocale, { day: "numeric", month: "short" });
 
 	// Only the first letter: CSS `capitalize` would also turn "de" into "De".
 	const firstUpper = (s: string) => s.charAt(0).toLocaleUpperCase(i18n.dateLocale) + s.slice(1);
 	const title = $derived(
-		firstUpper(mode === "month" ? monthFmt.format(cursor) : `${shortFmt.format(cursor)} – ${shortFmt.format(addDays(cursor, LIST_DAYS - 1))}`),
+		firstUpper(mode === "month" ? monthText(cursor) : `${shortText(cursor)} – ${shortText(addDays(cursor, LIST_DAYS - 1))}`),
 	);
 
 	async function load(start: Date, n: number) {
@@ -101,7 +102,7 @@
 	function startLabel(o: Occurrence, day: Date) {
 		if (o.allDay) return "";
 		const s = span(o).start;
-		return s >= day.getTime() ? timeFmt.format(s) : "";
+		return s >= day.getTime() ? timeText(s) : "";
 	}
 
 	function timeRange(o: Occurrence, day: Date) {
@@ -109,41 +110,44 @@
 		const { start, end } = span(o);
 		const lo = day.getTime();
 		const hi = addDays(day, 1).getTime();
-		const a = start >= lo ? timeFmt.format(start) : "…";
-		const b = end <= hi ? timeFmt.format(end) : "…";
+		const a = start >= lo ? timeText(start) : "…";
+		const b = end <= hi ? timeText(end) : "…";
 		return `${a} – ${b}`;
 	}
 </script>
 
 <div class="lm-agenda lm-pane" bind:clientWidth={width}>
-	<div class="lm-bar">
-		<span class="lm-bar__title">{t("agenda.title")}</span>
+	<div class="lm-bar lm-agenda__head">
+		{#if !compact}<span class="lm-bar__title">{t("agenda.title")}</span>{/if}
 		<Button size="sm" variant="outlined" tone="neutral" onclick={goToday}>{t("agenda.today")}</Button>
-		<IconButton size="sm" variant="text" aria-label={t("agenda.previous")} onclick={() => move(-1)}><ChevronLeft size={16} /></IconButton>
-		<IconButton size="sm" variant="text" aria-label={t("agenda.next")} onclick={() => move(1)}><ChevronRight size={16} /></IconButton>
+		<IconButton size="sm" variant="ghost" aria-label={t("agenda.previous")} onclick={() => move(-1)}><ChevronLeft size={16} /></IconButton>
+		<IconButton size="sm" variant="ghost" aria-label={t("agenda.next")} onclick={() => move(1)}><ChevronRight size={16} /></IconButton>
 		<span class="lm-agenda__period lm-ellipsis" aria-live="polite" data-testid="agenda-period">{title}</span>
 		{#if loading}<Spinner size={14} label={t("app.loading")} />{/if}
-		<span class="lm-spacer"></span>
-		<SegmentedControl
-			size="sm"
-			value={mode}
-			items={[
-				{ value: "month", label: t("agenda.month") },
-				{ value: "list", label: t("agenda.list") },
-			]}
-			onchange={(v) => (mode = v as Mode)}
-		/>
-		{#if enabled}
-			<Tooltip content={t("dav.syncNow")}>
-				<IconButton size="sm" variant="text" aria-label={t("dav.syncNow")} disabled={dav.syncing} onclick={() => dav.sync(true)}>
-					<RefreshCw size={16} />
-				</IconButton>
-			</Tooltip>
-			<Button size="sm" variant="filled" disabled={!dav.writable.length} onclick={() => create()}>
-				{#snippet leading()}<Plus size={14} />{/snippet}
-				{compact ? "" : t("agenda.new")}
-			</Button>
-		{/if}
+		<div class="lm-agenda__tools">
+			<SegmentedControl
+				size="sm"
+				value={mode}
+				items={[
+					{ value: "month", label: t("agenda.month") },
+					{ value: "list", label: t("agenda.list") },
+				]}
+				onchange={(v) => (mode = v as Mode)}
+			/>
+			{#if enabled}
+				<Tooltip content={t("dav.syncNow")}>
+					{#snippet triggerChild(props)}
+						<IconButton {...props} size="sm" variant="ghost" aria-label={t("dav.syncNow")} disabled={dav.syncing} onclick={() => dav.sync(true)}>
+							<RefreshCw size={16} />
+						</IconButton>
+					{/snippet}
+				</Tooltip>
+				<Button size="sm" variant="filled" aria-label={t("agenda.new")} disabled={!dav.writable.length} onclick={() => create()}>
+					{#snippet leading()}<Plus size={14} />{/snippet}
+					{compact ? "" : t("agenda.new")}
+				</Button>
+			{/if}
+		</div>
 	</div>
 
 	{#if !known}
@@ -165,33 +169,37 @@
 			</div>
 		{/if}
 		{#if mode === "month"}
-			<div class="lm-agenda__month" role="grid" aria-label={title}>
+			<div class="lm-agenda__month" role="grid" aria-label={title} data-ca-audit-ignore="contract, label-overflow, text-spacing, text-zoom, mixed-language: its items are days, which show the start of the user's titles; the list and the event show them whole">
 				<div class="lm-agenda__weekdays" role="row">
 					{#each grid.slice(0, 7) as d (dayKey(d))}
-						<span role="columnheader">{weekdayFmt.format(d)}</span>
+						<span role="columnheader">{weekdayText(d)}</span>
 					{/each}
 				</div>
-				<div class="lm-agenda__cells">
-					{#each grid as d (dayKey(d))}
-						{@const key = dayKey(d)}
-						{@const list = days.get(key) ?? []}
-						<div
-							class="lm-agenda__cell"
-							class:lm-agenda__cell--other={d.getMonth() !== cursor.getMonth()}
-							class:lm-agenda__cell--today={key === today}
-							role="gridcell"
-							data-day={key}
-						>
-							<button type="button" class="lm-agenda__daynum" aria-label={dayFmt.format(d)} onclick={() => openDay(d)}>{d.getDate()}</button>
-							{#each list.slice(0, PER_CELL) as o (o.href + (o.recurrenceId ?? ""))}
-								<button type="button" class="lm-agenda__chip" class:lm-agenda__chip--allday={o.allDay} style={color(o)} data-testid="agenda-event" onclick={() => edit(o)}>
-									{#if startLabel(o, d)}<span class="lm-agenda__time">{startLabel(o, d)}</span>{/if}
-									<span class="lm-ellipsis">{o.summary || t("invite.untitled")}</span>
-								</button>
+				<div class="lm-agenda__cells" role="rowgroup">
+					{#each weeks as week (dayKey(week[0]))}
+						<div class="lm-agenda__week" role="row">
+							{#each week as d (dayKey(d))}
+								{@const key = dayKey(d)}
+								{@const list = days.get(key) ?? []}
+								<div
+									class="lm-agenda__cell"
+									class:lm-agenda__cell--other={d.getMonth() !== cursor.getMonth()}
+									class:lm-agenda__cell--today={key === today}
+									role="gridcell"
+									data-day={key}
+								>
+									<button type="button" class="lm-agenda__daynum" aria-label={dayText(d)} onclick={() => openDay(d)}>{d.getDate()}</button>
+									{#each list.slice(0, PER_CELL) as o (o.href + (o.recurrenceId ?? ""))}
+										<button type="button" class="lm-agenda__chip" class:lm-agenda__chip--allday={o.allDay} style={color(o)} data-testid="agenda-event" onclick={() => edit(o)}>
+											{#if startLabel(o, d)}<span class="lm-agenda__time">{startLabel(o, d)}</span>{/if}
+											<span class="lm-ellipsis">{o.summary || t("invite.untitled")}</span>
+										</button>
+									{/each}
+									{#if list.length > PER_CELL}
+										<button type="button" class="lm-agenda__more" onclick={() => openDay(d)}>{t("agenda.more", { n: list.length - PER_CELL })}</button>
+									{/if}
+								</div>
 							{/each}
-							{#if list.length > PER_CELL}
-								<button type="button" class="lm-agenda__more" onclick={() => openDay(d)}>{t("agenda.more", { n: list.length - PER_CELL })}</button>
-							{/if}
 						</div>
 					{/each}
 				</div>
@@ -202,8 +210,8 @@
 					<EmptyState icon={CalendarDays} title={t("agenda.empty")} description={t("agenda.emptyHint")} bare />
 				{/if}
 				{#each listDays as d (dayKey(d))}
-					<section class="lm-agenda__day" aria-label={dayFmt.format(d)}>
-						<h3 class:lm-agenda__dayhead--today={dayKey(d) === today}>{dayFmt.format(d)}</h3>
+					<section class="lm-agenda__day" aria-label={dayText(d)}>
+						<h3 class:lm-agenda__dayhead--today={dayKey(d) === today}>{dayText(d)}</h3>
 						<ul>
 							{#each days.get(dayKey(d)) ?? [] as o (o.href + (o.recurrenceId ?? ""))}
 								<li>
@@ -234,6 +242,18 @@
 		flex: 1;
 		min-width: 0;
 	}
+	/* A second line, where one has no room for every control. */
+	.lm-agenda__head {
+		flex-wrap: wrap;
+		padding-block: var(--ca-space-1);
+	}
+	.lm-agenda__tools {
+		display: flex;
+		flex-shrink: 0;
+		align-items: center;
+		gap: var(--ca-space-1-5);
+		margin-left: auto;
+	}
 	.lm-agenda__period {
 		margin-left: var(--ca-space-1-5);
 		font-weight: 600;
@@ -260,7 +280,7 @@
 		grid-template-columns: repeat(7, minmax(0, 1fr));
 	}
 	.lm-agenda__weekdays {
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 	}
 	.lm-agenda__weekdays span {
 		padding: var(--ca-space-1-5) var(--ca-space-2);
@@ -273,14 +293,18 @@
 		flex: 1;
 		grid-auto-rows: minmax(var(--lm-agenda-cell-min-h), 1fr);
 	}
+	/* The days sit in the grid of the whole month. */
+	.lm-agenda__week {
+		display: contents;
+	}
 	.lm-agenda__cell {
 		display: flex;
 		flex-direction: column;
 		gap: var(--ca-space-0-5);
 		min-width: 0;
 		padding: var(--ca-space-1);
-		border-right: 1px solid var(--ca-outline-subtle);
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-right: 1px solid var(--ca-edge-separator);
+		border-bottom: 1px solid var(--ca-edge-separator);
 	}
 	.lm-agenda__cell--other {
 		background: var(--ca-surface-sunken);
@@ -290,7 +314,7 @@
 	}
 	.lm-agenda__daynum {
 		align-self: flex-start;
-		min-width: var(--lm-tool-sm);
+		min-width: min(var(--lm-tool-sm), 100%);
 		height: var(--lm-tool-sm);
 		padding: 0 var(--ca-space-1);
 		border: 0;
@@ -315,7 +339,8 @@
 		gap: var(--ca-space-1);
 		width: 100%;
 		min-width: 0;
-		padding: var(--ca-space-0-5) var(--ca-space-1-5);
+		min-height: var(--lm-tool-sm);
+		padding: 0 var(--ca-space-1-5);
 		border: 0;
 		border-left: var(--lm-accent) solid var(--lm-event, var(--lm-signal));
 		background: transparent;
@@ -368,7 +393,7 @@
 		gap: var(--ca-space-3);
 		padding: var(--ca-space-2) var(--ca-space-4);
 		border: 0;
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 		background: transparent;
 		color: var(--ca-text-primary);
 		font: inherit;
@@ -401,7 +426,7 @@
 	.lm-agenda__calname {
 		max-width: var(--lm-folder-tag-w);
 	}
-	@media (max-width: 720px) {
+	@media (max-width: 599.98px) {
 		.lm-agenda__rowtime {
 			width: var(--lm-agenda-day-w);
 			font-size: var(--ca-font-size-caption);

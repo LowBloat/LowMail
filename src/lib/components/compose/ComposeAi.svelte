@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Alert, Button, Dialog, Row, SegmentedControl, Spinner, TextArea } from "@codeatlasdev/ui";
+	import { Alert, Button, Dialog, Flex, SegmentedControl, Spinner, TextArea } from "@codeatlasdev/ui";
 	import { Sparkles } from "@lucide/svelte";
 	import { onDestroy } from "svelte";
 	import { ownPlainText, plainAnswer, splice, type RewriteStyle } from "../../ai";
@@ -150,7 +150,7 @@
 			<p class="lm-hint"><Sparkles size={13} aria-hidden="true" /> {t("ai.reviewNote")}</p>
 		</div>
 		{#snippet actions()}
-			<Row gap={8} justify="flex-end" wrap>
+			<Flex gap="2" justify="end" wrap>
 				<Button variant="ghost" onclick={close}>{t("action.cancel")}</Button>
 				{#if run?.running}
 					<Button variant="outlined" onclick={stop}>{t("ai.stop")}</Button>
@@ -162,7 +162,7 @@
 				{#if answer && run?.done && !run.error}
 					<Button variant="filled" onclick={insert}>{t(mode === "draft" ? "ai.insert" : "ai.replace")}</Button>
 				{/if}
-			</Row>
+			</Flex>
 		{/snippet}
 	</Dialog>
 {/if}
@@ -176,7 +176,7 @@
 	.lm-ai-compose__source {
 		margin: 0;
 		padding: var(--ca-space-2) var(--ca-space-3);
-		border-left: var(--ca-space-0-5) solid var(--ca-outline-strong);
+		border-left: var(--ca-space-0-5) solid var(--ca-edge-boundary);
 		color: var(--ca-text-secondary);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
@@ -185,7 +185,7 @@
 	}
 	.lm-ai-compose__answer {
 		padding: var(--ca-space-2-5) var(--ca-space-3);
-		border: 1px solid var(--ca-outline-subtle);
+		border: 1px solid var(--ca-edge-surface);
 		background: var(--ca-surface-sunken);
 		color: var(--ca-text-primary);
 		white-space: pre-wrap;

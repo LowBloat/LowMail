@@ -4,6 +4,7 @@
  */
 import { colorScheme, toast } from "@codeatlasdev/ui";
 import { ApiError, call, desktop, isDesktop, setAccount, setSessionExpiredHandler, web, type WebConfig } from "../api";
+import { getVersion } from "../host";
 import { errorText, i18n, t } from "../i18n/index.svelte";
 import type { AccountConfig, AccountInfo, Identity, Settings } from "../types";
 
@@ -89,7 +90,6 @@ class AppState {
 		});
 		try {
 			if (isDesktop) {
-				const { getVersion } = await import("@tauri-apps/api/app");
 				this.version = await getVersion().catch(() => "");
 				this.accounts = await desktop.accounts();
 				const last = localStorage.getItem(LAST_ACCOUNT_KEY);

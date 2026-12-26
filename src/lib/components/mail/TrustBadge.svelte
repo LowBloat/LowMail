@@ -41,10 +41,10 @@
 		}
 	}
 
-	const checks = $derived<{ name: string; check: AuthCheck | null }[]>([
-		{ name: "SPF", check: auth.spf },
-		{ name: "DKIM", check: auth.dkim },
-		{ name: "DMARC", check: auth.dmarc },
+	const checks = $derived<{ id: string; name: string; check: AuthCheck | null }[]>([
+		{ id: "spf", name: "SPF", check: auth.spf },
+		{ id: "dkim", name: "DKIM", check: auth.dkim },
+		{ id: "dmarc", name: "DMARC", check: auth.dmarc },
 	]);
 
 	const verdictLabel = $derived(auth.verdict === "pass" ? t("trust.auth.pass") : auth.verdict === "fail" ? t("trust.auth.fail") : t("trust.auth.partial"));
@@ -61,7 +61,7 @@
 			{:else}
 				<ShieldQuestionMark size={14} aria-hidden="true" />
 			{/if}
-			{#each checks as c (c.name)}
+			{#each checks as c (c.id)}
 				<Badge tone={tone(c.check?.result)} subtle size="sm">{c.name}</Badge>
 			{/each}
 		</button>
@@ -72,7 +72,7 @@
 			<p class="lm-hint">{t("trust.auth.checkedBy", { server: auth.server })}</p>
 		{/if}
 		<dl>
-			{#each checks as c (c.name)}
+			{#each checks as c (c.id)}
 				<dt>{c.name}</dt>
 				<dd>
 					<Badge tone={tone(c.check?.result)} subtle size="sm">{resultLabel(c.check?.result)}</Badge>
@@ -94,10 +94,12 @@
 <style>
 	.lm-auth {
 		display: inline-flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--ca-space-1);
+		min-height: var(--lm-tool-sm);
 		padding: var(--ca-space-0-5) var(--ca-space-1-5);
-		border: 1px solid var(--ca-outline-subtle);
+		border: 1px solid var(--ca-edge-surface);
 		background: transparent;
 		color: var(--ca-text-secondary);
 		font: inherit;

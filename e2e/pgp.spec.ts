@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { alice, bob, findMessage, goTo, messageBody, openMessage, railButton, signIn, typeBody, unique } from "./helpers";
 
-/** The demo key of alice and its passphrase (crates/lowmail-testserver/src/pgp_demo). */
-const ALICE_KEY = readFileSync(new URL("../crates/lowmail-testserver/src/pgp_demo/alice.sec.asc", import.meta.url), "utf8");
+/** The demo key of alice and its passphrase (internal/testserver/pgpdemo). */
+const ALICE_KEY = readFileSync(new URL("../internal/testserver/pgpdemo/alice.sec.asc", import.meta.url), "utf8");
 const PASSPHRASE = "lowmail-demo";
 
 async function openPgpSettings(page: Page) {

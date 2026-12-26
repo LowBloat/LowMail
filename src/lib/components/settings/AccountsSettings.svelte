@@ -39,8 +39,8 @@
 				<span class="lm-hint">{t("accounts.servers", { email: acc.email, imap: `${acc.imap.host}:${acc.imap.port}`, smtp: `${acc.smtp.host}:${acc.smtp.port}` })}</span>
 			</div>
 			{#if acc.id === app.account?.id}<Badge tone="brand" subtle>{t("accounts.current")}</Badge>{/if}
-			<IconButton variant="text" size="sm" aria-label={t("action.edit")} onclick={() => (app.editingAccount = acc)}><Pencil size={14} /></IconButton>
-			<IconButton variant="text" size="sm" aria-label={t("action.delete")} onclick={() => remove(acc)}><Trash2 size={14} /></IconButton>
+			<IconButton variant="ghost" size="sm" aria-label={t("action.edit")} onclick={() => (app.editingAccount = acc)}><Pencil size={14} /></IconButton>
+			<IconButton variant="ghost" size="sm" aria-label={t("action.delete")} onclick={() => remove(acc)}><Trash2 size={14} /></IconButton>
 		</li>
 	{/each}
 </ul>
@@ -59,14 +59,14 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		border: 1px solid var(--ca-outline-subtle);
+		border: 1px solid var(--ca-edge-surface);
 	}
 	.lm-account {
 		display: flex;
 		align-items: center;
 		gap: var(--ca-space-3-5);
 		padding: var(--ca-space-3-5) var(--ca-space-4);
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 	}
 	.lm-account__text {
 		flex: 1;

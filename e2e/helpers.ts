@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
-/** Demo accounts of `lowmail demo` (seeded by crates/lowmail-testserver). */
+/** Demo accounts of `lowmail demo` (seeded by internal/testserver). */
 export const alice = { email: "alice@lowmail.test", password: "alice" };
 export const bob = { email: "bob@lowmail.test", password: "bob" };
 
@@ -107,4 +107,14 @@ export async function typeBody(page: Page, text: string) {
 	await page.keyboard.press("Control+Home");
 	await page.keyboard.type(text);
 	await expect(body).toContainText(text);
+}
+
+/** Types a date and time into a date picker, part by part (12-hour clock). */
+export async function typeDateTime(picker: Locator, at: Date) {
+	const parts = { month: at.getMonth() + 1, day: at.getDate(), year: at.getFullYear(), hour: at.getHours() % 12 || 12, minute: at.getMinutes() };
+	for (const [part, value] of Object.entries(parts)) {
+		await picker.locator(`[data-segment="${part}"]`).click();
+		await picker.page().keyboard.type(String(value).padStart(2, "0"));
+	}
+	await picker.locator('[data-segment="dayPeriod"]').press(at.getHours() < 12 ? "a" : "p");
 }

@@ -1,18 +1,16 @@
 /**
  * Starts `lowmail demo` for the Playwright run (the config's webServer).
  *
- * Without E2E_SERVER_BIN it builds this checkout's server with the `demo`
- * feature (cargo only rebuilds what changed) and runs a copy of the binary
- * from the run folder: the target folder may be shared with other checkouts,
- * whose builds would overwrite the binary or (on Windows) fail on a running one.
+ * Without E2E_SERVER_BIN it builds this checkout's server with the `demo` tag
+ * (Go only rebuilds what changed) into the run folder.
  *
  * Folders of earlier runs are removed first: Playwright stops this server
  * after its global teardown, so on Windows the teardown cannot delete the
  * folder of the run that just ended.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { runsRoot } from "./run-dir";
 
 function removeEarlierRuns(current: string) {
@@ -33,24 +31,15 @@ function removeEarlierRuns(current: string) {
 	}
 }
 
-/** Builds the server with the demo feature and returns the binary cargo made. */
-function buildServer(): string {
-	const build = spawnSync("cargo", ["build", "-p", "lowmail-server", "--features", "demo", "--message-format=json-render-diagnostics"], {
-		stdio: ["ignore", "pipe", "inherit"],
-		encoding: "utf8",
-		maxBuffer: 256 * 1024 * 1024,
+/** Builds the server with the demo mail server into the run folder. */
+function buildServer(dir: string): string {
+	const bin = join(dir, process.platform === "win32" ? "lowmail.exe" : "lowmail");
+	const build = spawnSync("go", ["build", "-tags", "demo", "-o", bin, "./cmd/lowmail"], {
+		stdio: "inherit",
+		env: { ...process.env, CGO_ENABLED: "0" },
 	});
 	if (build.error) throw build.error;
-	if (build.status !== 0) throw new Error(`cargo build failed (exit ${build.status})`);
-	let bin: string | undefined;
-	for (const line of build.stdout.split("\n")) {
-		if (!line.startsWith("{")) continue;
-		const msg = JSON.parse(line) as { reason?: string; target?: { name?: string; kind?: string[] }; executable?: string | null };
-		if (msg.reason === "compiler-artifact" && msg.target?.name === "lowmail" && msg.target.kind?.includes("bin") && msg.executable) {
-			bin = msg.executable;
-		}
-	}
-	if (!bin) throw new Error("cargo did not report the lowmail binary");
+	if (build.status !== 0) throw new Error(`go build failed (exit ${build.status})`);
 	return bin;
 }
 
@@ -61,12 +50,7 @@ if (dirname(runDir) !== runsRoot) throw new Error(`LOWMAIL_DATA_DIR must lie in 
 removeEarlierRuns(runDir);
 mkdirSync(runDir, { recursive: true });
 
-let bin = process.env.E2E_SERVER_BIN;
-if (!bin) {
-	const built = buildServer();
-	bin = join(runDir, basename(built));
-	copyFileSync(built, bin);
-}
+const bin = process.env.E2E_SERVER_BIN || buildServer(runDir);
 
 const server = spawn(bin, ["demo"], { stdio: "inherit" });
 server.on("error", (e) => {

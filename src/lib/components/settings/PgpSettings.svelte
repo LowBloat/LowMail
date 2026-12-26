@@ -4,7 +4,7 @@
 	 * signing and Autocrypt preferences, and the correspondents' public keys
 	 * (import, WKD lookup). Passphrases are sent to the engine and cleared.
 	 */
-	import { Alert, Badge, Button, FormSection, Row, Select, SettingItem, Stack, Switch, TextArea, TextField } from "@codeatlasdev/ui";
+	import { Alert, Badge, Button, FormSection, Flex, Select, SettingItem, Stack, Switch, TextArea, TextField } from "@codeatlasdev/ui";
 	import { Download, KeyRound, Lock, LockOpen, Plus, Search, Trash2, Upload } from "@lucide/svelte";
 	import { isDesktop } from "../../api";
 	import { app } from "../../state/app.svelte";
@@ -120,7 +120,7 @@
 						{#snippet leading()}<Download size={14} />{/snippet}
 						{t("pgp.exportPublic")}
 					</Button>
-					<Button variant="ghost" size="sm" class="ca-btn-danger-ghost" aria-label={t("action.delete")} onclick={() => removeKey(k.fingerprint, k.userId)}><Trash2 size={14} /></Button>
+					<Button variant="ghost" tone="danger" size="sm" aria-label={t("action.delete")} onclick={() => removeKey(k.fingerprint, k.userId)}><Trash2 size={14} /></Button>
 				</li>
 			{/each}
 		</ul>
@@ -130,35 +130,35 @@
 
 	{#if mode === "generate"}
 		<form class="lm-pgp__form" onsubmit={(e) => (e.preventDefault(), void generate())}>
-			<Stack gap={12}>
+			<Stack gap="5">
 				<Select label={t("pgp.address")} value={email} options={addresses.map((a) => ({ value: a, label: a }))} onchange={(v) => (email = v)} />
 				<TextField label={t("pgp.name")} bind:value={name} autocomplete="off" />
 				<TextField label={t("pgp.passphrase")} description={t("pgp.passphraseHint")} type="password" autocomplete="new-password" revealable bind:value={passphrase} error={passphraseError || undefined} />
 				<TextField label={t("pgp.passphraseRepeat")} type="password" autocomplete="new-password" bind:value={repeat} />
 				<p class="lm-hint">{t("pgp.generateHint")}</p>
-				<Row gap={8} justify="flex-end">
+				<Flex gap="2" justify="end">
 					<Button variant="ghost" onclick={close}>{t("action.cancel")}</Button>
 					<Button variant="filled" type="submit" loading={pgp.busy} disabled={!email || !passphrase || !!passphraseError || repeat !== passphrase}>{t("pgp.generate")}</Button>
-				</Row>
+				</Flex>
 			</Stack>
 		</form>
 	{:else if mode === "import"}
 		<form class="lm-pgp__form" onsubmit={(e) => (e.preventDefault(), void importSecret())}>
-			<Stack gap={12}>
+			<Stack gap="5">
 				<TextArea label={t("pgp.importSecret.label")} description={t("pgp.importSecret.hint")} rows={6} bind:value={armored} spellcheck={false} />
 				<div><Button variant="ghost" size="sm" onclick={() => fileInput?.click()}>
 					{#snippet leading()}<Upload size={14} />{/snippet}
 					{t("pgp.fromFile")}
 				</Button></div>
 				<TextField label={t("pgp.passphrase")} type="password" autocomplete="off" revealable bind:value={passphrase} />
-				<Row gap={8} justify="flex-end">
+				<Flex gap="2" justify="end">
 					<Button variant="ghost" onclick={close}>{t("action.cancel")}</Button>
 					<Button variant="filled" type="submit" loading={pgp.busy} disabled={!armored.trim() || !passphrase}>{t("pgp.import")}</Button>
-				</Row>
+				</Flex>
 			</Stack>
 		</form>
 	{:else}
-		<Row gap={8} wrap>
+		<Flex gap="2" wrap>
 			<Button variant="outlined" onclick={() => start("generate")}>
 				{#snippet leading()}<Plus size={15} />{/snippet}
 				{t("pgp.generate")}
@@ -167,7 +167,7 @@
 				{#snippet leading()}<Upload size={15} />{/snippet}
 				{t("pgp.importSecret")}
 			</Button>
-		</Row>
+		</Flex>
 	{/if}
 </FormSection>
 
@@ -203,7 +203,7 @@
 					<Badge tone="neutral" subtle size="sm">{sourceLabel(k.source)}</Badge>
 					{#if k.preferEncrypt}<Badge tone="brand" subtle size="sm">{t("pgp.mutual")}</Badge>{/if}
 					{#if !k.canEncrypt}<Badge tone="warning" subtle size="sm">{t("pgp.cannotEncrypt")}</Badge>{/if}
-					<Button variant="ghost" size="sm" class="ca-btn-danger-ghost" aria-label={t("action.remove")} onclick={() => pgp.deletePublic(k.email)}><Trash2 size={14} /></Button>
+					<Button variant="ghost" tone="danger" size="sm" aria-label={t("action.remove")} onclick={() => pgp.deletePublic(k.email)}><Trash2 size={14} /></Button>
 				</li>
 			{/each}
 		</ul>
@@ -212,21 +212,21 @@
 	{/if}
 	{#if mode === "importPublic"}
 		<form class="lm-pgp__form" onsubmit={(e) => (e.preventDefault(), void importPublic())}>
-			<Stack gap={12}>
+			<Stack gap="5">
 				<TextArea label={t("pgp.importPublic.label")} rows={6} bind:value={armored} spellcheck={false} />
 				<div><Button variant="ghost" size="sm" onclick={() => fileInput?.click()}>
 					{#snippet leading()}<Upload size={14} />{/snippet}
 					{t("pgp.fromFile")}
 				</Button></div>
-				<Row gap={8} justify="flex-end">
+				<Flex gap="2" justify="end">
 					<Button variant="ghost" onclick={close}>{t("action.cancel")}</Button>
 					<Button variant="filled" type="submit" loading={pgp.busy} disabled={!armored.trim()}>{t("pgp.import")}</Button>
-				</Row>
+				</Flex>
 			</Stack>
 		</form>
 	{:else}
 		<form class="lm-pgp__form" onsubmit={(e) => (e.preventDefault(), void lookup())}>
-			<Stack gap={8}>
+			<Stack gap="2">
 				<TextField label={t("pgp.lookup")} description={t("pgp.lookup.hint")} type="email" bind:value={lookupEmail} autocomplete="off" />
 				<div><Button variant="outlined" type="submit" loading={pgp.busy} disabled={!lookupEmail.trim()}>
 					{#snippet leading()}<Search size={14} />{/snippet}
@@ -253,7 +253,7 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		border: 1px solid var(--ca-outline-subtle);
+		border: 1px solid var(--ca-edge-surface);
 	}
 	.lm-pgp__key {
 		display: flex;
@@ -261,7 +261,7 @@
 		flex-wrap: wrap;
 		gap: var(--ca-space-2-5);
 		padding: var(--ca-space-3) var(--ca-space-4);
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 	}
 	.lm-pgp__key:last-child {
 		border-bottom: 0;

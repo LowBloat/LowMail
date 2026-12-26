@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- DayNight: the WebView takes prefers-color-scheme from it. -->
+    <style name="Theme.LowMail" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorAccent">@color/brand</item>
+        <item name="android:windowBackground">@color/background</item>
+    </style>
+</resources>

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { alice, bob, findMessage, labelled, openFolder, openMessage, railButton, row, signIn, typeBody, unique } from "./helpers";
+import { alice, bob, findMessage, labelled, openFolder, openMessage, railButton, row, signIn, typeBody, typeDateTime, unique } from "./helpers";
 
 // labels-snooze-schedule: labels, snooze and scheduled sending in the webmail.
 
@@ -84,11 +84,11 @@ test("a scheduled message waits in Scheduled, can be moved and edited", async ({
 	// On the web the rule is said plainly.
 	await expect(dialog).toContainText("while you are signed in");
 	const at = new Date(Date.now() + 3 * 86_400_000);
-	const pad = (n: number) => String(n).padStart(2, "0");
-	const when = dialog.getByLabel("Pick a date and time");
+	at.setHours(10, 30, 0, 0);
+	const when = dialog.getByRole("group", { name: "Pick a date and time" });
 	// The picker starts a couple of hours ahead; then the test's own time.
-	await expect(when).toHaveValue(/T\d{2}:00$/);
-	await when.fill(`${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T10:30`);
+	await expect(when.locator('[data-segment="minute"]')).toHaveText("00");
+	await typeDateTime(when, at);
 	await dialog.getByRole("button", { name: "Schedule", exact: true }).click();
 	await expect(page.getByText(/^Scheduled for /)).toBeVisible();
 	await expect(page.getByRole("region", { name: "New message" })).toHaveCount(0);

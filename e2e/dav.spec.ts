@@ -3,7 +3,7 @@ import { alice, findMessage, goTo, labelled, openMessage, rail, signIn, unique }
 
 /**
  * dav: the Agenda, invitations filed in the calendar and contacts synced
- * with the demo's CalDAV/CardDAV server (crates/lowmail-testserver/src/dav.rs),
+ * with the demo's CalDAV/CardDAV server (internal/testserver),
  * which `lowmail demo` offers to every user (LOWMAIL_DAV_URL).
  */
 const davBase = `http://127.0.0.1:${process.env.E2E_DAV_PORT ?? "15232"}`;

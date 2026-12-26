@@ -92,7 +92,7 @@
 		flex-wrap: wrap;
 		gap: var(--ca-space-2) var(--ca-space-4);
 		padding: var(--ca-space-2) var(--ca-space-4-5);
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 		font-size: var(--ca-font-size-button);
 	}
 	.lm-compose-pgp__label {

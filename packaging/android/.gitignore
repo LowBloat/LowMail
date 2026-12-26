@@ -1,0 +1,8 @@
+# Written by .github/scripts/android_build.sh and Gradle.
+/.gradle/
+/build/
+/app/build/
+/app/src/main/jniLibs/
+# The IDE's.
+/.idea/
+/local.properties

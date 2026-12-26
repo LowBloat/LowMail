@@ -1,18 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { en } from "./en";
 import { pt } from "./pt";
 
-function files(dir: string): string[] {
-	return readdirSync(dir).flatMap((name) => {
-		const path = join(dir, name);
-		if (statSync(path).isDirectory()) return files(path);
-		return /\.(svelte|ts)$/.test(name) && !name.endsWith(".test.ts") && !path.includes("i18n") ? [path] : [];
-	});
+function read(dir: string, wanted: (path: string) => boolean): string {
+	return readdirSync(dir, { recursive: true, encoding: "utf8" })
+		.map((name) => join(dir, name))
+		.filter(wanted)
+		.map((path) => readFileSync(path, "utf8"))
+		.join("\n");
 }
 
-const source = files(join(import.meta.dir, "..", "..")).map((f) => readFileSync(f, "utf8")).join("\n");
+const source = read(join(import.meta.dir, "..", ".."), (path) => /\.(svelte|ts)$/.test(path) && !path.endsWith(".test.ts") && !path.includes("i18n"));
 const used = new Set([...source.matchAll(/\bt\("([a-zA-Z0-9_.]+)"/g)].map((m) => m[1]));
 // Keys built at runtime.
 for (const role of ["inbox", "sent", "drafts", "trash", "junk", "archive"]) used.add(`folder.${role}`);
@@ -44,16 +44,14 @@ describe("translations", () => {
 	});
 });
 
-// oauth
-describe("sign-in provider errors", () => {
-	test("every code the engine and server send has a text", () => {
-		const root = join(import.meta.dir, "..", "..", "..", "crates");
-		const rust = ["lowmail-core/src/oauth/mod.rs", "lowmail-server/src/oauth.rs"].map((f) => readFileSync(join(root, f), "utf8")).join("\n");
-		const codes = [...rust.matchAll(/pub const \w+: &str = "(oauth\w+)";/g)].map((m) => m[1]);
-		expect(codes).toContain("oauthRevoked");
-		expect(codes).toContain("oauthDomain");
-		// The web server also sends these two back to the sign-in page.
-		for (const code of [...codes, "network", "tooMany"]) {
+describe("error codes", () => {
+	test("every code the Go side sends has a text", () => {
+		const go = read(join(import.meta.dir, "..", "..", "..", "internal"), (path) => path.endsWith(".go") && !path.endsWith("_test.go"));
+		const codes = [...go.matchAll(/^\s*(?:const )?[cC]ode\w+\s*=\s*"(\w+)"/gm)].map((m) => m[1]);
+		for (const known of ["oauthRevoked", "linkRefused", "updateInstall"]) expect(codes).toContain(known);
+		// The web server also sends these back to the sign-in page, and the
+		// installer the last one.
+		for (const code of [...codes, "oauthDomain", "network", "tooMany", "updateRestart"]) {
 			expect(has(pt, `error.code.${code}`)).toBe(true);
 			expect(has(en, `error.code.${code}`)).toBe(true);
 		}

@@ -9,6 +9,7 @@ import { DOMParser as PMDOMParser } from "@tiptap/pm/model";
 import { EditorState, Selection, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { FONT_SIZES, cleanPastedHtml, fillRawParts, finishForMail, hexColor, isSafeImageSrc, prepareForEditor } from "./html";
+import { clickedLink } from "../links";
 import { enterSelectedPart, islandView, liveRawParts } from "./island";
 import { mailExtensions } from "./schema";
 
@@ -66,6 +67,8 @@ export interface MailEditorOptions {
 	onKeydown: (e: KeyboardEvent) => void;
 	/** Files other than images dropped on the body. */
 	onFiles: (files: File[]) => void;
+	/** A link clicked to be opened, not edited. */
+	onOpenLink: (href: string) => void;
 }
 
 export function readImage(file: File): Promise<string> {
@@ -123,11 +126,6 @@ export class MailEditor {
 					if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) return enterSelectedPart(view, event.key);
 					return false;
 				},
-				handleClick: (_view, _pos, event) => {
-					// Links stay editable: never followed inside the editor.
-					if ((event.target as Element | null)?.closest?.("a")) event.preventDefault();
-					return false;
-				},
 			},
 			onUpdate: () => options.onChange(),
 			onTransaction: ({ transaction }: { transaction: Transaction }) => {
@@ -142,6 +140,7 @@ export class MailEditor {
 		this.doc.addEventListener("dragover", this.onDragOver);
 		this.doc.addEventListener("drop", this.onDropOutside);
 		this.doc.addEventListener("click", this.onClick, true);
+		this.doc.addEventListener("auxclick", this.onClick, true);
 	}
 
 	private get view(): EditorView {
@@ -176,8 +175,12 @@ export class MailEditor {
 	};
 
 	private onClick = (e: MouseEvent) => {
-		// Nor inside the parts kept as they are.
-		if ((e.target as Element | null)?.closest?.("a")) e.preventDefault();
+		const link = clickedLink(e);
+		if (!link) return;
+		// Links stay editable: a click places the caret in them. With Ctrl or
+		// Command, or the middle button, it opens them.
+		e.preventDefault();
+		if (e.button === 1 || e.ctrlKey || e.metaKey) this.options.onOpenLink(link.getAttribute("href") ?? "");
 	};
 
 	private emitState() {
@@ -378,6 +381,7 @@ export class MailEditor {
 		this.doc.removeEventListener("dragover", this.onDragOver);
 		this.doc.removeEventListener("drop", this.onDropOutside);
 		this.doc.removeEventListener("click", this.onClick, true);
+		this.doc.removeEventListener("auxclick", this.onClick, true);
 		this.editor.destroy();
 	}
 }

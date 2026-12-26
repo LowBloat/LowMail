@@ -387,12 +387,12 @@ class ComposeState {
 	}
 
 	/** Schedules the message for `sendAt` (ms since the epoch): the engine
-	 * keeps it with its files and sends it then (scheduled.rs). */
+	 * keeps it with its files and sends it then (internal/scheduled). */
 	async schedule(sendAt: number) {
 		this.flush();
 		const d = this.draft;
 		if (d?.pgp?.sign || d?.pgp?.encrypt) {
-			// The key may be locked when the time comes (scheduled.rs).
+			// The key may be locked when the time comes (internal/scheduled).
 			toast.error(t("pgp.compose.noSchedule"), { duration: 10_000 });
 			return;
 		}

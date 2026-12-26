@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { AlertDialog, Button, Dialog, Row, TextField } from "@codeatlasdev/ui";
+	import { AlertDialog, Button, CopyField, Dialog, Flex, TextField } from "@codeatlasdev/ui";
 	import { focusTextField } from "@codeatlasdev/ui/actions";
 	import { dialogs } from "../state/dialogs.svelte";
 	import { t } from "../i18n/index.svelte";
@@ -37,11 +37,11 @@
 {:else if req?.kind === "choose"}
 	<Dialog open title={req.options.title} description={req.options.description} size="md" onOpenChange={(o) => !o && dialogs.close(null)}>
 		{#snippet actions()}
-			<Row gap={8} justify="flex-end" wrap>
+			<Flex gap="2" justify="end" wrap>
 				{#each req.options.choices as choice (choice.value)}
 					<Button variant={choice.variant ?? "outlined"} onclick={() => dialogs.close(choice.value)}>{choice.label}</Button>
 				{/each}
-			</Row>
+			</Flex>
 		{/snippet}
 	</Dialog>
 {:else if req?.kind === "prompt"}
@@ -50,10 +50,17 @@
 			<TextField label={req.options.label} placeholder={req.options.placeholder ?? ""} bind:value bind:ref={input} />
 		</form>
 		{#snippet actions()}
-			<Row gap={8} justify="flex-end">
+			<Flex gap="2" justify="end">
 				<Button variant="ghost" onclick={() => dialogs.close(null)}>{req.options.cancelLabel ?? t("action.cancel")}</Button>
 				<Button variant="filled" onclick={() => submitPrompt()} disabled={!value.trim()}>{req.options.confirmLabel ?? t("action.ok")}</Button>
-			</Row>
+			</Flex>
+		{/snippet}
+	</Dialog>
+{:else if req?.kind === "address"}
+	<Dialog open title={req.options.title} description={req.options.description} size="md" onOpenChange={(o) => !o && dialogs.close(null)}>
+		<CopyField multiline label={t("link.address")} value={req.options.address} toast={t("link.copied")} />
+		{#snippet actions()}
+			<Button variant="outlined" onclick={() => dialogs.close(null)}>{t("action.close")}</Button>
 		{/snippet}
 	</Dialog>
 {/if}

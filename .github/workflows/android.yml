@@ -1,13 +1,18 @@
 name: Android
 
-# Builds a debug APK and runs it on an emulator against the built-in test
-# mail server: the app must start, add an account and show the inbox.
+# Builds a debug APK and runs it on an emulator against the test mail server:
+# the app must start, add an account, show the inbox and save a file, and it
+# must find what the last Tauri release kept when it is installed over it.
 on:
   workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
+
+env:
+  # The last release made with Tauri.
+  TAURI_RELEASE: v0.3.0
 
 jobs:
   emulator:
@@ -21,23 +26,40 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          targets: x86_64-linux-android
+          go-version-file: go.mod
       - run: bun install --frozen-lockfile
-      - name: Android project and icons
+      - run: bun run build
+      # The other jobs never compile the files for Android, nor the kind of
+      # file lock its database uses.
+      - name: go vet and the database tests as on Android
         run: |
-          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          bash .github/scripts/android_project.sh
+          CGO_ENABLED=0 GOOS=android GOARCH=arm64 go vet -tags production,sqlite3_flock .
+          go test -count=1 -tags sqlite3_flock ./internal/store/... ./internal/cache/...
       - name: Build the debug APK (x86_64, for the emulator)
+        run: bash .github/scripts/android_build.sh debug x86_64
+      - name: Build it as released too
+        run: bash .github/scripts/android_build.sh release x86_64
+      # Android installs an update only when both have the same key.
+      - name: The last Tauri release, signed with the debug key
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          bun run tauri android build --apk --debug --target x86_64
+          gh release download "$TAURI_RELEASE" --repo "$GITHUB_REPOSITORY" \
+            --pattern '*-android-universal.apk' --output "$RUNNER_TEMP/tauri.apk"
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
+          "$tools/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android \
+            --v4-signing-enabled false "$RUNNER_TEMP/tauri.apk"
       - name: Start the test mail server
         run: |
-          cargo build -p lowmail-server --features demo
-          LOWMAIL_LISTEN=127.0.0.1:8480 LOWMAIL_DATA_DIR="$RUNNER_TEMP/demo" nohup ./target/debug/lowmail demo > "$RUNNER_TEMP/demo.log" 2>&1 &
-          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8480/healthz && break; sleep 1; done
+          mkdir -p "$RUNNER_TEMP/android"
+          go build -o "$RUNNER_TEMP/lowmail-testserver" ./cmd/lowmail-testserver
+          nohup "$RUNNER_TEMP/lowmail-testserver" --imap-port 1143 --smtp-port 1025 --sieve-port 4190 \
+            > "$RUNNER_TEMP/android/testserver.log" 2>&1 &
+          for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/1143) 2>/dev/null && exit; sleep 1; done
+          cat "$RUNNER_TEMP/android/testserver.log"
+          exit 1
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -51,7 +73,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: bash .github/scripts/android_smoke.sh "$RUNNER_TEMP/android"
+          script: bash .github/scripts/android_smoke.sh "$RUNNER_TEMP/android" "$RUNNER_TEMP/tauri.apk"
       - name: Keep screenshots and logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

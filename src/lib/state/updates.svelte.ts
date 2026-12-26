@@ -6,18 +6,29 @@
  * ready, the rail offers "restart to update", which installs it right away.
  * Other formats (Arch package, portable copy) get a download link.
  */
-import { invoke } from "@tauri-apps/api/core";
-import { getVersion } from "@tauri-apps/api/app";
-import { check, type Update } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
-import { isDesktop, isMobile, openExternal } from "../api";
+import { desktop, isDesktop, isMobile } from "../api";
+import { getVersion, listen } from "../host";
 import { errorText, t } from "../i18n/index.svelte";
+import { openLink } from "../open-link";
 
 export interface UpdatePolicy {
 	/** installer, appimage, deb, rpm, package, portable or mobile. */
 	channel: string;
 	canInstall: boolean;
 	target: string | null;
+}
+
+interface AvailableUpdate {
+	version: string;
+	notes: string;
+}
+
+/** Payload of the backend's `update-progress` event. */
+interface UpdateProgress {
+	version: string;
+	received: number;
+	/** Null when the server does not send the size. */
+	total: number | null;
 }
 
 const RELEASES_URL = "https://github.com/LowBloat/LowMail/releases/latest";
@@ -28,22 +39,20 @@ const CHECK_EVERY_MS = 60 * 1000;
 /** Focus comes and goes quickly; at most one extra check per this long. */
 const FOCUS_GAP_MS = 15 * 1000;
 /** A check that hangs (a network that changed under it, a sleeping laptop)
- * would otherwise keep every later check waiting. */
-const CHECK_TIMEOUT_MS = 30 * 1000;
-/** The same for a stalled background download; installing from the dialog
- * downloads again without a limit. */
-const DOWNLOAD_TIMEOUT_MS = 15 * 60 * 1000;
+ * would otherwise keep every later check waiting. The backend gives up after
+ * 30 seconds, and limits downloads as well. */
+const CHECK_TIMEOUT_MS = 40 * 1000;
 
-/** Each check holds the update (and its download) on the Rust side until
- * closed; checks run every minute, so the ones not kept are released. */
-function discard(update: Update | null) {
-	update?.close().catch(() => {});
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+	let timer: ReturnType<typeof setTimeout>;
+	const limit = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("timed out")), ms)));
+	return Promise.race([work, limit]).finally(() => clearTimeout(timer));
 }
 
 class Updates {
 	currentVersion = $state("");
 	policy = $state<UpdatePolicy | null>(null);
-	available = $state<{ version: string; notes: string } | null>(null);
+	available = $state<AvailableUpdate | null>(null);
 	checking = $state(false);
 	/** Downloading in the background, before anyone asked. */
 	downloading = $state(false);
@@ -56,7 +65,6 @@ class Updates {
 	dialogOpen = $state(false);
 	/** Set after a check the user asked for found nothing new. */
 	upToDate = $state(false);
-	private update: Update | null = null;
 	private timer: ReturnType<typeof setInterval> | undefined;
 	private lastCheck = 0;
 	private prefetching: Promise<void> | null = null;
@@ -90,6 +98,9 @@ class Updates {
 		getVersion()
 			.then((v) => (this.currentVersion = v))
 			.catch(() => {});
+		void listen<UpdateProgress>("update-progress", ({ received, total }) => {
+			if (this.downloading || this.installing) this.progress = total ? Math.min(1, received / total) : null;
+		});
 		setTimeout(() => this.check(false), FIRST_CHECK_MS);
 		this.timer = setInterval(() => this.check(false), CHECK_EVERY_MS);
 		const checkSoon = () => {
@@ -115,35 +126,24 @@ class Updates {
 		if (interactive) this.error = null;
 		this.upToDate = false;
 		try {
-			this.policy ??= await invoke<UpdatePolicy>("update_policy");
-			// Copies that cannot install still read the AppImage entry to learn
-			// the version and notes.
-			const target = this.policy.target ?? (this.policy.canInstall ? undefined : "linux-x86_64-appimage");
-			const update = await check({ timeout: CHECK_TIMEOUT_MS, ...(target ? { target } : {}) });
+			this.policy ??= await desktop.invoke<UpdatePolicy>("update_policy");
+			const update = await withTimeout(desktop.invoke<AvailableUpdate | null>("update_check"), CHECK_TIMEOUT_MS);
 			if (!update) {
-				discard(this.update);
-				this.update = null;
 				this.available = null;
 				this.ready = false;
 				if (interactive) this.upToDate = true;
 				return;
 			}
+			if (interactive) this.dialogOpen = true;
 			// Already found this one: nothing to do until the restart. A background
 			// download that failed is not repeated every minute; installing from
 			// the dialog downloads it again.
-			if (this.update && this.available?.version === update.version) {
-				discard(update);
-				if (interactive) this.dialogOpen = true;
-				return;
-			}
-			discard(this.update);
-			this.update = update;
+			if (this.available?.version === update.version) return;
 			this.ready = false;
-			this.available = { version: update.version, notes: update.body ?? "" };
-			if (interactive) this.dialogOpen = true;
-			if (this.policy.canInstall) this.prefetching = this.prefetch(update);
+			this.available = update;
+			if (this.policy.canInstall) this.prefetching = this.prefetch(update.version);
 		} catch {
-			// GitHub unreachable, or no release yet: the updater's own text is technical.
+			// GitHub unreachable, or no release yet.
 			if (interactive) this.error = t("updates.checkFailed");
 		} finally {
 			this.checking = false;
@@ -151,23 +151,11 @@ class Updates {
 	}
 
 	/** Downloads and verifies in the background; the rail changes once it is ready. */
-	private async prefetch(update: Update): Promise<void> {
+	private async prefetch(version: string): Promise<void> {
 		this.downloading = true;
 		this.progress = null;
-		let total = 0;
-		let received = 0;
 		try {
-			await update.download(
-				(event) => {
-					if (event.event === "Started") total = event.data.contentLength ?? 0;
-					else if (event.event === "Progress") {
-						received += event.data.chunkLength;
-						this.progress = total > 0 ? Math.min(1, received / total) : null;
-					}
-				},
-				{ timeout: DOWNLOAD_TIMEOUT_MS },
-			);
-			if (this.update === update) this.ready = true;
+			await this.fetch(version);
 		} catch {
 			// The dialog falls back to download-and-install in one go.
 		} finally {
@@ -177,9 +165,15 @@ class Updates {
 		}
 	}
 
+	private async fetch(version: string): Promise<void> {
+		const got = await desktop.invoke<AvailableUpdate>("update_download", { version });
+		// A newer release may have come out since the check.
+		if (this.available?.version !== got.version) this.available = got;
+		this.ready = true;
+	}
+
 	async install(): Promise<void> {
-		const update = this.update;
-		if (!update || !this.policy?.canInstall || this.installing) return;
+		if (!this.available || !this.policy?.canInstall || this.installing) return;
 		this.installing = true;
 		this.error = null;
 		try {
@@ -187,28 +181,18 @@ class Updates {
 			if (this.prefetching) await this.prefetching;
 			if (!this.ready) {
 				this.progress = null;
-				let total = 0;
-				let received = 0;
-				await update.download((event) => {
-					if (event.event === "Started") total = event.data.contentLength ?? 0;
-					else if (event.event === "Progress") {
-						received += event.data.chunkLength;
-						this.progress = total > 0 ? Math.min(1, received / total) : null;
-					}
-				});
-				if (this.update === update) this.ready = true;
+				await this.fetch(this.available.version);
 			}
 			this.progress = 1;
-			// The installer may end the app at once: messages held for "undo send" go
-			// out first, and none is held from now on (again if the install fails).
-			await invoke("outbox_close").catch(() => {});
+			// Installing ends the app: messages held for "undo send" go out first,
+			// and none is held from now on (again if the install fails).
+			await desktop.invoke("outbox_close").catch(() => {});
 			try {
-				await update.install();
+				await desktop.invoke("update_install");
 			} catch (e) {
-				await invoke("outbox_open").catch(() => {});
+				await desktop.invoke("outbox_open").catch(() => {});
 				throw e;
 			}
-			await relaunch();
 		} catch (e) {
 			this.error = errorText(e);
 			this.installing = false;
@@ -216,7 +200,7 @@ class Updates {
 	}
 
 	download() {
-		void openExternal(RELEASES_URL);
+		void openLink(RELEASES_URL);
 	}
 }
 

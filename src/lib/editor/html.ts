@@ -11,6 +11,7 @@
  * `finishForMail` unwraps it again. Everything here parses into inert
  * documents (DOMParser), so nothing loads or runs while it is read.
  */
+import { isSafeLink } from "../links";
 
 export const RAW_ATTR = "data-lm-raw";
 export const SIGNATURE_CLASS = "lm-signature";
@@ -104,28 +105,11 @@ function body(html: string): HTMLElement {
 	return new DOMParser().parseFromString(`<!doctype html><html><body>${html}</body></html>`, "text/html").body;
 }
 
-/** Links a message may carry: web, e-mail, phone and in-page anchors. */
-export function isSafeLink(href: string | null | undefined): boolean {
-	const h = (href ?? "").trim();
-	return /^(https?:|mailto:|tel:|sms:)/i.test(h) || h.startsWith("#");
-}
-
 /** Image sources that reach the recipient: pasted images (`data:`, moved to
  * `cid:` parts when the message is built), inline parts and web images. */
 export function isSafeImageSrc(src: string | null | undefined): boolean {
 	const s = (src ?? "").trim();
 	return /^data:image\/[a-z0-9.+-]+;base64,/i.test(s) || /^cid:\S+$/i.test(s) || /^https?:\/\/\S+$/i.test(s);
-}
-
-/** The address typed in the link dialog as a link target, or null when it
- * cannot be one (spaces, other schemes such as `javascript:`). */
-export function normalizeLink(input: string): string | null {
-	const url = input.trim();
-	if (!url || /\s/.test(url)) return null;
-	if (/^(https?:|mailto:|tel:|sms:)/i.test(url)) return url;
-	if (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^[^:/@]+:\d/.test(url)) return null;
-	if (/^[^@/]+@[^@/]+\.[^@/]+$/.test(url)) return `mailto:${url}`;
-	return `https://${url}`;
 }
 
 /** A CSS colour as `#rrggbb` when it is one (browsers turn `#b42318` into

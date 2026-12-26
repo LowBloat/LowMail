@@ -2,6 +2,7 @@
 	/** A new version with its release notes; installs and restarts when it can. */
 	import { Alert, Button, Dialog, Progress } from "@codeatlasdev/ui";
 	import { Download, RefreshCw } from "@lucide/svelte";
+	import LinkedText from "../LinkedText.svelte";
 	import { compose } from "../../state/compose.svelte";
 	import { updates } from "../../state/updates.svelte";
 	import { t } from "../../i18n/index.svelte";
@@ -56,7 +57,7 @@
 							{#each b.parts as part, j (j)}
 								{#if part.style === "bold"}<strong>{part.text}</strong>
 								{:else if part.style === "code"}<code>{part.text}</code>
-								{:else}{part.text}{/if}
+								{:else}<LinkedText text={part.text} />{/if}
 							{/each}
 						</svelte:element>
 					{/each}
@@ -107,7 +108,7 @@
 		max-height: var(--lm-notes-max-h);
 		overflow: auto;
 		padding: var(--ca-space-3) var(--ca-space-4);
-		border: 1px solid var(--ca-outline-subtle);
+		border: 1px solid var(--ca-edge-surface);
 		background: var(--ca-surface-sunken);
 		line-height: 1.5;
 	}

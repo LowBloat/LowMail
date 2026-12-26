@@ -1,0 +1,53 @@
+Autocrypt: addr=alice@lowmail.test; keydata=
+ xjMEay9JJBYJKwYBBAHaRw8BAQdAbjrYGMibQZEcUQOPXOropOEOHJJXU1NdsWqOtPbc01fN
+ H0FsaWNlIFRlc3QgPGFsaWNlQGxvd21haWwudGVzdD7CigQTFggAMgUCay9JKRYhBKJI5nWm
+ OPbjUqaSSWvx56FLaxwPAhsDAh4BAwsJBwMVCAoBFgEnAhkBAAoJEGvx56FLaxwPa5AA+wcX
+ nE437kPVN6W37J06dYe/jQcbNAr/9acaWT8v3EIcAP9JsjJ9lB9Ye2xBxgrCEQSodLEE7mEE
+ m7P12Qtrv42OB844BGsvSSQSCisGAQQBl1UBBQEBB0CbYfOXapiwl1lBiVsXWTomQimCKhx4
+ 54SG0jqi3veALgMBCAfCeAQYFggAIAUCay9JKwIbDBYhBKJI5nWmOPbjUqaSSWvx56FLaxwP
+ AAoJEGvx56FLaxwPwYMBAMa1L6oWgJqSD/SJww04fWaqHsRDnTUEsWlBWnkZrE5GAQC8IJBF
+ B3mr3TOv3iHVfOODEr9k3Ja7k5jRVZLICedaDw==
+From: <alice@lowmail.test>
+Subject: signed
+Message-ID: <85d01b51-1ce9-4b5a-baae-4121c888f07b@lowmail.test>
+Date: Sat, 26 Dec 2026 05:11:35 +0000
+User-Agent: LowMail/0.3.0
+To: <bob@lowmail.test>
+MIME-Version: 1.0
+Content-Type: multipart/signed; micalg=pgp-sha256;
+ protocol="application/pgp-signature"; boundary="lm-pgp-68694580656a4773a73940b5302c353b"
+
+This is an OpenPGP/MIME signed message (RFC 4880 and 3156)
+--lm-pgp-68694580656a4773a73940b5302c353b
+Content-Type: multipart/alternative;
+ boundary="18f4b5aab0d2e4fc_31ea89883e91c28b_8f0d0c576f52fcd0"
+
+
+--18f4b5aab0d2e4fc_31ea89883e91c28b_8f0d0c576f52fcd0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+The quokka meets at noon.
+--=20
+Alice
+--18f4b5aab0d2e4fc_31ea89883e91c28b_8f0d0c576f52fcd0
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+<!DOCTYPE html><html><head><meta charset="utf-8"></head><body></body></html>
+--18f4b5aab0d2e4fc_31ea89883e91c28b_8f0d0c576f52fcd0--
+
+--lm-pgp-68694580656a4773a73940b5302c353b
+Content-Type: application/pgp-signature; name="signature.asc"
+Content-Description: OpenPGP digital signature
+Content-Disposition: attachment; filename="signature.asc"
+
+-----BEGIN PGP SIGNATURE-----
+
+wnUEABYIAB0WIQSiSOZ1pjj241Kmkklr8eehS2scDwUCay9MhwAKCRBr8eehS2sc
+D41OAQCrL2YsQW1UndEnBetMjB5klXMME4i1hEkTVFQeq/AW9AD/Z0L2jj1YievI
+ScIHC0JkbeFueh1wGBH+COHpu5Z+SQs=
+=2mgL
+-----END PGP SIGNATURE-----
+--lm-pgp-68694580656a4773a73940b5302c353b--
+

@@ -1,14 +1,14 @@
 /**
- * The bridge to the Rust engine. The desktop app calls it through Tauri
- * commands; the browser through the web server's HTTP API. Both run the same
- * `lowmail_core::rpc::dispatch`, so the UI never needs to know which.
+ * The bridge to the mail engine. The native app calls it through its backend
+ * (host.ts); the browser through the web server's HTTP API. Both run the
+ * same methods, so the UI never needs to know which.
  */
+import * as host from "./host";
 import type { AccountConfig, AccountInfo, DesktopSettings, MailEvent, Upload } from "./types";
 
-/** The native app (Tauri), on a computer or on Android. */
-export const isDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-/** The native app on a phone or tablet: no window frame, no self-update. */
-export const isMobile = isDesktop && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+export { isDesktop, isMobile } from "./host";
+
+const { isDesktop } = host;
 
 export type ErrorKind =
 	| "auth"
@@ -61,10 +61,6 @@ export function setSessionExpiredHandler(handler: () => void) {
 	onSessionExpired = handler;
 }
 
-async function tauri() {
-	return await import("@tauri-apps/api/core");
-}
-
 async function http<T>(path: string, init: RequestInit = {}): Promise<T> {
 	let response: Response;
 	try {
@@ -91,7 +87,7 @@ async function http<T>(path: string, init: RequestInit = {}): Promise<T> {
 	return body as T;
 }
 
-/** Calls an engine method (see crates/lowmail-core/src/rpc.rs). */
+/** Calls an engine method (see internal/service). */
 export async function call<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
 	return callAs<T>(accountId, method, params);
 }
@@ -99,14 +95,7 @@ export async function call<T = unknown>(method: string, params: Record<string, u
 /** Calls an engine method for a given desktop account, open or not (the
  * web session has just one, so `account` is ignored there). */
 export async function callAs<T = unknown>(account: string | null, method: string, params: Record<string, unknown> = {}): Promise<T> {
-	if (isDesktop) {
-		const { invoke } = await tauri();
-		try {
-			return await invoke<T>("rpc", { accountId: account, method, params });
-		} catch (e) {
-			throw toApiError(e);
-		}
-	}
+	if (isDesktop) return desktop.invoke<T>("rpc", { accountId: account, method, params });
 	return http<T>(`api/rpc/${method}`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
@@ -180,7 +169,7 @@ export const web = {
 	/** Where the browser goes to sign in with a provider (a full page load). */
 	oauthStart: (provider: string, hint?: string) =>
 		`api/oauth/start?provider=${encodeURIComponent(provider)}${hint ? `&hint=${encodeURIComponent(hint)}` : ""}`,
-	// Web Push (crates/lowmail-server/src/push)
+	// Web Push
 	pushKey: () => http<{ publicKey: string }>("api/push/key"),
 	pushStatus: (endpoint: string) => postJson<{ subscribed: boolean; publicKey: string }>("api/push/status", { endpoint }),
 	pushSubscribe: (subscription: PushSubscriptionJSON, strings: { one: string; many: string; noSubject: string; followUp?: string }) =>
@@ -192,9 +181,8 @@ export const web = {
 
 export const desktop = {
 	async invoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
-		const { invoke } = await tauri();
 		try {
-			return await invoke<T>(command, args);
+			return await host.invoke<T>(command, args);
 		} catch (e) {
 			throw toApiError(e);
 		}
@@ -228,27 +216,31 @@ export const desktop = {
 
 // ---- files ----
 
+/** The contents of a file in base64: raw request bodies do not reach the
+ * backend on Android. */
+function base64(file: File): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => resolve(String(reader.result).split(",", 2)[1] ?? "");
+		reader.onerror = () => reject(new ApiError("invalid", `${file.name} could not be read.`, String(reader.error)));
+		reader.readAsDataURL(file);
+	});
+}
+
 /** Uploads files for a message being written (desktop: for `account`, else
  * the open one). */
 export async function upload(files: File[], account: string | null = null): Promise<Upload[]> {
 	if (isDesktop) {
-		const { invoke } = await tauri();
 		const out: Upload[] = [];
 		for (const file of files) {
-			const bytes = new Uint8Array(await file.arrayBuffer());
-			try {
-				out.push(
-					await invoke<Upload>("upload", bytes, {
-						headers: {
-							"x-account": account ?? accountId ?? "",
-							"x-filename": encodeURIComponent(file.name),
-							"x-content-type": file.type || "",
-						},
-					}),
-				);
-			} catch (e) {
-				throw toApiError(e);
-			}
+			out.push(
+				await desktop.invoke<Upload>("upload", {
+					accountId: account ?? accountId,
+					filename: file.name,
+					contentType: file.type,
+					data: await base64(file),
+				}),
+			);
 		}
 		return out;
 	}
@@ -314,13 +306,19 @@ export async function saveText(filename: string, text: string, type = "text/plai
 	return true;
 }
 
-export async function openExternal(url: string) {
-	if (isDesktop) {
-		const { openUrl } = await import("@tauri-apps/plugin-opener");
-		await openUrl(url);
-	} else {
+/** Hands an address to the system's default app (native app) or opens it in
+ * a new tab. Rejects when that fails: call `openLink` (open-link.ts), which
+ * tells the user. */
+export async function openExternal(url: string): Promise<void> {
+	if (isDesktop) return desktop.invoke<void>("open_external", { url });
+	if (/^https?:/i.test(url)) {
 		window.open(url, "_blank", "noopener,noreferrer");
+		return;
 	}
+	// Phone numbers go to an app: a new tab for them would stay empty.
+	const a = document.createElement("a");
+	a.href = url;
+	a.click();
 }
 
 // ---- events ----
@@ -328,11 +326,10 @@ export async function openExternal(url: string) {
 /** Listens to new mail and changes. Returns a function that stops listening. */
 export async function listen(onEvent: (event: MailEvent) => void, onError?: () => void): Promise<() => void> {
 	if (isDesktop) {
-		const { listen } = await import("@tauri-apps/api/event");
 		const id = accountId;
 		await desktop.invoke("watch", { accountId: id });
-		return await listen<{ accountId: string; event: MailEvent }>("mail-event", (e) => {
-			if (e.payload.accountId === id) onEvent(e.payload.event);
+		return host.listen<{ accountId: string; event: MailEvent }>("mail-event", (e) => {
+			if (e.accountId === id) onEvent(e.event);
 		});
 	}
 	return openEventSource(onEvent, onError);
@@ -343,8 +340,7 @@ export async function listen(onEvent: (event: MailEvent) => void, onError?: () =
  * this listens to nothing there). */
 export async function listenAllAccounts(onEvent: (accountId: string, event: MailEvent) => void): Promise<() => void> {
 	if (!isDesktop) return () => {};
-	const { listen } = await import("@tauri-apps/api/event");
-	return await listen<{ accountId: string; event: MailEvent }>("mail-event", (e) => onEvent(e.payload.accountId, e.payload.event));
+	return host.listen<{ accountId: string; event: MailEvent }>("mail-event", (e) => onEvent(e.accountId, e.event));
 }
 
 function openEventSource(onEvent: (event: MailEvent) => void, onError?: () => void): () => void {
