@@ -94,6 +94,9 @@ test.beforeEach(async ({ page }) => {
 	await expect(page.getByRole("listbox", { name: "Inbox", exact: true })).toBeVisible();
 });
 
+// A call of the app may still be on its way when a test ends.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
+
 test("links go to the system's browser, whatever the click", async ({ page }) => {
 	await findMessage(page, "Inbox", SUBJECT);
 	await openMessage(page, "Inbox", SUBJECT);
@@ -136,7 +139,8 @@ test("the title bar has the menus and moves the window", async ({ page }) => {
 	await page.keyboard.press("ArrowDown");
 	await expect(page.getByRole("menu")).toContainText("Reply all");
 	await page.keyboard.press("ArrowRight");
-	await expect(page.getByRole("menu")).toContainText("Dark theme");
+	// The menu before it may still be fading out.
+	await expect(page.getByRole("menu").and(page.locator('[data-state="open"]'))).toContainText("Dark theme");
 	await page.keyboard.press("Escape");
 	await expect(page.getByRole("menu")).toHaveCount(0);
 	await page.keyboard.press("Escape");
