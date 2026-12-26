@@ -171,8 +171,34 @@ test("the title bar has the menus and moves the window", async ({ page }) => {
 	expect(await draggable("header button[data-kind='close']")).toBe("no-drag");
 });
 
+test("in the smallest window the title stays clear of the menus", async ({ page }) => {
+	const connect = backend.answers.account_connect;
+	backend.answers.account_connect = (args) => ({ ...(connect(args) as object), email: "a.rather.long.address@department.example.org" });
+	await page.setViewportSize({ width: 720, height: 480 });
+	await page.reload();
+	await expect(page.getByRole("banner")).toContainText("a.rather.long.address");
+	const help = (await page.getByRole("menuitem", { name: "Help" }).boundingBox())!;
+	const title = (await page.getByRole("banner").getByText("LowMail", { exact: true }).boundingBox())!;
+	expect(title.x).toBeGreaterThanOrEqual(help.x + help.width);
+});
+
+test("a refused account says so where it can be seen", async ({ page }) => {
+	backend.answers.account_test = () => {
+		throw { kind: "auth", message: "The server refused the name or password.", code: "authFailed" };
+	};
+	await page.getByRole("menuitem", { name: "File" }).click();
+	await page.getByRole("menuitem", { name: "Add account" }).click();
+	const dialog = page.getByRole("dialog", { name: "Add account" });
+	await dialog.getByRole("textbox", { name: "E-mail" }).fill("bob@lowmail.test");
+	await dialog.getByRole("textbox", { name: "Password" }).fill("wrong");
+	backend.answers.account_discover = () => ({ id: "", label: "", name: "", email: "bob@lowmail.test", username: "bob@lowmail.test", imap: endpoint(143), smtp: endpoint(25), sieve: null, smtpAuth: true });
+	await dialog.getByRole("button", { name: "Connect" }).click();
+	await expect(dialog.getByRole("alert")).toBeInViewport({ ratio: 0.9 });
+});
+
 test("an update installs after the held messages went out, and they are held again if it fails", async ({ page }) => {
-	const notes = "## Better\n- Links open. See https://slack.example/notes.";
+	await page.setViewportSize({ width: 720, height: 480 });
+	const notes = `## Better\n- Links open. See https://slack.example/notes.${"\n- Something else".repeat(30)}`;
 	let fails = true;
 	Object.assign(backend.answers, {
 		update_check: () => ({ version: "9.9.9", notes }),
@@ -189,7 +215,7 @@ test("an update installs after the held messages went out, and they are held aga
 
 	backend.calls = [];
 	await dialog.getByRole("button", { name: "Restart now" }).click();
-	await expect(dialog).toContainText("The update could not be installed.");
+	await expect(dialog.getByRole("alert").filter({ hasText: "The update could not be installed." })).toBeInViewport({ ratio: 0.9 });
 	const steps = () => backend.calls.map(([c]) => c).filter((c) => /^(outbox|update_install)/.test(c));
 	expect(steps()).toEqual(["outbox_close", "update_install", "outbox_open"]);
 

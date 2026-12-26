@@ -76,7 +76,7 @@
 						<Switch checked={f.subscribed} aria-label={t("folders.subscribed")} onchange={(v) => subscribe(f, v)} />
 					{/if}
 				</td>
-				<td class="lm-ftable__actions">
+				<td><div class="lm-ftable__actions">
 					{#if f.canHaveChildren}<button type="button" class="lm-link" onclick={() => create(f)}>{t("folders.newSubShort")}</button>{/if}
 					{#if !f.role}
 						<button type="button" class="lm-link" onclick={() => rename(f)}>{t("action.rename")}</button>
@@ -91,7 +91,7 @@
 						</DropdownMenu>
 						<button type="button" class="lm-link lm-link--danger" onclick={() => remove(f)}>{t("action.delete")}</button>
 					{/if}
-				</td>
+				</div></td>
 			</tr>
 		{/each}
 	</tbody>
@@ -160,7 +160,7 @@
 		.lm-ftable :is(th, td):nth-child(3) {
 			min-width: calc(2 * var(--lm-control));
 		}
-		.lm-ftable__actions {
+		.lm-ftable :is(th, td):last-child {
 			grid-column: 1 / -1;
 		}
 	}

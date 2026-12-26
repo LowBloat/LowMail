@@ -337,7 +337,7 @@ func safe(t *testing.T, input, output string) {
 				}
 				for _, a := range n.Attr {
 					ok := a.Namespace == "" && (anyTagAttributes[a.Key] || tagAttributes[n.Data][a.Key] || n.Data == "a" && (a.Key == "rel" || a.Key == LinkHostAttr))
-					if a.Key == "href" || a.Key == "src" {
+					if place := a.Key == "href" && strings.HasPrefix(a.Val, "#"); !place && (a.Key == "href" || a.Key == "src") {
 						u, err := weburl.Parse(a.Val)
 						ok = ok && err == nil && urlSchemes[u.Scheme] && (a.Key == "src") == (u.Scheme == "data") && u.Scheme != "cid"
 					}
@@ -604,6 +604,10 @@ func TestFilterCSS(t *testing.T) {
 		{"a{scroll-Behavior:smooth}", "a{scroll-x-removedehavior:smooth}", false},
 		{"a{width:expression(alert(1));behavior:url(x);-moz-binding:url(x)}", "a{width:x-removedxpression(alert(1));x-removedehavior:none;x-removedmoz-binding:none}", false},
 		{"a{position:fixed;b:c}d{position: fixed}", "a{position:static;b:c}d{position: static}", false},
+		// The height of the window is that of the message itself.
+		{"a{min-height:100vh;height:calc(-33.5dvh + 1px);b:1VMAX 2v\\68}", "a{min-height:100vw;height:calc(-33.5vw + 1px);b:1vw 2vw}", false},
+		{".h-100vh{a:10vw 5vmin url(data:image/1vh) '1vh' #1vh vh;--1vh:0}", ".h-100vh{a:10vw 5vmin url(data:image/1vh) '1vh' #1vh vh;--1vh:0}", false},
+		{`a{b:1\3c/style\3evh}`, `a{b:1\3c/style\3evh}`, false},
 	}
 	for _, test := range tests {
 		var c cleaner
@@ -639,6 +643,7 @@ func FuzzSanitize(f *testing.F) {
 	}
 	f.Add(`<p style="background:url(https://x/y);color:red">a<img src="https://a.example/x.gif" width=1 height=1><img src="cid:x"></p>`, true)
 	f.Add(`<a href="https://a.example">www.bank.example</a><style>@import "x";a{b:url(x)}</style>`, true)
+	f.Add(`<a href="#top">up</a><a href="www.a.example">a</a><p style="height:100vh">`, false)
 	f.Fuzz(func(t *testing.T, input string, allowRemote bool) {
 		s := Sanitize(input, map[string]string{"x": "data:image/png;base64,A"}, allowRemote)
 		if !allowRemote {

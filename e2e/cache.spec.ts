@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { alice, goTo, messageList, row, signIn } from "./helpers";
+import { alice, bob, goTo, messageList, row, signIn, unique } from "./helpers";
+import { deliver, plainMail } from "./smtp";
 
 // The e2e server runs with LOWMAIL_CACHE=session (playwright.config.ts): each
 // session keeps a local copy of the mail it has seen, with a full-text index.
@@ -58,6 +59,27 @@ test("a folder search and its operators answer from the index first", async ({ p
 	release();
 	await search(page, "no message talks about this zxqv");
 	await expect(page.getByText("Nothing found")).toBeVisible();
+});
+
+test("new mail keeps the selection and the place in a folder the copy holds only a part of", async ({ page }) => {
+	// The copy has the newest three, as after a first look at a large folder, and answers before the server.
+	await page.route("**/api/rpc/messages.list", async (route) => {
+		if (!cachedCall(route.request())) return void setTimeout(() => route.continue(), 1000);
+		const response = await route.fetch();
+		const found = await response.json();
+		await route.fulfill({ response, json: found && { ...found, uids: found.uids.slice(0, 3), total: 3, threads: found.threads?.slice(0, 1) ?? null } });
+	});
+	const selected = page.getByText(/^\d+ selected$/);
+	await page.keyboard.press("Control+a");
+	const before = await selected.textContent();
+	expect(parseInt(before!)).toBeGreaterThan(5);
+
+	const subject = unique("Chegou agora");
+	const answered = page.waitForResponse(async (r) => r.url().endsWith("/api/rpc/messages.list") && !cachedCall(r.request()) && (await r.text()).includes(subject));
+	await deliver(bob, bob.email, alice.email, plainMail(`Bob <${bob.email}>`, alice.email, subject, "Oi."));
+	await answered;
+	await expect(row(page, "Inbox", subject)).toBeVisible();
+	await expect(selected).toHaveText(before!);
 });
 
 test("settings show the copy, its size, and clear it", async ({ page }) => {

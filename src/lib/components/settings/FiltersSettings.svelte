@@ -143,7 +143,7 @@
 				<div class="lm-rule-block">
 					<Flex gap="2.5" align="center" wrap>
 						<strong>{t("filters.when")}</strong>
-						<SegmentedControl size="sm" value={editing.matchAll ? "all" : "any"} items={[{ value: "all", label: t("filters.matchAll") }, { value: "any", label: t("filters.matchAny") }]} onchange={(v) => editing && (editing.matchAll = v === "all")} />
+						<SegmentedControl aria-label={t("filters.when")} size="sm" value={editing.matchAll ? "all" : "any"} items={[{ value: "all", label: t("filters.matchAll") }, { value: "any", label: t("filters.matchAny") }]} onchange={(v) => editing && (editing.matchAll = v === "all")} />
 					</Flex>
 					{#each editing.conditions as c, i (i)}
 						<div class="lm-rule-row">

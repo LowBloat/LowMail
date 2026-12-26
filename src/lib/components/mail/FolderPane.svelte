@@ -304,7 +304,8 @@
 
 {#if menu}
 	{@const f = menu.folder}
-	<DropdownMenu open anchor={{ x: menu.x, y: menu.y }} onOpenChange={(o) => !o && (menu = null)}>
+	<!-- "?.": a menu that closes reads where it was, to give the focus back. -->
+	<DropdownMenu open anchor={{ x: menu?.x ?? 0, y: menu?.y ?? 0 }} onOpenChange={(o) => !o && (menu = null)}>
 		{#if f.selectable}
 			<DropdownMenuItem onclick={() => markRead(f)} disabled={f.unread === 0}>{t("folders.markRead")}</DropdownMenuItem>
 		{/if}
@@ -334,7 +335,7 @@
 {/snippet}
 
 {#if savedMenu}
-	<DropdownMenu open anchor={{ x: savedMenu.x, y: savedMenu.y }} onOpenChange={(o) => !o && (savedMenu = null)}>
+	<DropdownMenu open anchor={{ x: savedMenu?.x ?? 0, y: savedMenu?.y ?? 0 }} onOpenChange={(o) => !o && (savedMenu = null)}>
 		{@render savedItems(savedMenu.search)}
 	</DropdownMenu>
 {/if}

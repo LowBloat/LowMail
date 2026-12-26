@@ -22,8 +22,10 @@ package cache
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -538,7 +540,9 @@ func (c *Cache) SetFlags(folder string, validity uint32, flags map[uint32]model.
 		if ok, err := current(q, folder, validity); err != nil || !ok {
 			return err
 		}
-		for uid, f := range flags {
+		// In order: thousands of them in any order read the whole file many times over.
+		for _, uid := range slices.Sorted(maps.Keys(flags)) {
+			f := flags[uid]
 			id, ok, err := idOf(q, folder, uid)
 			if err != nil {
 				return err

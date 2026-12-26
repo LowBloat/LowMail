@@ -99,6 +99,13 @@
 		mail.click(key, e);
 	}
 
+	let ranged = false;
+	/** The row must not take the click too: it would open the message and select it alone. */
+	function onTick(e: MouseEvent) {
+		e.stopPropagation();
+		ranged = e.shiftKey;
+	}
+
 	function onDragStart(e: DragEvent, key: RowKey) {
 		if (!e.dataTransfer) return;
 		const keys = mail.messagesOf(mail.selected.has(key) ? mail.keys.filter((k) => mail.selected.has(k)) : [key]);
@@ -254,7 +261,7 @@
 						ondragstart={(e) => onDragStart(e, key)}
 					>
 						<span class="lm-row__check" class:lm-row__check--show={selecting}>
-							<Checkbox checked={mail.selected.has(key)} aria-label={t("list.select")} onchange={() => mail.toggle(key)} />
+							<Checkbox checked={mail.selected.has(key)} aria-label={t("list.select")} onclick={onTick} onchange={() => mail.toggle(key, ranged)} />
 						</span>
 						{#if m}
 							{#if compact}
@@ -333,7 +340,8 @@
 	{@const ref = parseKey(key)}
 	{@const many = mail.selected.size > 1}
 	{@const whole = mail.countOf(key) > 1 && !mail.expanded.has(key)}
-	<DropdownMenu open anchor={{ x: menu.x, y: menu.y }} onOpenChange={(o) => !o && (menu = null)}>
+	<!-- "?.": a menu that closes reads where it was, to give the focus back. -->
+	<DropdownMenu open anchor={{ x: menu?.x ?? 0, y: menu?.y ?? 0 }} onOpenChange={(o) => !o && (menu = null)}>
 		{#if !many}
 			<DropdownMenuItem onclick={() => mail.openRow(key)}>{t("action.open")}</DropdownMenuItem>
 			<DropdownMenuSeparator />
@@ -495,6 +503,7 @@
 		opacity: 0;
 	}
 	.lm-row:hover .lm-row__check,
+	.lm-row__check:focus-within,
 	.lm-row__check--show,
 	.lm-row--selected .lm-row__check {
 		opacity: 1;
@@ -624,6 +633,7 @@
 		opacity: 0;
 	}
 	.lm-row:hover .lm-row__flag,
+	.lm-row__flag:focus-visible,
 	.lm-row__flag--on {
 		opacity: 1;
 	}

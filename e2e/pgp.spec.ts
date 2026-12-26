@@ -39,6 +39,11 @@ test("an encrypted message opens once the key is unlocked, and a signed one veri
 	await keys.getByRole("button", { name: "Lock", exact: true }).click();
 	await expect(keys).toContainText("Locked");
 	await expect(keys).not.toContainText("Unlocked");
+	// On a phone the key keeps its room: the buttons go under it.
+	const size = page.viewportSize()!;
+	await page.setViewportSize({ width: 390, height: 844 });
+	expect((await keys.getByText("Alice <alice@lowmail.test>").boundingBox())!.width).toBeGreaterThan(150);
+	await page.setViewportSize(size);
 
 	// The encrypted demo message asks for the key, then shows its text.
 	const encrypted = "Plano do projeto Aurora (criptografado)";
@@ -54,6 +59,10 @@ test("an encrypted message opens once the key is unlocked, and a signed one veri
 	await expect(badge).toContainText("Encrypted");
 	await expect(badge).toContainText("(verified)");
 	await expect(page.getByRole("region", { name: "Attachments" })).toContainText("orcamento-aurora.csv");
+	// In a narrow reader too, all of it can be read.
+	await page.setViewportSize({ width: 320, height: 844 });
+	expect(await badge.evaluate((b) => [b.scrollWidth - b.clientWidth, b.scrollHeight - b.clientHeight])).toEqual([0, 0]);
+	await page.setViewportSize(size);
 
 	// A signed message to bob, who learns alice's key from its Autocrypt header.
 	const subject = unique("Mensagem assinada");

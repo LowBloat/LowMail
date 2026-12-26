@@ -89,7 +89,11 @@ func (c *Conn) awaitNews(ctx context.Context, limit time.Duration) (bool, error)
 	}
 }
 
+// endIdle does not wait for long: a connection that died without a sign, as
+// after sleep, shows here, and new mail is told only on the next one.
 func (c *Conn) endIdle(ctx context.Context, tag string) (news bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
 	defer c.limit(ctx)()
 	if err := c.write(ctx, []byte("DONE\r\n")); err != nil {
 		return false, err

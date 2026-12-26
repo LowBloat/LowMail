@@ -188,6 +188,24 @@ func TestIdleStops(t *testing.T) {
 	})
 }
 
+// A connection that died without a sign is noticed soon after the wait.
+func TestIdleOnADeadConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := script(t, "IDLE", `
+			C: A0001 IDLE
+			S: + idling
+			C: DONE
+		`)
+		start := time.Now()
+		if _, err := c.Idle(t.Context(), 4*time.Minute); err == nil || !c.closed {
+			t.Error(err)
+		}
+		if took := time.Since(start); took != 4*time.Minute+checkTimeout {
+			t.Errorf("after %s", took)
+		}
+	})
+}
+
 func TestIdleErrors(t *testing.T) {
 	c := script(t, "IDLE", `
 		C: A0001 IDLE

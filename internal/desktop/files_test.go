@@ -42,6 +42,7 @@ func TestExecutables(t *testing.T) {
 		"fatura.pdf.exe": true,
 		"x.JS":           true,
 		"setup.MSI":      true,
+		"invoice.pyw":    true,
 		"fatura.pdf":     false,
 		"exe":            false,
 		"a.exe.txt":      false,

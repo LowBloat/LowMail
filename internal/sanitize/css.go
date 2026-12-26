@@ -31,6 +31,8 @@ var (
 	oldScripts = regexp.MustCompile(`(?i)expression\(|behavior|-moz-binding`)
 	// fixed keeps position: fixed from covering the reader's interface.
 	fixed = strings.NewReplacer("position:fixed", "position:static", "position: fixed", "position: static")
+	// windowHeight is a length in parts of the height of the window (100vh).
+	windowHeight = regexp.MustCompile(`^(-?[0-9][0-9e-]*)[dls]?(?:vh|vb|vmax)$`)
 )
 
 // filterCSS removes remote images, @import and behaviours from CSS.
@@ -89,6 +91,11 @@ func (c *cleaner) filterCSS(css string) string {
 			if strings.HasSuffix(value, "url") && strings.HasPrefix(css[i+n:], "(") {
 				// The same, after a # or an @.
 				text = "none"
+			}
+			if m := windowHeight.FindStringSubmatch(value); m != nil {
+				// The frame of a message is as tall as the message: one as
+				// tall as its frame, and a bit, would grow without an end.
+				text = m[1] + "vw"
 			}
 			text = disarm(text)
 			if strings.HasPrefix(value, "@import") {

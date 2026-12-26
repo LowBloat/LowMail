@@ -197,6 +197,9 @@ class ComposeState {
 
 	/** Set by the editor: hands over the last keystrokes before an action. */
 	flushEditor: (() => void) | null = null;
+	/** Set by the open editor: turns what is still typed in the recipient
+	 * fields into recipients and returns what is not an address. */
+	takeRecipients: (() => string[]) | null = null;
 	private savePromise: Promise<boolean> | null = null;
 
 	private flush() {
@@ -357,6 +360,12 @@ class ComposeState {
 
 	/** The checks before a message goes out: recipients, subject, files. */
 	private async readyToSend(d: Draft): Promise<boolean> {
+		// Never sent without someone the field still shows.
+		const invalid = this.takeRecipients?.() ?? [];
+		if (invalid.length) {
+			toast.error(t("compose.invalidAddress", { list: invalid.join(", ") }), { duration: 10_000 });
+			return false;
+		}
 		if (!d.to.length && !d.cc.length && !d.bcc.length) {
 			toast.error(t("compose.noRecipients"));
 			return false;

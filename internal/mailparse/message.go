@@ -182,14 +182,14 @@ func (p *Part) Disposition() *ContentType { return p.disposition }
 func (p *Part) ContentID() string { return p.headers.lastID("Content-ID") }
 
 // FileName is the name the part gives to its file, decoded but otherwise as
-// the sender wrote it: it may have slashes or control characters. "" when
-// there is none.
+// the sender wrote it: it may have slashes or control characters, but nothing
+// that shows its end somewhere else. "" when there is none.
 func (p *Part) FileName() string {
-	if name, ok := p.disposition.Param("filename"); ok {
-		return name
+	name, ok := p.disposition.Param("filename")
+	if !ok {
+		name, _ = p.contentType.Param("name")
 	}
-	name, _ := p.contentType.Param("name")
-	return name
+	return leftToRight(name)
 }
 
 // Encoding is the Content-Transfer-Encoding of the part.

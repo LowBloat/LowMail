@@ -235,11 +235,12 @@ func TestReadWebKitJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	// More than the page cache holds goes to the file before the commit.
-	if err := conn.Exec(`PRAGMA journal_mode=DELETE; PRAGMA cache_size=5; BEGIN;
-		UPDATE ItemTable SET value = CAST('x' AS BLOB);
+	// More than the page cache holds goes to the file before the commit: here
+	// the changed values, since the rows are already on pages of their own.
+	if err := conn.Exec(`PRAGMA journal_mode=DELETE; PRAGMA cache_size=5;
 		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
-		INSERT INTO ItemTable SELECT 'k' || i, zeroblob(2000) FROM n`); err != nil {
+		INSERT INTO ItemTable SELECT 'k' || i, zeroblob(2000) FROM n;
+		BEGIN; UPDATE ItemTable SET value = CAST('x' AS BLOB)`); err != nil {
 		t.Fatal(err)
 	}
 	killed := filepath.Join(t.TempDir(), legacyFileName)

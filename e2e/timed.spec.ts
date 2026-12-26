@@ -110,8 +110,9 @@ test("a scheduled message waits in Scheduled, can be moved and edited", async ({
 	await page.getByRole("button", { name: "Edit (cancel scheduling)" }).click();
 	await expect(page.getByRole("region", { name: "New message" })).toBeVisible();
 	await expect(page.getByRole("textbox", { name: "Subject" })).toHaveValue(subject);
-	await expect(page.getByRole("button", { name: `Remove ${bob.email}` })).toBeVisible();
-	await labelled(page, "Discard").click();
+	await expect(page.getByRole("button", { name: /^Remove (Bob|bob@lowmail\.test)$/ })).toBeVisible();
+	// With the keyboard: the notices of the last steps lie over the button for a while.
+	await labelled(page, "Discard").press("Enter");
 	await page.getByRole("alertdialog").getByRole("button", { name: "Discard" }).click();
 	await expect(page.getByRole("region", { name: "New message" })).toHaveCount(0);
 	await expect(page.getByRole("list", { name: "Scheduled" }).getByRole("button", { name: new RegExp(subject) })).toHaveCount(0);

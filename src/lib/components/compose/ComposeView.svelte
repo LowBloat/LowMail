@@ -23,12 +23,16 @@
 	let laterChoices = $state(presets(SCHEDULE_PRESETS));
 	let pickingLater = $state(false);
 	let editor: Editor | undefined = $state();
+	let toField: RecipientField | undefined = $state();
+	let ccField: RecipientField | undefined = $state();
+	let bccField: RecipientField | undefined = $state();
 	let plain: HTMLTextAreaElement | undefined = $state();
 
 	// Actions (send, save, close) take the last keystrokes from the editor.
 	$effect(() => {
 		compose.flushEditor = () => editor?.flush();
-		return () => (compose.flushEditor = null);
+		compose.takeRecipients = () => [toField, ccField, bccField].flatMap((f) => f?.take() ?? []);
+		return () => (compose.flushEditor = compose.takeRecipients = null);
 	});
 	let dragging = $state(false);
 	let dragDepth = 0;
@@ -163,14 +167,14 @@
 				</div>
 			{/if}
 			<div class="lm-compose__to">
-				<div class="lm-compose__grow"><RecipientField label={t("compose.to")} bind:addresses={d.to} autofocus={d.to.length === 0} /></div>
+				<div class="lm-compose__grow"><RecipientField bind:this={toField} label={t("compose.to")} bind:addresses={d.to} autofocus={d.to.length === 0} /></div>
 				<div class="lm-compose__toggles">
 					{#if !compose.showCc}<button type="button" class="lm-link" onclick={() => (compose.showCc = true)}>{t("compose.cc")}</button>{/if}
 					{#if !compose.showBcc}<button type="button" class="lm-link" onclick={() => (compose.showBcc = true)}>{t("compose.bcc")}</button>{/if}
 				</div>
 			</div>
-			{#if compose.showCc}<RecipientField label={t("compose.cc")} bind:addresses={d.cc} />{/if}
-			{#if compose.showBcc}<RecipientField label={t("compose.bcc")} bind:addresses={d.bcc} />{/if}
+			{#if compose.showCc}<RecipientField bind:this={ccField} label={t("compose.cc")} bind:addresses={d.cc} />{/if}
+			{#if compose.showBcc}<RecipientField bind:this={bccField} label={t("compose.bcc")} bind:addresses={d.bcc} />{/if}
 			<div class="lm-compose__row">
 				<label class="lm-compose__label" for="lm-subject">{t("compose.subject")}</label>
 				<input id="lm-subject" class="lm-compose__subject" bind:value={d.subject} autocomplete="off" />
@@ -490,6 +494,12 @@
 	@media (max-width: 599.98px) {
 		.lm-hide-phone {
 			display: none;
+		}
+		/* With the assistant's button too, the options (save, discard) were off the screen. */
+		.lm-compose__actions {
+			flex-wrap: wrap;
+			gap: var(--ca-space-1-5);
+			padding-inline: var(--ca-space-2-5);
 		}
 	}
 </style>

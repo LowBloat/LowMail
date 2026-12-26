@@ -78,7 +78,8 @@
 				/>
 			{/if}
 			{#if updates.error}
-				<Alert severity="error">{updates.error}</Alert>
+				<!-- Under the notes, out of sight in a small window. -->
+				<div {@attach (el) => el.scrollIntoView({ block: "nearest" })}><Alert severity="error">{updates.error}</Alert></div>
 			{/if}
 		</div>
 		{#snippet actions()}

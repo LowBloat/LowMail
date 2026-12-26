@@ -113,7 +113,8 @@
 {/snippet}
 
 {#if menu}
-	<DropdownMenu open anchor={{ x: menu.x, y: menu.y }} onOpenChange={(o) => !o && (menu = null)}>
+	<!-- "?.": a menu that closes reads where it was, to give the focus back. -->
+	<DropdownMenu open anchor={{ x: menu?.x ?? 0, y: menu?.y ?? 0 }} onOpenChange={(o) => !o && (menu = null)}>
 		{@render items(menu.label)}
 	</DropdownMenu>
 {/if}

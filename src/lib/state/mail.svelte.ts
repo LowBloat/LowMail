@@ -317,10 +317,12 @@ class MailState {
 		this.listLoading = true;
 		this.listError = null;
 		// With a local copy (cache.svelte.ts) its answer shows at once, until
-		// the server's comes.
+		// the server's comes. Not over a list that is already there: the copy
+		// may hold only part of the folder, and the place and the selection
+		// would go with the rest.
 		let settled = false;
 		const quick = <T>(method: string, args: Record<string, unknown>, show: (found: T) => void) => {
-			if (!cache.enabled) return;
+			if (!cache.enabled || keepPosition) return;
 			call<T | null>(method, { ...args, cached: true }).then(
 				(found) => {
 					if (found && !settled && token === this.listToken) show(found);
@@ -605,9 +607,16 @@ class MailState {
 		void this.openRow(key);
 	}
 
-	toggle(key: RowKey) {
-		if (this.selected.has(key)) this.selected.delete(key);
-		else this.selected.add(key);
+	/** Ticks or unticks a row, with those from the last one ticked when `range` (Shift). */
+	toggle(key: RowKey, range = false) {
+		const to = this.keys.indexOf(key);
+		const last = range && this.anchor ? this.keys.indexOf(this.anchor) : -1;
+		const from = last < 0 ? to : last;
+		const on = !this.selected.has(key);
+		for (const k of this.keys.slice(Math.min(from, to), Math.max(from, to) + 1)) {
+			if (on) this.selected.add(k);
+			else this.selected.delete(k);
+		}
 		this.anchor = key;
 	}
 

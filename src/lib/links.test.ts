@@ -144,4 +144,12 @@ describe("splitLinks", () => {
 		expect(splitLinks("")).toEqual([]);
 		expect(links("javascript:alert(1) and @ana and 10:30")).toEqual([]);
 	});
+
+	test("does not search texts so long that it would freeze the window", () => {
+		const long = `https://a.test ${"a".repeat(300_000)}`;
+		expect(splitLinks(long.slice(0, 20_000))[0].href).toBe("https://a.test");
+		const start = performance.now();
+		expect(splitLinks(long)).toEqual([{ text: long }]);
+		expect(performance.now() - start).toBeLessThan(1000);
+	});
 });

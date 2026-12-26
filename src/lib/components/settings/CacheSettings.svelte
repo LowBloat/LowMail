@@ -29,7 +29,7 @@
 		</SettingItem>
 		{#if status.enabled}
 			<SettingItem label={t("cache.size")} description={t("cache.size.hint")}>
-				<Select size="sm" value={String(status.maxMb)} options={sizes} onchange={(v) => cache.configure({ maxMb: Number(v) })} />
+				<Select aria-label={t("cache.size")} size="sm" value={String(status.maxMb)} options={sizes} onchange={(v) => cache.configure({ maxMb: Number(v) })} />
 			</SettingItem>
 			<SettingItem
 				label={t("cache.usage")}

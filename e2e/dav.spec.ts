@@ -117,3 +117,12 @@ test("contacts sync both ways with the address book", async ({ page, request }) 
 	await page.getByTestId("contacts-sync").getByRole("button", { name: "Sync now" }).click();
 	await expect(page.getByRole("button", { name: new RegExp(other) })).toBeVisible();
 });
+
+test("on a phone, an event without a title says so where it can be seen", async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await openAgenda(page);
+	await page.getByRole("button", { name: "New event" }).click();
+	const dialog = page.getByRole("dialog", { name: "New event" });
+	await dialog.getByRole("button", { name: "Save", exact: true }).click();
+	await expect(dialog.getByRole("alert")).toBeInViewport({ ratio: 1 });
+});

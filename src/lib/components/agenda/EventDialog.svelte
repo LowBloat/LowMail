@@ -122,7 +122,8 @@
 		{#if !existing && calendars.length > 1}
 			<Select label={t("agenda.field.calendar")} value={calendar} options={calendars} onchange={(v) => (calendar = v)} />
 		{/if}
-		{#if error}<p class="lm-event__error" role="alert">{error}</p>{/if}
+		<!-- On a phone the end of the form is under the fold, and Save seemed to do nothing. -->
+		{#if error}<p class="lm-event__error" role="alert" {@attach (el) => el.scrollIntoView({ block: "nearest" })}>{error}</p>{/if}
 	</form>
 	{#snippet actions()}
 		<Flex gap="2" justify="end">

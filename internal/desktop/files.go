@@ -56,7 +56,10 @@ var executables = strings.Fields(`
 	exe com scr bat cmd pif msi msp mst msix appx appxbundle msixbundle js jse vb vbs vbe ws wsf wsh wsc sct ps1 psm1 hta
 	lnk url reg cpl msc jar jnlp scf inf dll sys gadget application appref-ms settingcontent-ms library-ms search-ms
 	diagcab iso img vhd vhdx chm xll
-	sh command app pkg dmg terminal workflow action scpt fileloc inetloc webloc desktop appimage run bin deb rpm`)
+	py pyw pyc pyz pyzw rb rbw pl ahk au3 psc1 msu ppkg appinstaller searchconnector-ms website diagcfg diagpkg rdp wsb theme
+	themepack deskthemepack hlp ocx
+	sh command app pkg dmg terminal workflow action scpt fileloc inetloc webloc desktop appimage run bin deb rpm
+	tool mpkg mobileconfig prefpane saver scptd shortcut afploc smbloc ftploc flatpakref flatpakrepo flatpak snap`)
 
 func isExecutable(name string) bool {
 	dot := strings.LastIndexByte(name, '.')

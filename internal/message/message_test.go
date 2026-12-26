@@ -297,6 +297,9 @@ func TestFileNames(t *testing.T) {
 		{"Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"../a/b.pdf\"\r\n", ".._a_b.pdf"},
 		{"Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"  \"\r\n", "attachment-1.pdf"},
 		{"Content-Type: application/pdf; name=n.pdf\r\n", "n.pdf"},
+		// Shown as "invoice_exe.pdf" by whatever obeys U+202E.
+		{"Content-Disposition: attachment; filename*=utf-8''invoice_%E2%80%AEfdp.exe\r\n", "invoice_fdp.exe"},
+		{"Content-Type: application/pdf; name=\"=?utf-8?q?invoice=5F=E2=80=AEfdp.exe?=\"\r\n", "invoice_fdp.exe"},
 		{"Content-Type: message/rfc822\r\n\r\nSubject: a/b: \"c\"?\r\n", "a_b_ _c__.eml"},
 		{"Content-Type: message/rfc822\r\n\r\nFrom: x@y\r\n", "message.eml"},
 		{"Content-Type: message/rfc822\r\n\r\nSubject: \r\nFrom: x@y\r\n", "message.eml"},

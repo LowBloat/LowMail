@@ -273,7 +273,8 @@
 				<TextField label={t("account.label")} description={t("account.labelHint")} bind:value={form.label} />
 			{/if}
 			{#if error}
-				<Alert severity="error" title={error}>{detail}</Alert>
+				<!-- Under the server settings, which a refused sign-in opens: out of sight without this. -->
+				<div {@attach (el) => el.scrollIntoView({ block: "nearest" })}><Alert severity="error" title={error}>{detail}</Alert></div>
 			{/if}
 		</Stack>
 	</form>

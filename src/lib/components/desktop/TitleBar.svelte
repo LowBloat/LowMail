@@ -176,6 +176,15 @@
 		font-size: var(--ca-font-size-button);
 		pointer-events: none;
 	}
+	/* In a small window the middle is under the menus. */
+	@media (max-width: 1199.98px) {
+		.lm-titlebar__title {
+			position: static;
+			transform: none;
+			justify-content: center;
+			max-width: 100%;
+		}
+	}
 	.lm-titlebar__name,
 	.lm-titlebar__detail {
 		overflow: hidden;

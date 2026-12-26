@@ -30,6 +30,9 @@ func TestParseAddresses(t *testing.T) {
 		{"\"=?utf-8?q?Jo=C3=A3o?=\" <j@x>", AddressList{box("João", "j@x")}},
 		// A comma that is encoded separates nothing.
 		{"=?utf-8?q?Silva=2C_Ana?= <ana@x>", AddressList{box("Silva, Ana", "ana@x")}},
+		// Nothing is read backwards.
+		{"Bank\u202e <\u202emoc.knab@x>", AddressList{box("Bank", "moc.knab@x")}},
+		{"=?utf-8?q?A=E2=81=A7B?= <a@x>", AddressList{box("AB", "a@x")}},
 		// Only a name, no name, no end.
 		{"Undisclosed", AddressList{box("Undisclosed", "")}},
 		{"Ana <ana@x", AddressList{box("Ana", "ana@x")}},

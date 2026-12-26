@@ -183,6 +183,7 @@
 	</SettingItem>
 	<SettingItem label={t("pgp.autoLock")} description={isDesktop ? t("pgp.autoLock.hintDesktop") : t("pgp.autoLock.hintWeb")}>
 		<Select
+			aria-label={t("pgp.autoLock")}
 			size="sm"
 			value={String(pgp.settings.autoLockMinutes)}
 			options={opts([["5", t("pgp.autoLock.minutes", { n: 5 })], ["15", t("pgp.autoLock.minutes", { n: 15 })], ["60", t("pgp.autoLock.minutes", { n: 60 })], ["240", t("pgp.autoLock.minutes", { n: 240 })], ["0", t("pgp.autoLock.never")]])}
@@ -267,7 +268,8 @@
 		border-bottom: 0;
 	}
 	.lm-pgp__info {
-		flex: 1;
+		/* On a phone the buttons go under the key, not beside it. */
+		flex: 1 1 12rem;
 		min-width: 0;
 		display: flex;
 		flex-direction: column;

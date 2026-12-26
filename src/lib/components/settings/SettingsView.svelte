@@ -101,16 +101,16 @@
 				<h2>{t("settings.general")}</h2>
 				<FormSection title={t("settings.appearance")} layout="list">
 					<SettingItem label={t("settings.language")}>
-						<Select size="sm" value={s.language} options={opts([["auto", t("settings.language.auto")], ["pt-BR", "Português (Brasil)"], ["en", "English"]])} onchange={(v) => set("language", v as S["language"])} />
+						<Select aria-label={t("settings.language")} size="sm" value={s.language} options={opts([["auto", t("settings.language.auto")], ["pt-BR", "Português (Brasil)"], ["en", "English"]])} onchange={(v) => set("language", v as S["language"])} />
 					</SettingItem>
 					<SettingItem label={t("settings.theme")}>
-						<SegmentedControl size="sm" value={s.theme} items={opts([["system", t("settings.theme.system")], ["light", t("settings.theme.light")], ["dark", t("settings.theme.dark")]])} onchange={(v) => set("theme", v as S["theme"])} />
+						<SegmentedControl aria-label={t("settings.theme")} size="sm" value={s.theme} items={opts([["system", t("settings.theme.system")], ["light", t("settings.theme.light")], ["dark", t("settings.theme.dark")]])} onchange={(v) => set("theme", v as S["theme"])} />
 					</SettingItem>
 					<SettingItem label={t("settings.layout")} description={t("settings.layout.hint")}>
-						<SegmentedControl size="sm" value={s.layout} items={opts([["columns", t("settings.layout.columns")], ["rows", t("settings.layout.rows")], ["list", t("settings.layout.list")]])} onchange={(v) => set("layout", v as S["layout"])} />
+						<SegmentedControl aria-label={t("settings.layout")} size="sm" value={s.layout} items={opts([["columns", t("settings.layout.columns")], ["rows", t("settings.layout.rows")], ["list", t("settings.layout.list")]])} onchange={(v) => set("layout", v as S["layout"])} />
 					</SettingItem>
 					<SettingItem label={t("settings.density")}>
-						<SegmentedControl size="sm" value={s.density} items={opts([["compact", t("settings.density.compact")], ["comfortable", t("settings.density.comfortable")]])} onchange={(v) => set("density", v as S["density"])} />
+						<SegmentedControl aria-label={t("settings.density")} size="sm" value={s.density} items={opts([["compact", t("settings.density.compact")], ["comfortable", t("settings.density.comfortable")]])} onchange={(v) => set("density", v as S["density"])} />
 					</SettingItem>
 				</FormSection>
 				<FormSection title={t("settings.notifications")} layout="list">
@@ -142,6 +142,7 @@
 				<FormSection title={t("settings.reading.messages")} layout="list">
 					<SettingItem label={t("settings.markRead")}>
 						<Select
+							aria-label={t("settings.markRead")}
 							size="sm"
 							value={String(s.markReadDelay)}
 							options={opts([["0", t("settings.markRead.now")], ["2", t("settings.markRead.after", { n: 2 })], ["5", t("settings.markRead.after", { n: 5 })], ["10", t("settings.markRead.after", { n: 10 })], ["-1", t("settings.markRead.never")]])}
@@ -149,16 +150,16 @@
 						/>
 					</SettingItem>
 					<SettingItem label={t("settings.images")} description={t("settings.images.hint")}>
-						<Select size="sm" value={s.showImages} options={opts([["never", t("settings.images.never")], ["contacts", t("settings.images.trusted")], ["always", t("settings.images.always")]])} onchange={(v) => set("showImages", v as S["showImages"])} />
+						<Select aria-label={t("settings.images")} size="sm" value={s.showImages} options={opts([["never", t("settings.images.never")], ["contacts", t("settings.images.trusted")], ["always", t("settings.images.always")]])} onchange={(v) => set("showImages", v as S["showImages"])} />
 					</SettingItem>
 					<SettingItem label={t("settings.receipts")}>
-						<Select size="sm" value={s.readReceipts} options={opts([["ask", t("settings.receipts.ask")], ["always", t("settings.receipts.always")], ["never", t("settings.receipts.never")]])} onchange={(v) => set("readReceipts", v as S["readReceipts"])} />
+						<Select aria-label={t("settings.receipts")} size="sm" value={s.readReceipts} options={opts([["ask", t("settings.receipts.ask")], ["always", t("settings.receipts.always")], ["never", t("settings.receipts.never")]])} onchange={(v) => set("readReceipts", v as S["readReceipts"])} />
 					</SettingItem>
 					<SettingItem label={t("settings.confirmDelete")}>
 						<Switch checked={s.confirmPermanentDelete} aria-label={t("settings.confirmDelete")} onchange={(v) => set("confirmPermanentDelete", v)} />
 					</SettingItem>
 					<SettingItem label={t("settings.pageSize")}>
-						<Select size="sm" value={String(s.pageSize)} options={opts([["50", "50"], ["100", "100"], ["200", "200"], ["500", "500"]])} onchange={(v) => set("pageSize", Number(v))} />
+						<Select aria-label={t("settings.pageSize")} size="sm" value={String(s.pageSize)} options={opts([["50", "50"], ["100", "100"], ["200", "200"], ["500", "500"]])} onchange={(v) => set("pageSize", Number(v))} />
 					</SettingItem>
 					<SettingItem label={t("conversations.group")} description={t("conversations.groupHint")}>
 						<Switch checked={s.groupConversations} aria-label={t("conversations.group")} onchange={(v) => mail.setGrouping(v)} />
@@ -188,6 +189,7 @@
 					</SettingItem>
 					<SettingItem label={t("settings.undoSend")} description={t("settings.undoSend.hint")}>
 						<Select
+							aria-label={t("settings.undoSend")}
 							size="sm"
 							value={String(s.undoSendSeconds)}
 							options={UNDO_SEND_CHOICES.map((n) => ({ value: String(n), label: n === 0 ? t("settings.undoSend.off") : t("settings.undoSend.seconds", { n }) }))}
@@ -195,7 +197,7 @@
 						/>
 					</SettingItem>
 					<SettingItem label={t("settings.autosave")}>
-						<Select size="sm" value={String(s.autosaveSeconds)} options={opts([["30", t("settings.autosave.every", { n: 30 })], ["60", t("settings.autosave.every", { n: 60 })], ["300", t("settings.autosave.every", { n: 300 })], ["0", t("settings.autosave.off")]])} onchange={(v) => set("autosaveSeconds", Number(v))} />
+						<Select aria-label={t("settings.autosave")} size="sm" value={String(s.autosaveSeconds)} options={opts([["30", t("settings.autosave.every", { n: 30 })], ["60", t("settings.autosave.every", { n: 60 })], ["300", t("settings.autosave.every", { n: 300 })], ["0", t("settings.autosave.off")]])} onchange={(v) => set("autosaveSeconds", Number(v))} />
 					</SettingItem>
 				</FormSection>
 			{:else if section === "identities"}

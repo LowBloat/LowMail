@@ -104,7 +104,7 @@
 		{#if status.addressBooks.length}
 			<FormSection title={t("dav.contacts")} description={t("dav.contactsHint")} layout="list">
 				<SettingItem label={t("dav.addressBook")}>
-					<Select size="sm" value={status.linkedBook ?? status.addressBooks[0].href} options={books} disabled={saving} onchange={(v) => apply({ addressBook: v }, true)} />
+					<Select aria-label={t("dav.addressBook")} size="sm" value={status.linkedBook ?? status.addressBooks[0].href} options={books} disabled={saving} onchange={(v) => apply({ addressBook: v }, true)} />
 				</SettingItem>
 			</FormSection>
 		{/if}
@@ -120,6 +120,7 @@
 				{#if writable.length}
 					<SettingItem label={t("dav.defaultCalendar")} description={t("dav.defaultCalendarHint")}>
 						<Select
+							aria-label={t("dav.defaultCalendar")}
 							size="sm"
 							value={writable.some((w) => w.value === status.settings.defaultCalendar) ? status.settings.defaultCalendar! : writable[0].value}
 							options={writable}

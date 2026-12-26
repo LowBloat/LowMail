@@ -28,8 +28,11 @@
 		const theme = frameTheme(darkText ? "dark" : "light");
 		const colors = `color:${theme.text};background:${darkText ? theme.surface : "white"}`;
 		const [padY, padX] = theme.pad.roomy;
+		// The frame is as tall as the message: one as tall as its frame (100 %,
+		// and its margins) would grow without an end.
 		return `${frameHead(sources)}<meta http-equiv="x-dns-prefetch-control" content="off"><style>
 html{${colors}}
+:root{height:auto!important;min-height:0!important}
 body{margin:0;padding:${padY} ${padX};font:${theme.font}/1.55 ${theme.family};overflow-wrap:break-word;${colors}}
 img{max-width:100%;height:auto}
 pre{white-space:pre-wrap}

@@ -67,7 +67,8 @@
 	/** Touch makes the buttons of the bar larger: where they no longer fit, some move to its menu. */
 	const touch = new MediaQuery("pointer: coarse");
 	let width = $state(0);
-	const tight = $derived(touch.current && width < 640);
+	// With a mouse too, where the "more" menu would not fit.
+	const tight = $derived(width < (touch.current ? 640 : ai.enabled ? 330 : 290));
 
 	let details = $state(false);
 	let showHeaders = $state(false);
@@ -205,7 +206,13 @@
 	</DropdownMenu>
 {/snippet}
 
+{#snippet backButton()}
+	<IconButton variant="ghost" size="sm" aria-label={t("action.back")} onclick={() => mail.closeMessage()}><ArrowLeft size={17} /></IconButton>
+{/snippet}
+
 <div class="lm-pane lm-reader" bind:clientWidth={width}>
+	<!-- Over the list (phones), a message that did not load must have a way out too. -->
+	{#if back && mail.open && !m}<div class="lm-bar">{@render backButton()}</div>{/if}
 	{#if !mail.open}
 		<div class="lm-reader__empty">
 			<EmptyState icon={Mail} title={mail.selected.size ? t("reader.selected", { n: mail.selected.size }) : t("reader.none")} description={mail.selected.size ? "" : t("reader.noneHint")} />
@@ -224,9 +231,7 @@
 		</div>
 	{:else}
 		<div class="lm-bar lm-reader__bar">
-			{#if back}
-				<IconButton variant="ghost" size="sm" aria-label={t("action.back")} onclick={() => mail.closeMessage()}><ArrowLeft size={17} /></IconButton>
-			{/if}
+			{#if back}{@render backButton()}{/if}
 			<Button variant="ghost" size="sm" aria-label={t("action.reply")} onclick={() => ref && compose.open("reply", ref)}>
 				{#snippet leading()}<Reply size={15} />{/snippet}
 				<span class="lm-hide-phone">{t("action.reply")}</span>

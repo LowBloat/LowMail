@@ -31,6 +31,12 @@
 		suggestions = [];
 	}
 
+	/** Adds what is still typed; returns what is not an address. */
+	export function take(): string[] {
+		if (text.trim()) commit();
+		return invalid;
+	}
+
 	async function pick(a: Address) {
 		if (a.email.startsWith("group:")) {
 			// A contact group: add every member.
@@ -70,7 +76,8 @@
 		timer = setTimeout(async () => {
 			try {
 				const found = await call<Address[]>("compose.suggest", { query: q });
-				if (mine !== seq) return;
+				// Too late once the address was entered: the next Tab would add someone else.
+				if (mine !== seq || text.trim() !== q) return;
 				suggestions = found.filter((s) => !addresses.some((a) => a.email.toLowerCase() === s.email.toLowerCase()));
 				active = 0;
 			} catch {

@@ -81,6 +81,7 @@
 <style>
 	.lm-pgp-badge {
 		display: inline-flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--ca-space-1);
 		padding: var(--ca-space-0-5) var(--ca-space-1-5);

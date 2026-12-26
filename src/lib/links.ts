@@ -97,8 +97,14 @@ export interface TextPart {
 	href?: string;
 }
 
+/** Longer texts are shown as they are. The search takes the square of the
+ * length: minutes, with the window frozen, for the place of an invitation
+ * that is a few hundred thousand letters without a space. */
+const LINKS_MAX = 20_000;
+
 /** Splits plain text into words and the web and e-mail addresses in it. */
 export function splitLinks(text: string): TextPart[] {
+	if (text.length > LINKS_MAX) return [{ text }];
 	const parts: TextPart[] = [];
 	let last = 0;
 	for (const m of text.matchAll(/(?:https?:\/\/|\bwww\.)[^\s<>"]+|[^\s<>"@:;,()[\]]+@[^\s<>"@:;,()[\]]+\.[a-z]{2,}/gi)) {

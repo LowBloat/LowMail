@@ -99,6 +99,9 @@
 	--lm-agenda-time-w: 132px;
 	--lm-agenda-day-w: 48px;
 	--lm-event-field-min-w: 190px;
+	/* Menus take the height the window has: at the kit's 32rem, rows as high as
+	 * a finger leave the last ones out, and nothing shows that it scrolls. */
+	--ca-menu-max: 100vh;
 }
 
 :root.dark {
@@ -164,6 +167,12 @@ body {
 	font-weight: 650;
 }
 
+/* A popover taller than the window scrolls, as the kit's menus do. */
+.ca-popover-content {
+	max-block-size: var(--ca-available-height, calc(var(--ca-vh) - var(--ca-space-8)));
+	overflow-y: auto;
+}
+
 ::selection {
 	background: var(--lm-selection);
 }
@@ -171,6 +180,15 @@ body {
 * {
 	scrollbar-width: thin;
 	scrollbar-color: var(--ca-outline-default) transparent;
+}
+
+/* The focus ring is drawn inside (theme.ts): on what is filled with its own colour it was not seen. */
+.ca-switch,
+.ca-checkbox:not([data-ca-edge]),
+.ca-btn--filled,
+.ca-icon-btn--filled,
+.lm-rail__compose {
+	--ca-focus-offset: var(--lm-stroke);
 }
 
 @media (pointer: fine) {

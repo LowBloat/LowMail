@@ -73,8 +73,21 @@ func (p *phrase) add(piece string, spaced bool) {
 	if spaced && p.pieces > 0 {
 		p.text.WriteByte(' ')
 	}
-	p.text.WriteString(piece)
+	p.text.WriteString(leftToRight(piece))
 	p.pieces++
+}
+
+// leftToRight takes out the characters that make a browser show the text
+// after them backwards. With one, moc.knab@evil.example reads
+// elpmaxe.live@bank.com, and invoice_fdp.exe reads invoice_exe.pdf. Arabic and
+// Hebrew are shown right without them.
+func leftToRight(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= '\u202a' && r <= '\u202e' || r >= '\u2066' && r <= '\u2069' {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 type addressParser struct {
