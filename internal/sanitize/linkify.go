@@ -1,3 +1,9 @@
+// How addresses are found in text follows linkify
+// (https://github.com/robinst/linkify).
+//
+// SPDX-FileCopyrightText: 2017 Robin Stocker
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
 package sanitize
 
 import (

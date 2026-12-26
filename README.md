@@ -119,7 +119,7 @@ docker compose run --rm -it lowmail check user@example.com --send-to user@exampl
 | `LOWMAIL_LOGIN_LOCAL_PART` | `false` | Sign in to the servers with the part before `@` instead of the full address. |
 | `LOWMAIL_ACCEPT_INVALID_CERTS` | `false` | Accept a self-signed certificate on the mail servers. |
 | `LOWMAIL_LISTEN` | `0.0.0.0:8480` | Address and port of the web server. |
-| `LOWMAIL_DATA_DIR` | `data` | Folder of `lowmail.db` (preferences, identities, contacts). |
+| `LOWMAIL_DATA_DIR` | `data` | Folder of `lowmail.db`: preferences, identities, contacts, scheduled messages with their attachments, OpenPGP keys and synced calendars. Mail too with `LOWMAIL_CACHE`. Never passwords. |
 | `LOWMAIL_SESSION_MINUTES` | `240` | Idle time before a session ends (an open tab keeps it alive). |
 | `LOWMAIL_SECURE_COOKIES` | from `X-Forwarded-Proto` | `true` behind HTTPS. |
 | `LOWMAIL_TRUST_PROXY` | `false` | Use `X-Forwarded-For` for the sign-in rate limit. |
@@ -151,7 +151,7 @@ Users of Gmail / Google Workspace and Outlook.com / Microsoft 365 sign in at the
 
 The sign-in is the authorization-code flow with PKCE (S256), a random `state` and an OpenID `nonce`, all bound to a pre-session cookie (`HttpOnly`, `SameSite=Lax` so it comes back with the provider's redirect) that works once, within ten minutes. **The refresh token lives only in the memory of the user's session**, like a password: it is never written to disk, put in a cookie or a URL, or logged, and it is gone when the session ends or the server restarts (the user then signs in at the provider again). The session itself is the same as with a password (`SameSite=Strict` cookie, CSRF header, idle timeout). SMTP uses XOAUTH2 only; IMAP and ManageSieve prefer OAUTHBEARER.
 
-`lowmail demo` with `LOWMAIL_DEMO_OAUTH=1` adds a stub provider for the demo accounts.
+The demo server (`bun run server`) with `LOWMAIL_DEMO_OAUTH=1` adds a stub provider for the demo accounts.
 
 ### Security
 
@@ -159,7 +159,7 @@ The sign-in is the authorization-code flow with PKCE (S256), a random `state` an
 - Session cookies are random, `HttpOnly` and `SameSite=Strict`; state-changing requests also need a custom header, so other sites cannot forge requests.
 - Failed sign-ins are rate limited per address and per IP.
 - Sign-in with a provider (`LOWMAIL_OAUTH`) uses PKCE, `state` and `nonce`; the refresh token is kept in the session's memory only, never in a cookie, URL, log or on disk. Client secrets come from the environment.
-- Message HTML is rebuilt from an allowlist of elements, attributes and styles (no scripts, forms, event handlers or remote styles) and then shown in a sandboxed frame without script permission and with a Content-Security-Policy that blocks remote content unless the reader allows it.
+- Message HTML is rebuilt from an allowlist of elements and attributes (no scripts, forms or event handlers), its styles lose remote images and imports, and it is then shown in a sandboxed frame whose Content-Security-Policy allows no scripts, and no remote content unless the reader allows it.
 - Web Push only sends while the user has a session (the server needs the password to watch the inbox): closing the tab keeps them coming until the session expires (`LOWMAIL_SESSION_MINUTES` after the last activity); signing out stops them on that browser. Pushes are encrypted for the browser (RFC 8291) and signed with a VAPID key the server creates in `lowmail.db`; subscriptions only reach public HTTPS push services.
 - The AI assistant sends mail to the provider only when the user presses an AI action. Users' API keys are kept in `lowmail.db` (the desktop: the system credential store), never returned to the page or logged, and only sent to the provider and address they were saved for; by default only public HTTPS addresses are reached, without proxies or redirects. Mail is given to the model as fenced, untrusted data, and its answers are shown as text for the user to review.
 - With `LOWMAIL_CACHE` off (the default) no mail is written to the server's disk. With it on, message summaries, the messages users opened and an index of their text are stored unencrypted in the data folder: protect it like the mail server's own storage, or use `session` so copies only exist while users are signed in. Users can turn their copy off or clear it.
@@ -191,7 +191,7 @@ Installed desktop copies (Windows installers, the macOS app, AppImage, .deb and 
 
 ```
 main.go                  the desktop and Android app
-cmd/lowmail              the webmail server: serve, check, healthcheck, demo
+cmd/lowmail              the webmail server: serve, check, healthcheck; demo with the build tag `demo`
 cmd/lowmail-testserver   the test mail server as a program
 
 internal/service         the mail client both shells run: accounts, methods the interface calls,
@@ -238,7 +238,9 @@ bun run lint:ui    # design system guard (@codeatlasdev/ui tokens, no raw colors
 bun run test       # interface units; translations complete in both languages
 ```
 
-Browser tests (Playwright, in `e2e/`) sign in, read, reply, send with attachments, search, move, flag, change settings, add contacts and filter rules in the webmail, against a fresh `lowmail demo` on port 18480 (mail server on 11143, 11025 and 14190, CalDAV / CardDAV on 15232):
+On Linux, add `-tags gtk3` to the `go` commands (or set `GOFLAGS=-tags=gtk3`): without it Wails builds for GTK 4.
+
+Browser tests (Playwright, in `e2e/`) sign in, read, reply, send with attachments, search, move, flag, change settings, add contacts and filter rules in the webmail, against a fresh demo server on port 18480 (mail server on 11143, 11025 and 14190, CalDAV / CardDAV on 15232):
 
 ```sh
 bun run build
@@ -248,4 +250,4 @@ bun run e2e                        # builds the demo server first
 
 ## License
 
-[AGPL-3.0-only](LICENSE). A LowBloat product.
+[AGPL-3.0-only](LICENSE), with the work of others listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). A LowBloat product.

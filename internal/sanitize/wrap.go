@@ -1,3 +1,9 @@
+// How HTML becomes plain text follows html2text
+// (https://github.com/jugglerchris/rust-html2text).
+//
+// SPDX-FileCopyrightText: 2016 Chris Emerson
+// SPDX-License-Identifier: MIT
+
 package sanitize
 
 import (

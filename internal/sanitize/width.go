@@ -1,3 +1,9 @@
+// The widths follow unicode-width
+// (https://github.com/unicode-rs/unicode-width).
+//
+// SPDX-FileCopyrightText: 2015 The Rust Project Developers
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
 package sanitize
 
 import (

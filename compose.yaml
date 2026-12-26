@@ -19,7 +19,8 @@ services:
     ports:
       - "8480:8480"
     volumes:
-      # Preferences, identities and contacts (SQLite). No passwords or mail.
+      # Preferences, contacts, scheduled messages, OpenPGP keys and calendars
+      # (SQLite); mail too with LOWMAIL_CACHE. Never passwords.
       - lowmail-data:/data
     environment:
       # Your mail server. Ports and security default to IMAPS 993,

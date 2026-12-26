@@ -1,3 +1,9 @@
+// How the encoding of a part is chosen follows mail-builder
+// (https://github.com/stalwartlabs/mail-builder).
+//
+// SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
 package compose
 
 import (

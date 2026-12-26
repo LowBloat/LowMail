@@ -1,3 +1,9 @@
+// The lists of allowed elements, attributes and address schemes are those of
+// ammonia (https://github.com/rust-ammonia/ammonia).
+//
+// SPDX-FileCopyrightText: 2015-2022 The ammonia Developers
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
 // Package sanitize makes received HTML safe to show: no scripts, forms or
 // active content, and no remote images, styles or fonts unless the reader
 // allows them (they tell the sender the message was opened). The interface
