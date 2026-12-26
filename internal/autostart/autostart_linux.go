@@ -5,6 +5,8 @@ package autostart
 import (
 	"os"
 	"path/filepath"
+
+	"github.com/LowBloat/LowMail/internal/appimage"
 )
 
 func system() (entry, string, error) {
@@ -12,10 +14,10 @@ func system() (entry, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	program, err := executable()
 	// The executable of an AppImage is in a mount that goes away.
-	program := os.Getenv("APPIMAGE")
-	if program == "" {
-		program, err = executable()
+	if image := appimage.File(os.Getenv, program); image != "" {
+		program = image
 	}
 	path := filepath.Join(config, "autostart", name+".desktop")
 	return file{path: path, write: desktopEntry, read: readDesktopEntry}, program, err
