@@ -8,8 +8,6 @@ data
 docs
 e2e
 packaging
-crates
-src-tauri
 target
 playwright-report
 test-results
