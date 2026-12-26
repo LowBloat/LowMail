@@ -35,6 +35,9 @@ func (o *comObject) as(iid *windows.GUID) (*comObject, error) {
 	return other, err
 }
 
+// hold keeps the object, and so its address, until as many calls of release.
+func (o *comObject) hold() { _, _, _ = syscall.SyscallN(o.methods[1], uintptr(unsafe.Pointer(o))) }
+
 func (o *comObject) release() {
 	if o != nil {
 		_, _, _ = syscall.SyscallN(o.methods[2], uintptr(unsafe.Pointer(o)))

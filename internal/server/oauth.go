@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -418,9 +417,6 @@ func (s *Server) oauthSignIn(r *http.Request, flow oauthFlow, authorizationCode 
 	if email, err = s.config.normalizeLogin(who.Email); err != nil {
 		return nil, "", codeDomain
 	}
-	if s.limiter.blocked(ip, email) {
-		return nil, "", codeTooMany
-	}
 	account := s.config.accountFor(email)
 	if provider.Kind != oauth.Generic {
 		servers, ok := oauth.MailServers(provider.Kind, email)
@@ -432,20 +428,21 @@ func (s *Server) oauthSignIn(r *http.Request, flow oauthFlow, authorizationCode 
 	}
 	// The refresh token stays inside the session's client, in memory.
 	source := oauth.NewTokenSource(provider, grant.RefreshToken, &grant, nil)
-	client, err = s.signIn(r.Context(), s.options(account, oauth.WithTokens(source), email))
-	if err != nil {
-		return nil, "", s.refusedSignIn(err, email, ip, log)
+	client, err = s.limitedSignIn(r.Context(), ip, s.options(account, oauth.WithTokens(source), email))
+	if err == errTooMany {
+		return nil, "", codeTooMany
 	}
-	s.limiter.succeeded(email)
+	if err != nil {
+		return nil, "", refusedSignIn(err, email, log)
+	}
 	log.Info("signed in with OAuth", "user", email)
 	return client, email, ""
 }
 
-// refusedSignIn notes a sign-in the mail server refused; the code for the
-// page.
-func (s *Server) refusedSignIn(err error, email string, ip netip.Addr, log *slog.Logger) string {
+// refusedSignIn logs a sign-in that failed at the mail server; the code for
+// the page.
+func refusedSignIn(err error, email string, log *slog.Logger) string {
 	if e := apperr.From(err); e.Kind == apperr.Auth {
-		s.limiter.failed(ip, email)
 		log.Info("OAuth sign-in refused by the mail server", "user", email, "code", e.Code)
 	} else {
 		log.Warn("could not reach the mail server: "+e.Message, "user", email, "detail", e.Detail)

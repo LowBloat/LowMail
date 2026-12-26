@@ -224,7 +224,7 @@ func (a *App) openAttachment(ctx context.Context, m ofMessage) error {
 	name := safeName(file.Name)
 	if isExecutable(name) {
 		return apperr.NewInvalid("This kind of file can run programs on the computer, so LowMail does not open it. " +
-			"Save it and open it yourself only if you trust the sender.")
+			"Save it and open it yourself only if you trust the sender.").WithCode("fileRuns")
 	}
 	dir := filepath.Join(a.folders.attachments, strings.ReplaceAll(uuid.NewString(), "-", ""))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -235,7 +235,7 @@ func (a *App) openAttachment(ctx context.Context, m ofMessage) error {
 		return err
 	}
 	if err := a.openFile(path); err != nil {
-		return apperr.NewInternal("No app opens this kind of file.").WithDetail(errorText(err))
+		return apperr.NewInternal("No app opens this kind of file.").WithCode("openFailed").WithDetail(errorText(err))
 	}
 	return nil
 }

@@ -82,54 +82,63 @@ func depth(root, path string) int {
 }
 
 // ReadWebKit returns the Keys found in the WebKit localStorage database at
-// path, read from a copy opened read-only.
+// path.
 func ReadWebKit(path string) (map[string]string, error) {
-	tmp, err := os.MkdirTemp("", "lowmail-legacy-webkit-")
+	found := map[string]string{}
+	err := readSQLite(path, func(conn *sqlite3.Conn) error {
+		stmt, _, err := conn.Prepare(`SELECT key, value FROM ItemTable`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		for stmt.Step() {
+			key, err := webKitString(stmt, 0)
+			if err != nil || !wanted(key) {
+				continue
+			}
+			value, err := webKitString(stmt, 1)
+			if err != nil {
+				return fmt.Errorf("value of %s: %w", key, err)
+			}
+			found[key] = value
+		}
+		return stmt.Err()
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(tmp)
-	copyPath := filepath.Join(tmp, "localstorage.sqlite3")
-	if err := copyFile(path, copyPath, false); err != nil {
-		return nil, fmt.Errorf("copying %s: %w", path, err)
-	}
-	// The write-ahead log may hold the latest writes.
-	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
-		if err := copyFile(path+suffix, copyPath+suffix, true); err != nil {
-			return nil, fmt.Errorf("copying %s%s: %w", path, suffix, err)
-		}
-	}
-	values, err := readItemTable(copyPath)
-	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", path, err)
-	}
-	return values, nil
+	return found, nil
 }
 
-func readItemTable(path string) (found map[string]string, err error) {
-	conn, err := sqlite3.OpenFlags(path, sqlite3.OPEN_READONLY)
+// readSQLite runs f with a copy of the database at path. The copy is opened
+// for writing: SQLite takes back a write that a crash cut short before it
+// reads.
+func readSQLite(path string, f func(*sqlite3.Conn) error) error {
+	tmp, err := os.MkdirTemp("", "lowmail-legacy-sqlite-")
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer func() { err = errors.Join(err, conn.Close()) }()
-	stmt, _, err := conn.Prepare(`SELECT key, value FROM ItemTable`)
+	defer os.RemoveAll(tmp)
+	copyPath := filepath.Join(tmp, "db")
+	for _, suffix := range []string{"", "-wal", "-journal"} {
+		if err := copyFile(path+suffix, copyPath+suffix, suffix != ""); err != nil {
+			return fmt.Errorf("copying %s%s: %w", path, suffix, err)
+		}
+	}
+	conn, err := sqlite3.OpenFlags(copyPath, sqlite3.OPEN_READWRITE)
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("opening %s: %w", path, err)
 	}
-	defer stmt.Close()
-	found = map[string]string{}
-	for stmt.Step() {
-		key, err := webKitString(stmt, 0)
-		if err != nil || !wanted(key) {
-			continue
-		}
-		value, err := webKitString(stmt, 1)
-		if err != nil {
-			return nil, fmt.Errorf("value of %s: %w", key, err)
-		}
-		found[key] = value
+	// With the copy to itself, SQLite reads a write-ahead log without sharing
+	// memory, which Windows before 1803 cannot do for the library.
+	err = conn.Exec("PRAGMA locking_mode = EXCLUSIVE")
+	if err == nil {
+		err = f(conn)
 	}
-	return found, stmt.Err()
+	if err := errors.Join(err, conn.Close()); err != nil {
+		return fmt.Errorf("reading %s: %w", path, err)
+	}
+	return nil
 }
 
 // webKitString reads a column WebKit wrote: TEXT as SQLite returns it, a BLOB

@@ -1,11 +1,17 @@
 package server
 
 import (
+	"context"
 	"net/netip"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/LowBloat/LowMail/internal/apperr"
 )
 
 func TestSessionsKeepTheRecentOnes(t *testing.T) {
@@ -72,12 +78,20 @@ func TestSessionsKeepTheRecentOnes(t *testing.T) {
 func TestLimiterForgets(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newLoginLimiter()
+		wrong := apperr.New(apperr.Auth, "no")
+		try := func(ip netip.Addr, user string, err error) bool {
+			if !l.begin(t.Context(), ip, user) {
+				return false
+			}
+			l.end(ip, user, err)
+			return true
+		}
 		ip, other := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2")
 		for range maxFailsPerUser {
 			if l.blocked(ip, "alice") {
 				t.Fatal("too early")
 			}
-			l.failed(ip, "alice")
+			try(ip, "alice", wrong)
 			time.Sleep(time.Minute)
 		}
 		if !l.blocked(other, "alice") || l.blocked(ip, "bob") {
@@ -88,27 +102,75 @@ func TestLimiterForgets(t *testing.T) {
 		if l.blocked(other, "alice") {
 			t.Error("still blocked")
 		}
-		l.failed(ip, "alice")
-		if !l.blocked(ip, "alice") {
+		// A mail server that is down says nothing about the password.
+		if !try(ip, "alice", apperr.New(apperr.Network, "down")) || !try(ip, "alice", wrong) {
+			t.Error("still blocked")
+		}
+		if !l.blocked(ip, "alice") || try(ip, "alice", nil) {
 			t.Error("not blocked")
 		}
-		l.succeeded("alice")
-		if l.blocked(ip, "alice") {
-			t.Error("a sign-in clears the user")
+		time.Sleep(time.Minute)
+		if !try(ip, "alice", nil) || len(l.failures) != 1 {
+			t.Error("a sign-in clears the user, not the address")
 		}
 		// Many different names do not fill the memory for good.
-		for i := range limiterSize {
-			l.failed(ip, strings.Repeat("a", i%200)+string(rune('A'+i/200)))
+		for i := range limiterSize / 2 {
+			from := i / maxFailsPerIP
+			try(netip.AddrFrom4([4]byte{10, 0, byte(from >> 8), byte(from)}), strings.Repeat("a", i%200)+string(rune('A'+i/200)), wrong)
 		}
 		time.Sleep(limiterWindow)
-		l.failed(other, "zed")
+		try(other, "zed", wrong)
 		l.failures[limiterKey{user: "extra"}] = nil
 		for i := range limiterSize {
 			l.failures[limiterKey{user: string(rune(i + 0x10000))}] = nil
 		}
-		l.failed(other, "zed")
+		try(other, "zed", wrong)
 		if n := len(l.failures); n != 2 {
 			t.Errorf("%d entries", n)
+		}
+	})
+}
+
+func TestSignInsAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ip := netip.MustParseAddr("192.0.2.1")
+		// tries is how many of n the mail server gets, a second for each.
+		tries := func(l *loginLimiter, n int, user func(i int) string, answer error) int {
+			var tried atomic.Int32
+			var all sync.WaitGroup
+			for i := range n {
+				all.Go(func() {
+					if l.begin(t.Context(), ip, user(i)) {
+						tried.Add(1)
+						time.Sleep(time.Second)
+						l.end(ip, user(i), answer)
+					}
+				})
+			}
+			all.Wait()
+			return int(tried.Load())
+		}
+		bob := func(int) string { return "bob" }
+		wrong := apperr.New(apperr.Auth, "no")
+		if n := tries(newLoginLimiter(), 100, bob, wrong); n != maxFailsPerUser {
+			t.Errorf("%d passwords guessed for one user", n)
+		}
+		if n := tries(newLoginLimiter(), 100, strconv.Itoa, wrong); n != maxFailsPerIP {
+			t.Errorf("%d passwords guessed from one address", n)
+		}
+		// Those who know theirs all get in, if not all at the same time.
+		l := newLoginLimiter()
+		if n := tries(l, 100, bob, nil); n != 100 || len(l.trying)+len(l.failures) != 0 {
+			t.Errorf("%d signed in; left: %v, %v", n, l.trying, l.failures)
+		}
+		// Who hangs up does not wait on.
+		for range maxFailsPerUser {
+			l.begin(t.Context(), ip, "bob")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if l.begin(ctx, ip, "bob") {
+			t.Error("did not wait")
 		}
 	})
 }

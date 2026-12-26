@@ -82,7 +82,7 @@ func TestOpenAttachment(t *testing.T) {
 	}
 
 	c.file.Name = "fatura.pdf.exe"
-	if _, err := a.call("attachment_open", args); err == nil || err.Kind != apperr.Invalid || !strings.Contains(err.Message, "run programs") {
+	if _, err := a.call("attachment_open", args); err == nil || err.Kind != apperr.Invalid || err.Code != "fileRuns" {
 		t.Errorf("a program: %+v", err)
 	}
 	if n := len(a.native.recorded()); n != 1 {

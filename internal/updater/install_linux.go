@@ -35,7 +35,7 @@ func pkexec(program, flag, file string) error {
 	// (no polkit agent in the session) or the user may not install, which its
 	// output tells.
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 126 {
-		return errors.New("the update needs the administrator password, which was not given")
+		return errNoPassword
 	}
 	if err != nil {
 		return fmt.Errorf("%s could not install the update: %w: %s", program, err, out)

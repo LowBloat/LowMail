@@ -44,6 +44,8 @@ services:
       # LOWMAIL_PRODUCT_NAME: "Webmail Example"
       # LOWMAIL_ACCEPT_INVALID_CERTS: "false" # self-signed certificate on the mail server
       # LOWMAIL_LOG: "info"
+      # With a memory limit on the container, a little less than it:
+      # GOMEMLIMIT: "200MiB"
 
 volumes:
   lowmail-data:

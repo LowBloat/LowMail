@@ -109,10 +109,14 @@ location /webmail/ {
 
 ## 5. Backup
 
-O volume `/data` guarda só o `lowmail.db` (preferências, identidades e contatos). Senhas e mensagens não ficam no LowMail. Para copiar:
+O volume `/data` guarda o `lowmail.db`: preferências, identidades, contatos, mensagens agendadas, chaves OpenPGP e calendários (com `LOWMAIL_CACHE`, também cópias das mensagens). As senhas de e-mail nunca são gravadas.
+
+Com o servidor no ar, o que mudou ainda está em `lowmail.db-wal`, e uma cópia só do `lowmail.db` pode sair vazia. Pare o contêiner (os usuários terão de entrar de novo) e copie a pasta inteira:
 
 ```sh
-docker compose exec lowmail sh -c 'cat /data/lowmail.db' > lowmail-backup.db
+docker compose stop
+docker cp lowmail:/data ./lowmail-backup
+docker compose start
 ```
 
 ## Problemas comuns
@@ -126,4 +130,4 @@ docker compose exec lowmail sh -c 'cat /data/lowmail.db' > lowmail-backup.db
 | Mensagens enviadas aparecem duas vezes em Enviados | O servidor já guarda a cópia (alguns provedores fazem isso). Desligue *Configurações → Escrita → Guardar cópia em Enviados*. |
 | E-mail novo demora a aparecer | O proxy está segurando `/api/events`; veja `proxy_buffering off` acima. |
 
-Use `LOWMAIL_LOG=debug` para ver a conversa com os servidores.
+Para achar a causa, rode `lowmail check` (seção 2), que testa uma conta passo a passo; `LOWMAIL_LOG=debug` põe mais detalhes no registro.

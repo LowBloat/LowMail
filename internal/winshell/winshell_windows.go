@@ -47,6 +47,11 @@ type shellExecuteInfo struct {
 	process    windows.Handle
 }
 
+// GiveForeground passes on the right to come to the front, which this process
+// has when the user's click started it: any other program may take it until the
+// user clicks elsewhere.
+func GiveForeground() { _, _, _ = allowSetForegroundWindow.Call(anyProcess) }
+
 // Execute does what a double click on target (a file, a program or an address)
 // does. verb is "open" unless given; arguments are for programs only. It
 // returns once the program has started, so the caller may quit right after.
@@ -84,7 +89,7 @@ func Execute(verb, target, arguments string) error {
 
 	// A browser that is running already gets the address from the process
 	// started here and would open it behind LowMail's window.
-	_, _, _ = allowSetForegroundWindow.Call(anyProcess)
+	GiveForeground()
 
 	ok, _, err := shellExecuteEx.Call(uintptr(unsafe.Pointer(&info)))
 	if ok != 0 {

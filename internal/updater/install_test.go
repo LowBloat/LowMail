@@ -3,6 +3,7 @@ package updater
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"errors"
 	"os"
@@ -14,6 +15,7 @@ import (
 type tarEntry struct {
 	name, body, link string
 	dir              bool
+	mode             int64 // of a file; 0644 when 0
 }
 
 func writeTarGz(t *testing.T, path string, entries []tarEntry) {
@@ -29,7 +31,7 @@ func writeTarGz(t *testing.T, path string, entries []tarEntry) {
 		case e.link != "":
 			h.Typeflag, h.Linkname = tar.TypeSymlink, e.link
 		default:
-			h.Typeflag, h.Size, h.Mode = tar.TypeReg, int64(len(e.body)), 0o644
+			h.Typeflag, h.Size, h.Mode = tar.TypeReg, int64(len(e.body)), cmp.Or(e.mode, 0o644)
 		}
 		if err := tw.WriteHeader(h); err != nil {
 			t.Fatal(err)

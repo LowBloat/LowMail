@@ -131,7 +131,8 @@ func (k *Keychain) Get(account string) (string, error) {
 		return "", err
 	}
 	if s == foreign {
-		// Best effort: if it fails, macOS asks again next time.
+		// Best effort: while the old item is there, macOS asks again next time.
+		// If ours cannot be added after it is gone, the user signs in again.
 		_ = k.replace(account, secret)
 	}
 	return secret, nil
@@ -178,6 +179,10 @@ func (k *Keychain) replace(account, secret string) error {
 	if err := k.Delete(account); err != nil {
 		return err
 	}
+	if err := k.add(account, secret); err == nil {
+		return nil
+	}
+	// The old item is gone, so the secret would be lost: try once more.
 	return k.add(account, secret)
 }
 

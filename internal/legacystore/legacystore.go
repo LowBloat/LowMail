@@ -6,16 +6,17 @@
 // Where the Tauri builds kept it:
 //
 //   - Windows (WebView2, origin http://tauri.localhost): a Chromium LevelDB at
-//     %LOCALAPPDATA%\dev.lowbloat.lowmail\EBWebView\Default\Local Storage\leveldb.
+//     %LOCALAPPDATA%\dev.lowbloat.lowmail\EBWebView\Default\Local Storage\leveldb,
+//     or the SQLite file EBWebView\Default\LocalStorage.
 //   - macOS (WKWebView, origin tauri://localhost): SQLite files under
 //     ~/Library/WebKit/dev.lowbloat.lowmail/WebsiteData, either the legacy
 //     LocalStorage/tauri_localhost_0.localstorage or, with WebKit's unified
 //     origin storage, Default/<hash>/<hash>/LocalStorage/localstorage.sqlite3.
 //   - Linux (WebKitGTK, origin tauri://localhost): the same SQLite files under
 //     ~/.local/share/dev.lowbloat.lowmail (localstorage/ or storage/).
-//   - Android (System WebView, origin http://tauri.localhost): a Chromium
-//     LevelDB at app_webview/Default/Local Storage/leveldb of the app's
-//     private folder, which this build shares.
+//   - Android (System WebView, origin http://tauri.localhost): the same under
+//     app_webview/Default of the app's private folder, which this build
+//     shares.
 //
 // Every source is read from a temporary copy, never in place: the old app
 // may still be running and holding it.
@@ -82,8 +83,7 @@ func read(goos string, e env) (map[string]string, error) {
 		if e.localAppData == "" {
 			return nil, nil
 		}
-		dir := filepath.Join(e.localAppData, identifier, "EBWebView", "Default", "Local Storage", "leveldb")
-		return ReadLevelDB(dir, ChromiumOrigins)
+		return readChromium(filepath.Join(e.localAppData, identifier, "EBWebView", "Default"))
 	case "android":
 		if e.appData == "" {
 			return nil, nil
@@ -93,7 +93,7 @@ func read(goos string, e env) (map[string]string, error) {
 		if filepath.Base(root) == "files" {
 			root = filepath.Dir(root)
 		}
-		return ReadLevelDB(filepath.Join(root, "app_webview", "Default", "Local Storage", "leveldb"), ChromiumOrigins)
+		return readChromium(filepath.Join(root, "app_webview", "Default"))
 	case "darwin", "linux":
 		found := map[string]string{}
 		var errs []error

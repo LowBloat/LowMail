@@ -330,16 +330,25 @@ func TestWindowShows(t *testing.T) {
 		t.Errorf("red: %+v", err)
 	}
 
-	// Started at log-in: hidden until someone asks, even before the page is
-	// there.
+	// Started at log-in: hidden, page and all, until someone asks, even before
+	// the page is there.
 	a = newTestApp(t)
 	a.startsHidden = true
-	a.showFirst()
-	if got := a.native.recorded(); len(got) != 0 {
-		t.Errorf("shown at log-in: %v", got)
+	if !a.waitsForPage() {
+		t.Error("does not wait for the page")
+	}
+	for range 2 {
+		a.showFirst()
+	}
+	if a.waitsForPage() {
+		t.Error("still waits for the page, which would draw in the tray")
+	}
+	if got := a.native.recorded(); !slices.Equal(got, []string{"hide"}) {
+		t.Errorf("at log-in: %v", got)
 	}
 	a.show()
-	if got := a.native.recorded(); !slices.Equal(got, []string{"show"}) {
+	a.showFirst()
+	if got := a.native.recorded(); !slices.Equal(got, []string{"hide", "show"}) {
 		t.Errorf("asked for: %v", got)
 	}
 	a = newTestApp(t)

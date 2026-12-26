@@ -206,7 +206,7 @@ type Cache struct {
 // Open opens (or creates) the cache at path with a limit of maxMB for the
 // bodies; in memory when path is "". A file that cannot be used is started
 // again, unless that is only for now: another session of the account may be
-// using it.
+// using it. So is one whose damage shows later, by the call that met it.
 func Open(path string, maxMB uint32) (*Cache, error) {
 	if path != "" {
 		if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
@@ -229,46 +229,60 @@ func Open(path string, maxMB uint32) (*Cache, error) {
 
 // pragmas of every connection. Freed pages are overwritten, so cleared mail
 // does not linger in the file.
-var pragmas = "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;"
+var pragmas = "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;"
 
 func open(path string) (*sqlite.DB, error) {
-	db, err := sqlite.Open(path, sqlite.Options{Pragmas: pragmas, FTS5: true})
+	db, err := sqlite.Open(path, sqlite.Options{WAL: true, Pragmas: pragmas, FTS5: true})
 	if err != nil {
 		return nil, err
 	}
-	err = db.Do(func(c *sqlite.Conn) error {
-		if err := c.Script("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"); err != nil {
-			return err
-		}
-		version, _, err := c.First(sqlite.Text, "SELECT value FROM meta WHERE key = 'version'")
-		if err != nil {
-			return err
-		}
-		if version != schemaVersion {
-			if err := c.Script(dropAll); err != nil {
-				return err
-			}
-		}
-		if err := c.Script(schema); err != nil {
-			return err
-		}
-		_, err = c.Exec("INSERT INTO meta (key, value) VALUES ('version', ?1) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-			schemaVersion)
-		return err
-	})
-	if err != nil {
+	if err := db.Do(prepare); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return db, nil
 }
 
+// prepare makes the tables that are missing, all of them for another version.
+func prepare(c *sqlite.Conn) error {
+	if err := c.Script("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"); err != nil {
+		return err
+	}
+	version, _, err := c.First(sqlite.Text, "SELECT value FROM meta WHERE key = 'version'")
+	if err != nil {
+		return err
+	}
+	if version != schemaVersion {
+		if err := c.Script(dropAll); err != nil {
+			return err
+		}
+	}
+	if err := c.Script(schema); err != nil {
+		return err
+	}
+	_, err = c.Exec("INSERT INTO meta (key, value) VALUES ('version', ?1) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+		schemaVersion)
+	return err
+}
+
 func dbError(err error) error {
 	return sqlite.AppError(err, "The local copy of the mail could not be read.")
 }
 
-func (c *Cache) do(f func(q *sqlite.Conn) error) error { return dbError(c.db.Do(f)) }
-func (c *Cache) tx(f func(q *sqlite.Conn) error) error { return dbError(c.db.Tx(f)) }
+func (c *Cache) do(f func(q *sqlite.Conn) error) error { return dbError(c.mend(c.db.Do(f))) }
+func (c *Cache) tx(f func(q *sqlite.Conn) error) error { return dbError(c.mend(c.db.Tx(f))) }
+
+// mend starts the file again when err says that it is damaged. The call fails
+// all the same: what it was to read is gone.
+func (c *Cache) mend(err error) error {
+	if sqlite.Damaged(err) {
+		slog.Warn("cache file started again", "err", err)
+		if err := c.db.StartAgain(prepare); err != nil {
+			slog.Warn("the damaged cache file stays", "err", err)
+		}
+	}
+	return err
+}
 
 // Close waits for the call running and releases the files, which can be
 // deleted then. Later calls fail.
@@ -784,8 +798,12 @@ func (c *Cache) Usage() (Usage, error) {
 
 // Clear empties the cache and shrinks the file and its log.
 func (c *Cache) Clear() error {
-	if err := c.tx(func(q *sqlite.Conn) error { return q.Script(dropAll + schema) }); err != nil {
-		return err
+	err := c.db.Tx(func(q *sqlite.Conn) error { return q.Script(dropAll + schema) })
+	if sqlite.Damaged(err) {
+		err = c.db.StartAgain(prepare)
+	}
+	if err != nil {
+		return dbError(err)
 	}
 	return c.do(func(q *sqlite.Conn) error { return q.Script("VACUUM; PRAGMA wal_checkpoint(TRUNCATE)") })
 }

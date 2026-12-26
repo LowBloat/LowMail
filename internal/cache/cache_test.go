@@ -518,6 +518,48 @@ func TestFilesPerOwner(t *testing.T) {
 	}
 }
 
+// The damage of a file may be anywhere in it, and show only when that part is
+// read. Another session of the account goes on with the same file.
+func TestDamageFoundLaterStartsAgain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.db")
+	for name, use := range map[string]func(c *Cache) error{
+		"read": func(c *Cache) error {
+			_, _, _, err := c.List("INBOX", model.DefaultSort(), &model.Filter{})
+			return err
+		},
+		"clear": (*Cache).Clear,
+	} {
+		c := openTest(t, path, 10)
+		items := make([]model.MessageSummary, 200)
+		for i := range items {
+			items[i] = summary(uint32(i+1), strings.Repeat("assunto ", 20), "A", "a@a.com", int64(i))
+		}
+		check(t, c.PutSummaries("INBOX", 1, items))
+		check(t, c.Close())
+		data, err := os.ReadFile(path)
+		check(t, err)
+		// The first pages hold the schema and the version.
+		for i := 20 * 4096; i < len(data); i++ {
+			data[i] ^= 0x5a
+		}
+		check(t, os.WriteFile(path, data, 0o600))
+
+		c = openTest(t, path, 10)
+		other := openTest(t, path, 10)
+		if err := use(c); name == "clear" && err != nil || name == "read" && !apperr.Is(err, apperr.Internal) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, ok, err := c.FolderState("INBOX"); ok || err != nil {
+			t.Errorf("%s: not started again: %v, %v", name, ok, err)
+		}
+		check(t, c.PutSummaries("INBOX", 1, []model.MessageSummary{summary(1, "novo", "A", "a@a.com", 1)}))
+		wantUIDs(t, name, other.uidsWith(t, query(text("novo"))), 1)
+		check(t, other.Close())
+		check(t, c.Close())
+		sqlite.RemoveFiles(path)
+	}
+}
+
 // Two sessions of an account on the web server share a file.
 func TestACopyInUseIsNotStartedAgain(t *testing.T) {
 	defer func(before string) { pragmas = before }(pragmas)

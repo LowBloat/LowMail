@@ -1,6 +1,9 @@
 package legacystore
 
 import (
+	"archive/zip"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -199,15 +202,53 @@ func TestReadWebKit(t *testing.T) {
 	}
 }
 
-// With the old app running, the latest writes may be only in the WAL.
+// With the old app running, or killed, the latest writes may be only in the
+// WAL, and its index (-shm) may be missing.
 func TestReadWebKitWAL(t *testing.T) {
-	path := filepath.Join(t.TempDir(), unifiedFileName)
-	closeDB := writeWebKit(t, path, map[string]string{"lowmail.folders.width": "222"}, true)
+	open := filepath.Join(t.TempDir(), unifiedFileName)
+	closeDB := writeWebKit(t, open, map[string]string{"lowmail.folders.width": "222"}, true)
 	defer closeDB()
-	if _, err := os.Stat(path + "-wal"); err != nil {
-		t.Skipf("no WAL file: %v", err)
+	killed := filepath.Join(t.TempDir(), unifiedFileName)
+	for _, suffix := range []string{"", "-wal"} {
+		if err := copyFile(open+suffix, killed+suffix, false); err != nil {
+			t.Fatal(err)
+		}
 	}
-	got, err := ReadWebKit(path)
+	for _, path := range []string{open, killed} {
+		got, err := ReadWebKit(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got["lowmail.folders.width"] != "222" {
+			t.Fatalf("got %q", got)
+		}
+	}
+}
+
+// Killed while it wrote, the old app leaves a half-written file and the
+// journal that takes it back.
+func TestReadWebKitJournal(t *testing.T) {
+	open := filepath.Join(t.TempDir(), legacyFileName)
+	writeWebKit(t, open, map[string]string{"lowmail.folders.width": "222"}, false)()
+	conn, err := sqlite3.Open(open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// More than the page cache holds goes to the file before the commit.
+	if err := conn.Exec(`PRAGMA journal_mode=DELETE; PRAGMA cache_size=5; BEGIN;
+		UPDATE ItemTable SET value = CAST('x' AS BLOB);
+		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+		INSERT INTO ItemTable SELECT 'k' || i, zeroblob(2000) FROM n`); err != nil {
+		t.Fatal(err)
+	}
+	killed := filepath.Join(t.TempDir(), legacyFileName)
+	for _, suffix := range []string{"", "-journal"} {
+		if err := copyFile(open+suffix, killed+suffix, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := ReadWebKit(killed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,6 +338,44 @@ func TestReadWindows(t *testing.T) {
 	got, err = read("windows", env{localAppData: t.TempDir()})
 	if err != nil || len(got) != 0 {
 		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+// Profiles that WebView2 159 wrote for wry 0.57 (what 0.3.0 used). "leveldb"
+// is after a few runs. "sqlite" is a profile whose storage went on in the
+// SQLite file, left by a process that was killed: all of it is in the
+// write-ahead log, and there is no -shm file.
+func TestReadWebView2(t *testing.T) {
+	files, err := zip.OpenReader(filepath.Join("testdata", "webview2-159.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer files.Close()
+	for name, want := range map[string]map[string]string{
+		"leveldb": {"lowmail.account": "0a4c", "lowmail.folders.width": "333"},
+		"sqlite":  {"lowmail.account": "b7d2", "lowmail.folders.width": "400"},
+	} {
+		maps.Copy(want, map[string]string{
+			"lowmail.folders.collapsed": folded, "lowmail.list.width": "455", "lowmail.list.height": "300",
+			"lowmail.palette.recent": `["compose"]`, "ca-scheme": `"dark"`,
+		})
+		profile, err := fs.Sub(files, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		local, data := t.TempDir(), t.TempDir()
+		for goos, dir := range map[string]string{
+			"windows": filepath.Join(local, identifier, "EBWebView", "Default"),
+			"android": filepath.Join(data, "app_webview", "Default"),
+		} {
+			if err := os.CopyFS(dir, profile); err != nil {
+				t.Fatal(err)
+			}
+			got, err := read(goos, env{localAppData: local, appData: data})
+			if err != nil || !maps.Equal(got, want) {
+				t.Errorf("%s, %s: got %q, %v\nwant %q", name, goos, got, err, want)
+			}
+		}
 	}
 }
 

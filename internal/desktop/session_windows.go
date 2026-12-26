@@ -4,6 +4,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/LowBloat/LowMail/internal/winshell"
 )
 
 const (
@@ -37,3 +39,5 @@ func sessionEnd(a *App) func(hwnd uintptr, msg uint32, wParam, lParam uintptr) (
 		return 0, false
 	}
 }
+
+func giveForeground() { winshell.GiveForeground() }

@@ -197,7 +197,8 @@ func TestClientsThatStall(t *testing.T) {
 		between("a slow sign-in", time.Since(started), 25*time.Second, 45*time.Second)
 		w.Close()
 
-		// Without a session nothing is waited for.
+		// The same for the rest of a request that is refused at once, and
+		// nothing at all for a client that asks first.
 		w = p.dial(t)
 		w.send(fmt.Sprintf(post+"Content-Type: multipart/form-data; boundary=x\r\nContent-Length: 1000\r\n\r\n", "/api/upload"))
 		started = time.Now()
@@ -205,7 +206,7 @@ func TestClientsThatStall(t *testing.T) {
 			t.Errorf("status %d", status)
 		}
 		w.closed()
-		between("an upload without a session", time.Since(started), 0, 10*time.Second)
+		between("an upload without a session", time.Since(started), strangerTimeout, strangerTimeout+time.Second)
 		w = p.dial(t)
 		w.send(fmt.Sprintf(post+"Expect: 100-continue\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: 1000\r\n\r\n", "/api/upload"))
 		started = time.Now()
@@ -224,7 +225,7 @@ func TestClientsThatStall(t *testing.T) {
 			t.Errorf("a stalled upload: %d %s", status, text)
 		}
 		w.closed()
-		between("a stalled upload", time.Since(started), stallTimeout, stallTimeout+2*leftoverTimeout)
+		between("a stalled upload", time.Since(started), stallTimeout, stallTimeout+time.Second)
 
 		// A tab that no longer takes its events.
 		w = p.dial(t)
@@ -241,6 +242,50 @@ func TestClientsThatStall(t *testing.T) {
 		}
 	})
 }
+
+// Browsers look at an answer once they have sent the whole request: one that
+// is refused before is read to its end.
+func TestRefusedRequestsAreReadWhole(t *testing.T) {
+	e := start(t)
+	session := ""
+	for _, c := range e.as("alice").cookies() {
+		session = "Cookie: " + c.String() + "\r\n"
+	}
+	const upload = "Content-Type: multipart/form-data; boundary=x\r\n"
+	const file = "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a\"\r\n\r\n"
+	for _, c := range []struct {
+		what, path, header, body string
+		size, status             int
+	}{
+		{"a call after the session ended", "/api/rpc/echo", "Content-Type: application/json\r\n", `"`, 10 << 20, 401},
+		{"an upload after the session ended", "/api/upload", upload, file, 10 << 20, 401},
+		{"a call that is too large", "/api/rpc/echo", session + "Content-Type: application/json\r\n", `"`, maxCall + 5<<20, 413},
+		{"an upload that is too large", "/api/upload", session + upload, file, maxUpload + 5<<20, 413},
+		{"nowhere", "/nothing", "", "", 10 << 20, 405},
+	} {
+		conn, err := net.Dial("tcp", strings.TrimPrefix(e.base, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := &wire{t, conn, bufio.NewReader(conn)}
+		w.send(fmt.Sprintf(post+c.header+"Content-Length: %d\r\n\r\n%s", c.path, len(c.body)+c.size, c.body))
+		if _, err := io.CopyN(conn, zeros{}, int64(c.size)); err != nil {
+			t.Errorf("%s: %v", c.what, err)
+		} else if status, text := w.text(); status != c.status {
+			t.Errorf("%s: %d %s", c.what, status, text)
+		}
+		// The connection goes on.
+		w.send("GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n")
+		if status, _ := w.text(); status != 200 {
+			t.Errorf("after %s: %d", c.what, status)
+		}
+		conn.Close()
+	}
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) { return len(p), nil }
 
 // Slow is fine as long as something moves.
 func TestClientsThatAreSlow(t *testing.T) {

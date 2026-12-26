@@ -69,10 +69,14 @@ func Run(icon []byte) error {
 		OnShutdown: a.close,
 		Windows: application.WindowsOptions{
 			WebviewUserDataPath: where.webview,
+			// The switches of the versions before: no menu of Edge pops up over
+			// selected text, and a pinch on the touchpad does not magnify the
+			// window, title bar and all.
+			DisabledFeatures: []string{"msWebOOUI", "msPdfOOUI"},
 			// Extra arguments for tests: --remote-debugging-port=9333 lets
 			// them drive the window over CDP. Wails blanks WebView2's own
 			// WEBVIEW2_* variables, hence a variable of ours.
-			AdditionalBrowserArgs: strings.Fields(os.Getenv("LOWMAIL_WEBVIEW_ARGS")),
+			AdditionalBrowserArgs: append([]string{"--disable-pinch"}, strings.Fields(os.Getenv("LOWMAIL_WEBVIEW_ARGS"))...),
 			WndProcInterceptor:    sessionEnd(a),
 		},
 	}
@@ -89,6 +93,9 @@ func Run(icon []byte) error {
 			},
 		}
 	}
+	// A second launch ends in here. The window of the copy that runs comes to
+	// the front only with the right this one has.
+	giveForeground()
 	app := application.New(options)
 
 	// From here on this is the only copy that runs.
@@ -186,6 +193,7 @@ func (h *nativeHost) build(a *App, icon []byte) {
 		return
 	}
 	guardNavigation(h.win, a.followLink)
+	tuneWebview(h.win, a.waitsForPage)
 	h.win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		// The window only goes with the process.
 		e.Cancel()

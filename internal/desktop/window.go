@@ -34,15 +34,27 @@ func (a *App) windowPainted(background string) error {
 	return nil
 }
 
+// waitsForPage says whether the window has not been shown, or left hidden, yet.
+func (a *App) waitsForPage() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return !a.shown
+}
+
 // showFirst shows the window as the app opens, once, unless the app starts in
 // the tray.
 func (a *App) showFirst() {
 	a.mu.Lock()
-	show := !a.shown && !a.startsHidden && !a.exiting
+	first, show := !a.shown, !a.startsHidden && !a.exiting
 	a.shown = true
 	a.mu.Unlock()
-	if show {
+	switch {
+	case first && show:
 		a.host.showWindow()
+	case first:
+		// The page was awake to draw itself: it rests now, as after a close
+		// to the tray.
+		a.host.hideWindow()
 	}
 }
 

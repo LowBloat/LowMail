@@ -124,7 +124,7 @@ All checks passed (8 warning(s)).
 		"  [warn] inbox: empty: reading and search were not checked\n", "  [ ok ] quota: not reported by the server (N ms)\n",
 		"  [FAIL] folder rename: Refused. (server) — NO\n", "  [warn] draft: reopened draft differs\n",
 		"  [FAIL] filters (ManageSieve; set LOWMAIL_SIEVE=false if the server has none): Refused. (server) — NO\n",
-		"\n2 check(s) failed, 10 warning(s). Run with LOWMAIL_LOG=debug for the protocol details.\n",
+		"\n2 check(s) failed, 10 warning(s).\n",
 	} {
 		if !strings.Contains(text, line) {
 			t.Errorf("no %q in %s", line, text)

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/netip"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -223,6 +224,14 @@ func (e *webmail) browser() *browser {
 	c := &http.Client{Jar: jar, Transport: &http.Transport{MaxConnsPerHost: 32}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	e.t.Cleanup(c.CloseIdleConnections)
 	return &browser{e.t, e.base, c}
+}
+
+func (b *browser) cookies() []*http.Cookie {
+	u, err := url.Parse(b.base)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return b.http.Jar.Cookies(u)
 }
 
 type reply struct {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"log/slog"
@@ -8,6 +9,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/LowBloat/LowMail/internal/apperr"
 )
 
 // session is a signed-in browser. The password lives only in memory, inside
@@ -151,6 +154,10 @@ func (s *sessions) count() int {
 type loginLimiter struct {
 	mu       sync.Mutex
 	failures map[limiterKey][]time.Time
+	// trying are the sign-ins the mail server has not answered yet.
+	trying map[limiterKey]int
+	// answered is closed, and made anew, when it answers one.
+	answered chan struct{}
 }
 
 // limiterKey is an address or a user; the other field is empty.
@@ -167,7 +174,9 @@ const (
 	limiterSize = 50_000
 )
 
-func newLoginLimiter() *loginLimiter { return &loginLimiter{failures: map[limiterKey][]time.Time{}} }
+func newLoginLimiter() *loginLimiter {
+	return &loginLimiter{failures: map[limiterKey][]time.Time{}, trying: map[limiterKey]int{}, answered: make(chan struct{})}
+}
 
 // recent is how many failures of a key count. Called with l.mu held.
 func (l *loginLimiter) recent(key limiterKey) int {
@@ -187,21 +196,56 @@ func (l *loginLimiter) blocked(ip netip.Addr, user string) bool {
 	return l.recent(limiterKey{ip: ip}) >= maxFailsPerIP || l.recent(limiterKey{user: user}) >= maxFailsPerUser
 }
 
-func (l *loginLimiter) failed(ip netip.Addr, user string) {
+// begin lets a sign-in be tried, false when too many failed. While those
+// being tried could be the last ones allowed it waits for their answers, so
+// that passwords guessed all at once are limited too. Every begin that says
+// yes needs an end.
+func (l *loginLimiter) begin(ctx context.Context, ip netip.Addr, user string) bool {
+	byIP, byUser := limiterKey{ip: ip}, limiterKey{user: user}
+	for {
+		l.mu.Lock()
+		fromIP, ofUser := l.recent(byIP), l.recent(byUser)
+		if fromIP >= maxFailsPerIP || ofUser >= maxFailsPerUser {
+			l.mu.Unlock()
+			return false
+		}
+		if fromIP+l.trying[byIP] < maxFailsPerIP && ofUser+l.trying[byUser] < maxFailsPerUser {
+			l.trying[byIP]++
+			l.trying[byUser]++
+			l.mu.Unlock()
+			return true
+		}
+		answered := l.answered
+		l.mu.Unlock()
+		select {
+		case <-answered:
+		case <-ctx.Done():
+			return false
+		}
+	}
+}
+
+// end notes how a sign-in went. Only a refused password counts; one that
+// was accepted clears the user.
+func (l *loginLimiter) end(ip netip.Addr, user string, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, key := range []limiterKey{{ip: ip}, {user: user}} {
-		l.failures[key] = append(l.failures[key], time.Now())
+		if l.trying[key]--; l.trying[key] == 0 {
+			delete(l.trying, key)
+		}
+		if err != nil && apperr.From(err).Kind == apperr.Auth {
+			l.failures[key] = append(l.failures[key], time.Now())
+		}
+	}
+	if err == nil {
+		delete(l.failures, limiterKey{user: user})
 	}
 	if len(l.failures) > limiterSize {
 		for key := range l.failures {
 			l.recent(key)
 		}
 	}
-}
-
-func (l *loginLimiter) succeeded(user string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.failures, limiterKey{user: user})
+	close(l.answered)
+	l.answered = make(chan struct{})
 }

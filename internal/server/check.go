@@ -139,7 +139,7 @@ func check(ctx context.Context, out io.Writer, config Config, address, password,
 	}
 
 	if c.failures > 0 {
-		fmt.Fprintf(out, "\n%d check(s) failed, %d warning(s). Run with LOWMAIL_LOG=debug for the protocol details.\n", c.failures, c.warnings)
+		fmt.Fprintf(out, "\n%d check(s) failed, %d warning(s).\n", c.failures, c.warnings)
 		return false
 	}
 	fmt.Fprintf(out, "\nAll checks passed (%d warning(s)).\n", c.warnings)

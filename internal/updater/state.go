@@ -307,7 +307,9 @@ func (u *Updater) Install(ctx context.Context) error {
 	if pkg == nil {
 		return apperr.NewInvalid("Download the update first.")
 	}
-	if err := u.install(pkg, policy, u.publicKey); err != nil {
+	if err := u.install(pkg, policy, u.publicKey); errors.Is(err, errNoPassword) {
+		return apperr.NewInvalid(capitalized(err)).WithCode(codeCancelled)
+	} else if err != nil {
 		return apperr.NewInternal("Could not install the update.").WithDetail(err.Error()).WithCode(codeInstall)
 	}
 	if err := u.restart(policy); err != nil {

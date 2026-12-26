@@ -34,6 +34,8 @@ const (
 	// server never answers, so it blocks cross-site request forgery.
 	csrfHeader = "X-Lowmail"
 
+	// maxLogin keeps the addresses the login limiter remembers short.
+	maxLogin = 16 << 10
 	// maxSmall is for requests that are a few fields.
 	maxSmall = 1 << 20
 	// maxCall: drafts carry pasted images inline, so messages can be large.
@@ -141,11 +143,12 @@ func api(method string, h handler) http.Handler {
 }
 
 // signedIn gives the request's session to h; without one the request ends
-// here, before anything of its body is read.
+// here, before anything of its body is looked at.
 func (s *Server) signedIn(h func(w http.ResponseWriter, r *http.Request, id string, sess *session) error) handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		if c, err := r.Cookie(sessionCookie); err == nil {
 			if sess := s.sessions.get(c.Value, s.config.SessionIdle); sess != nil {
+				takeTime(r)
 				return h(w, r, c.Value, sess)
 			}
 		}
@@ -203,11 +206,26 @@ type accountAnswer struct {
 	Account service.AccountInfo `json:"account"`
 }
 
-var errRestarting = apperr.New(apperr.Network, "The server is restarting. Try again in a moment.")
+var (
+	errRestarting = apperr.New(apperr.Network, "The server is restarting. Try again in a moment.")
+
+	errTooMany error = withStatus{http.StatusTooManyRequests, apperr.New(apperr.Auth, "Too many failed attempts. Wait a few minutes and try again.")}
+)
+
+// limitedSignIn signs in to the mail server, or is errTooMany.
+func (s *Server) limitedSignIn(ctx context.Context, ip netip.Addr, o service.Options) (client mailClient, err error) {
+	if !s.limiter.begin(ctx, ip, o.Owner) {
+		return nil, errTooMany
+	}
+	// Until there is an answer, and if signing in panics.
+	err = apperr.NewInternal("Something went wrong.")
+	defer func() { s.limiter.end(ip, o.Owner, err) }()
+	client, err = s.signIn(ctx, o)
+	return client, err
+}
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
-	inTime(r, strangerTimeout)
-	body, err := readJSON[loginRequest](w, r, maxSmall)
+	body, err := readJSON[loginRequest](w, r, maxLogin)
 	if err != nil {
 		return err
 	}
@@ -219,23 +237,21 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ip := s.clientIP(r)
-	if s.limiter.blocked(ip, email) {
-		return withStatus{http.StatusTooManyRequests, apperr.New(apperr.Auth, "Too many failed attempts. Wait a few minutes and try again.")}
-	}
 	if body.password == "" {
 		return apperr.NewInvalid("Enter your password.")
 	}
-	client, err := s.signIn(r.Context(), s.options(s.config.accountFor(email), oauth.WithPassword(body.password), email))
+	client, err := s.limitedSignIn(r.Context(), ip, s.options(s.config.accountFor(email), oauth.WithPassword(body.password), email))
+	if err == errTooMany {
+		return err
+	}
 	if err != nil {
 		if e := apperr.From(err); e.Kind == apperr.Auth {
-			s.limiter.failed(ip, email)
 			slog.Info("sign-in failed", "user", email, "ip", ip)
 		} else if r.Context().Err() == nil {
 			slog.Warn("could not reach the mail server: "+e.Message, "user", email, "detail", e.Detail)
 		}
 		return err
 	}
-	s.limiter.succeeded(email)
 	slog.Info("signed in", "user", email, "ip", ip)
 	info := client.Info()
 	if !s.startSession(w, r, client, email) {

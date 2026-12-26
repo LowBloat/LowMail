@@ -11,10 +11,11 @@ import (
 	"github.com/LowBloat/LowMail/internal/appimage"
 )
 
-// waitAndRun waits up to 30 seconds for a process to end, then becomes the
-// command that follows.
+// waitAndRun waits for a process to end, then becomes the command that follows.
+// It gives up after 150 seconds: quitting takes up to 127 while a message that
+// was held for "undo send" goes out.
 const waitAndRun = `pid=$1; shift; n=0
-while [ "$n" -lt 300 ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; n=$((n+1)); done
+while [ "$n" -lt 1500 ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; n=$((n+1)); done
 exec "$@"`
 
 // restart starts the updated copy once this one has quit. Before that, the new

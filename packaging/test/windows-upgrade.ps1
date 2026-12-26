@@ -40,6 +40,7 @@ $valueNames = 'DisplayName', 'DisplayIcon', 'DisplayVersion', 'Publisher', 'Inst
 $tauriPort = 9222
 $goPort = 9333
 $env:LOWMAIL_WEBVIEW_ARGS = "--remote-debugging-port=$goPort"
+$env:LOWMAIL_LINKS_FILE = Join-Path $env:TEMP 'lowmail-links.txt'
 
 function Assert([bool] $condition, [string] $message) {
 	if (-not $condition) { throw "FAILED: $message" }
@@ -160,6 +161,8 @@ try {
 
 	Assert (Wait-Started $updateStart) '/R started the updated app'
 	Test-App $goPort inbox
+	# Links open in the browser, or for this test in a file.
+	Test-App $goPort link $env:LOWMAIL_LINKS_FILE
 
 	# What Windows runs for a link once the user picked LowMail for mailto:.
 	$command = (Get-ItemProperty "$mailtoKey\shell\open\command").'(default)'

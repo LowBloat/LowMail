@@ -15,7 +15,7 @@ import (
 
 func openTest(t *testing.T, path string) *DB {
 	t.Helper()
-	db, err := Open(path, Options{Pragmas: "PRAGMA journal_mode = WAL;"})
+	db, err := Open(path, Options{WAL: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestOpenErrorsThatPass(t *testing.T) {
 	if err := os.WriteFile(path, []byte("not a database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Open(path, Options{Pragmas: "PRAGMA journal_mode = WAL;"}); err == nil || Temporary(err) {
+	if _, err := Open(path, Options{WAL: true}); err == nil || Temporary(err) {
 		t.Error("a damaged file does not get better:", err)
 	}
 	if Temporary(nil) || Temporary(ErrClosed) {
@@ -284,5 +284,24 @@ func TestAppError(t *testing.T) {
 	}
 	if own := apperr.NewInvalid("No."); AppError(own, "Broken.") != error(own) || AppError(nil, "") != nil {
 		t.Error("the engine's own errors stay")
+	}
+}
+
+// Two sessions of an account may be the first to open its file.
+func TestNewFileOpenedAtTheSameTime(t *testing.T) {
+	for range 20 {
+		path := filepath.Join(t.TempDir(), "x.db")
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				db, err := Open(path, Options{WAL: true})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				db.Close()
+			})
+		}
+		wg.Wait()
 	}
 }

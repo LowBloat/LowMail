@@ -2,12 +2,9 @@ package desktop
 
 import (
 	"errors"
-	"log/slog"
-	"reflect"
 	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 // Positions in the tables of WebView2 (WebView2.h).
@@ -37,38 +34,21 @@ var (
 	iidWebView2V18        = guid("{7A626017-28BE-49B2-B865-3BA2B3522D90}")
 )
 
-// guardNavigation keeps the window on the app's page, and links out of it.
-// Wails gives no access to the webview, so it is found by reflection; if that
-// fails after an update of Wails, the page's own handling of links is left.
+// guardNavigation keeps the window on the app's page, and links out of it. The
+// first page is the app's own. If the webview is not found, the page's own
+// handling of links is left.
 func guardNavigation(win *application.WebviewWindow, open func(address string)) {
 	guard := &navigationGuard{open: open}
-	// The first page is the app's own. A webview that Wails makes anew, after
-	// a crash, loads it again.
-	win.OnWindowEvent(events.Windows.WebViewNavigationCompleted, func(*application.WindowEvent) {
-		application.InvokeSync(func() {
-			if err := guard.install(win); err != nil {
-				slog.Error("links are not kept out of the window", "error", err)
-			}
-		})
-	})
+	eachWebview(win, "links are not kept out of the window", guard.install)
 }
 
 type navigationGuard struct {
 	open func(address string)
-	// webview is the one with the handlers now.
-	webview *comObject
 	// handlers must stay reachable, those of a webview that went away too.
 	handlers []*eventHandler
 }
 
-func (g *navigationGuard) install(win *application.WebviewWindow) error {
-	webview := webview2Of(win)
-	if webview == nil {
-		return errors.New("Wails' WebView2 was not found")
-	}
-	if webview == g.webview {
-		return nil
-	}
+func (g *navigationGuard) install(webview, _ *comObject) error {
 	navigation := func(mainFrame bool) *eventHandler {
 		return newEventHandler(iidNavigationStarting, func(args *comObject) {
 			address := args.text(navigationURI)
@@ -101,7 +81,6 @@ func (g *navigationGuard) install(win *application.WebviewWindow) error {
 			g.open(address)
 		}
 	})
-	g.webview = webview
 	add := func(to *comObject, method int, handler *eventHandler) error {
 		g.handlers = append(g.handlers, handler)
 		var token int64
@@ -118,31 +97,4 @@ func (g *navigationGuard) install(win *application.WebviewWindow) error {
 		err = errors.Join(err, add(webview18, addLaunchingExternalURIScheme, external))
 	}
 	return err
-}
-
-// webview2Of is the ICoreWebView2 of a window; nil when it is not there.
-func webview2Of(win *application.WebviewWindow) *comObject {
-	window := reflect.ValueOf(win).Elem().FieldByName("impl")
-	if !window.IsValid() || window.Kind() != reflect.Interface || window.IsNil() {
-		return nil
-	}
-	browser := pointerField(window.Elem(), "chromium")
-	core := pointerField(browser, "webview")
-	if !core.IsValid() {
-		return nil
-	}
-	return (*comObject)(core.UnsafePointer())
-}
-
-// pointerField is a field, itself a pointer that is set, of a struct behind a
-// pointer; the zero Value when there is none.
-func pointerField(v reflect.Value, name string) reflect.Value {
-	if !v.IsValid() || v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
-		return reflect.Value{}
-	}
-	field := v.Elem().FieldByName(name)
-	if !field.IsValid() || field.Kind() != reflect.Pointer || field.IsNil() {
-		return reflect.Value{}
-	}
-	return field
 }

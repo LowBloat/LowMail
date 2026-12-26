@@ -17,6 +17,7 @@ import (
 	"net/textproto"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -119,6 +120,56 @@ func TestPasswordGuessingIsSlowedDown(t *testing.T) {
 		b.login(fmt.Sprintf("user%d", i), "nope")
 	}
 	if r := b.login("alice", "alice"); r.status != 429 {
+		t.Errorf("%d %s", r.status, r.body)
+	}
+}
+
+func TestPasswordsGuessedAtOnce(t *testing.T) {
+	e := start(t)
+	const guesses = 3 * maxFailsPerUser
+	var tried atomic.Int32
+	release := make(chan struct{})
+	e.signIn = func(ctx context.Context, o service.Options) (mailClient, error) {
+		tried.Add(1)
+		<-release
+		return e.fakeSignIn(ctx, o)
+	}
+	answers := make(chan int, guesses)
+	for range guesses {
+		go func() { answers <- e.browser().login("bob", "nope").status }()
+	}
+	// The mail server answers none before all had the time to come.
+	eventually(t, "the first guesses", func() bool { return tried.Load() >= maxFailsPerUser })
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	count := map[int]int{}
+	for range guesses {
+		count[<-answers]++
+	}
+	if tried.Load() != maxFailsPerUser || count[401] != maxFailsPerUser || count[429] != guesses-maxFailsPerUser {
+		t.Errorf("tried %d times: %v", tried.Load(), count)
+	}
+	// A name of any length is not remembered.
+	if r := e.browser().login(strings.Repeat("a", maxLogin), "nope"); r.status != 413 {
+		t.Errorf("%d %s", r.status, r.body)
+	}
+}
+
+func TestSignInsThatPanicAreOver(t *testing.T) {
+	e := start(t)
+	e.signIn = func(context.Context, service.Options) (mailClient, error) { panic("oops") }
+	b := e.browser()
+	for range maxFailsPerUser {
+		if r := b.login("bob", "bob"); r.status != 500 {
+			t.Fatalf("%d %s", r.status, r.body)
+		}
+	}
+	// One that is not over makes the next ones wait.
+	if len(e.limiter.trying) != 0 {
+		t.Fatal(e.limiter.trying)
+	}
+	e.signIn = e.fakeSignIn
+	if r := b.login("bob", "bob"); r.status != 200 {
 		t.Errorf("%d %s", r.status, r.body)
 	}
 }

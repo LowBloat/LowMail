@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math/bits"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -40,8 +41,16 @@ var ErrClosed = errors.New("the database is closed")
 // file itself.
 func Temporary(err error) bool { return errors.Is(err, sqlite3.BUSY) || errors.Is(err, sqlite3.NOMEM) }
 
+// Damaged reports whether err says that what the file holds makes no sense.
+func Damaged(err error) bool {
+	return errors.Is(err, sqlite3.CORRUPT) || errors.Is(err, sqlite3.NOTADB)
+}
+
 // Options of a database.
 type Options struct {
+	// WAL keeps a write-ahead log: readers and a writer do not wait for each
+	// other.
+	WAL bool
 	// Pragmas run on every connection made to the file.
 	Pragmas string
 	// FTS5 adds the full-text search module.
@@ -60,6 +69,15 @@ type DB struct {
 	conn   *Conn // nil until the next call after a big value
 	closed bool
 }
+
+// opening keeps connections from being made at the same time. SQLite does not
+// wait to change the journal mode: of two sessions that make the same file,
+// one would be told that it is locked.
+var opening = struct {
+	sync.Mutex
+	// unshared are the folders where connections cannot share memory.
+	unshared map[string]bool
+}{unshared: map[string]bool{}}
 
 // Open opens (or creates) the database at path; in memory when it is "".
 // What a program that stopped half-way left in the write-ahead log is read.
@@ -86,6 +104,24 @@ func (db *DB) Close() error {
 	defer db.mu.Unlock()
 	db.closed = true
 	return db.release()
+}
+
+// StartAgain empties a damaged database and runs f on it. It is done inside
+// the file, never by deleting it: another connection may be using it, and
+// would go on with files that nobody else sees.
+func (db *DB) StartAgain(f func(c *Conn) error) error {
+	return db.Do(func(c *Conn) error {
+		// https://sqlite.org/c3ref/c_dbconfig_defensive.html#sqlitedbconfigresetdatabase
+		if _, err := c.db.Config(sqlite3.DBCONFIG_RESET_DATABASE, true); err != nil {
+			return err
+		}
+		err := c.db.Exec("VACUUM")
+		_, off := c.db.Config(sqlite3.DBCONFIG_RESET_DATABASE, false)
+		if err := errors.Join(err, off); err != nil {
+			return err
+		}
+		return f(c)
+	})
 }
 
 // Do runs f with the connection for itself. Each statement is a transaction
@@ -142,16 +178,16 @@ func (db *DB) connect() (c *Conn, err error) {
 			panic(r)
 		}
 	}()
-	name := db.path
-	if name == "" {
-		name = ":memory:"
+	opening.Lock()
+	defer opening.Unlock()
+	folder := filepath.Dir(db.path)
+	conn, err := db.open(opening.unshared[folder])
+	if errors.Is(err, sqlite3.IOERR) && !opening.unshared[folder] {
+		if conn, err = db.open(true); err == nil {
+			opening.unshared[folder] = true
+		}
 	}
-	conn, err := sqlite3.OpenContext(sqlite3.WithMaxMemory(context.Background(), db.memory), name)
 	if err != nil {
-		return nil, err
-	}
-	if err := errors.Join(conn.BusyTimeout(busyTimeout), conn.Exec(db.opts.Pragmas)); err != nil {
-		conn.Close()
 		return nil, err
 	}
 	if db.opts.FTS5 {
@@ -162,6 +198,42 @@ func (db *DB) connect() (c *Conn, err error) {
 	}
 	db.conn = &Conn{db: conn, stmts: map[string]*sqlite3.Stmt{}}
 	return db.conn, nil
+}
+
+// open makes a connection, for which the pragmas have run. Connections to a
+// write-ahead log share memory, a file next to the database. Where they
+// cannot (unshared: Windows before 1803, or a network drive on any Windows),
+// the log is brought in and a rollback journal takes its place, for which no
+// memory is shared.
+func (db *DB) open(unshared bool) (*sqlite3.Conn, error) {
+	name := ":memory:"
+	if db.path != "" {
+		name = uri(db.path)
+	}
+	conn, err := sqlite3.OpenContext(sqlite3.WithMaxMemory(context.Background(), db.memory), name)
+	if err != nil {
+		return nil, err
+	}
+	mode := ""
+	switch {
+	case unshared:
+		mode = "PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = DELETE; PRAGMA locking_mode = NORMAL;"
+	case db.opts.WAL:
+		mode = "PRAGMA journal_mode = WAL;"
+	}
+	err = errors.Join(conn.BusyTimeout(busyTimeout), conn.Exec(mode+db.opts.Pragmas))
+	if err == nil {
+		// The memory is shared at the first query. What else that finds wrong is
+		// for the caller to see.
+		if first := conn.Exec("SELECT count(*) FROM sqlite_schema"); errors.Is(first, sqlite3.IOERR) {
+			err = first
+		}
+	}
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 func (db *DB) release() error {

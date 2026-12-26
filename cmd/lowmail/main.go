@@ -19,7 +19,9 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	_ "time/tzdata" // the image has no database for TZ
 
+	"github.com/LowBloat/LowMail/internal/apperr"
 	"github.com/LowBloat/LowMail/internal/netx"
 	"github.com/LowBloat/LowMail/internal/server"
 	"github.com/LowBloat/LowMail/internal/webui"
@@ -62,6 +64,9 @@ func run(args []string) int {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
+		if e, ok := errors.AsType[*apperr.Error](err); ok && e.Detail != "" {
+			fmt.Fprintln(os.Stderr, " ", e.Detail)
+		}
 		return 1
 	}
 	return 0

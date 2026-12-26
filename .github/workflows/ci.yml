@@ -141,7 +141,7 @@ jobs:
         run: |
           set -euo pipefail
           healthy() {
-            docker run -d --name lowmail -v "$2:/data" -p 8480:8480 "$1"
+            docker run -d --name lowmail -v "$2:/data" -p 8480:8480 -e TZ=America/Sao_Paulo "$1"
             for _ in $(seq 1 60); do
               if [ "$(docker inspect -f '{{.State.Health.Status}}' lowmail)" = healthy ]; then
                 curl -fsS -o page.html http://127.0.0.1:8480/
@@ -151,6 +151,8 @@ jobs:
                 # Stops on the signal, long before Docker gives up and kills it.
                 docker stop -t 30 lowmail
                 test "$(docker inspect -f '{{.State.ExitCode}}' lowmail)" = 0
+                # The time zone is known, though the image has no files of them.
+                docker logs lowmail 2>&1 | grep -- '-03:00 level=INFO'
                 docker rm lowmail
                 return
               fi
@@ -341,6 +343,8 @@ jobs:
         with:
           name: dist
           path: internal/webui/dist
+      # How the installed app is swapped for a new one is code of macOS alone.
+      - run: go test -count=1 ./internal/updater
       - name: Build LowMail.app and the updater bundle
         run: bash packaging/macos/build.sh
       - name: Bundle matches the Tauri one

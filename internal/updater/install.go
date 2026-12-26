@@ -16,6 +16,10 @@ import (
 // errCannotInstall reports a copy that has no way to install updates.
 var errCannotInstall = errors.New("this copy of LowMail cannot install updates: download the new version instead")
 
+// errNoPassword reports that the user closed the dialog that asks for the
+// administrator password.
+var errNoPassword = errors.New("the update needs the administrator password, which was not given")
+
 // installVerified installs pkg over the copy policy describes. The signature is
 // checked again first, so a file changed since the download is never run. On
 // Windows it starts the setup, which waits for the app to quit; elsewhere the

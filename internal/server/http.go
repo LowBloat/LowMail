@@ -26,12 +26,12 @@ const (
 	// stallTimeout is how long a client may take to send the next piece of a
 	// request, or to take the next piece of an answer.
 	stallTimeout = 60 * time.Second
-	// leftoverTimeout is for what is left of a request that was answered
-	// before it was read whole.
-	leftoverTimeout = 5 * time.Second
 	// strangerTimeout is for the whole request of someone who has not signed
 	// in.
 	strangerTimeout = 30 * time.Second
+	// leftoverSize is how much is read of what is left of a request that is
+	// answered before it was read whole.
+	leftoverSize = 256 << 20
 	// writeSize is the size of a piece of an answer.
 	writeSize = 64 << 10
 )
@@ -52,7 +52,7 @@ func (a *answer) Unwrap() http.ResponseWriter { return a.ResponseWriter }
 func (a *answer) WriteHeader(status int) {
 	if !a.started {
 		a.started = true
-		a.leaveRest()
+		a.skipRest()
 	}
 	a.control.SetWriteDeadline(time.Now().Add(stallTimeout))
 	a.ResponseWriter.WriteHeader(status)
@@ -74,14 +74,20 @@ func (a *answer) Write(p []byte) (written int, err error) {
 	}
 }
 
-// leaveRest prepares the request for what net/http does before an answer
-// goes out: it reads a little of what is left, so the connection can serve
-// the next request, or closes it. It knows its own types of body only.
-func (a *answer) leaveRest() {
-	if a.body != nil && !a.body.done {
-		a.request.Body = a.body.ReadCloser
-		a.control.SetReadDeadline(time.Now().Add(leftoverTimeout))
+// skipRest reads what is left of the request before an answer goes out.
+// Browsers look at an answer once they have sent everything, and a connection
+// that closes before is to them a server that cannot be reached: nobody would
+// learn that the file is too large or that the session ended.
+func (a *answer) skipRest() {
+	if a.body == nil || a.body.ended {
+		return
 	}
+	if a.request.Header.Get("Expect") != "" {
+		// This client asks before it sends the body: the answer is no.
+		a.control.SetReadDeadline(time.Now())
+		return
+	}
+	io.CopyN(io.Discard, a.body, leftoverSize)
 }
 
 // requestBody is the body of every request that has one.
@@ -90,7 +96,8 @@ type requestBody struct {
 	control *http.ResponseController
 	// until, when set, is the time by which everything must have arrived.
 	until time.Time
-	done  bool
+	// ended: there is no more to read, or it does not come.
+	ended bool
 }
 
 func (b *requestBody) Read(p []byte) (int, error) {
@@ -100,19 +107,19 @@ func (b *requestBody) Read(p []byte) (int, error) {
 	}
 	b.control.SetReadDeadline(deadline)
 	n, err := b.ReadCloser.Read(p)
-	if err == io.EOF && !b.done {
+	if err == io.EOF {
 		// From here on net/http waits on the connection to notice that the
 		// client went away: a deadline would look like that.
-		b.done = true
 		b.control.SetReadDeadline(time.Time{})
 	}
+	b.ended = b.ended || err != nil
 	return n, err
 }
 
-// inTime makes the rest of the request arrive within limit.
-func inTime(r *http.Request, limit time.Duration) {
+// takeTime lets a request take as long as it needs, while it keeps coming.
+func takeTime(r *http.Request) {
 	if b, ok := r.Body.(*requestBody); ok {
-		b.until = time.Now().Add(limit)
+		b.until = time.Time{}
 	}
 }
 
@@ -123,7 +130,7 @@ func protect(next http.Handler) http.Handler {
 		control := http.NewResponseController(w)
 		a := &answer{ResponseWriter: w, control: control, request: r}
 		if r.Body != nil && r.Body != http.NoBody {
-			a.body = &requestBody{ReadCloser: r.Body, control: control}
+			a.body = &requestBody{ReadCloser: r.Body, control: control, until: time.Now().Add(strangerTimeout)}
 			r.Body = a.body
 		}
 		// The one of the last answer on this connection ran out.

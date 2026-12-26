@@ -125,7 +125,8 @@ func open(path string) (*Store, error) {
 	db, err := sqlite.Open(path, sqlite.Options{
 		// A message the user scheduled is on the disk when the call returns:
 		// WAL alone (synchronous NORMAL) can lose the last ones in a power cut.
-		Pragmas: "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;",
+		WAL:     true,
+		Pragmas: "PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;",
 	})
 	if err != nil {
 		return nil, dbError(err)

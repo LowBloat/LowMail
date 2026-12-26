@@ -221,10 +221,42 @@ func TestInstallFails(t *testing.T) {
 	if e, ok := errors.AsType[*apperr.Error](err); !ok || e.Code != codeInstall || e.Detail != "no password" {
 		t.Fatalf("got %#v", err)
 	}
+	// Not a failure that a download by hand would solve.
+	u.install = func(*verified, Policy, string) error { return errNoPassword }
+	if err := u.Install(t.Context()); !apperr.Is(err, apperr.Invalid) || code(err) != codeCancelled {
+		t.Fatalf("password dialog closed: %v", err)
+	}
 	// It stays open and can try again.
 	expect(t, events)
 	u.install = works
 	if err := u.Install(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, events, "install 2.0.0", "restart", "quit")
+}
+
+// While the password dialog is open the user can ask again.
+func TestInstallRunsOnce(t *testing.T) {
+	rs := newReleaseServer(t, "2.0.0")
+	u, events := newTestUpdater(t, rs, "1.0.0")
+	if _, err := u.Download(t.Context(), "2.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	asked, answer := make(chan struct{}), make(chan struct{})
+	works := u.install
+	u.install = func(pkg *verified, policy Policy, key string) error {
+		close(asked) // Panics the second time.
+		<-answer
+		return works(pkg, policy, key)
+	}
+	result := make(chan error, 1)
+	go func() { result <- u.Install(t.Context()) }()
+	<-asked
+	if err := u.Install(t.Context()); !apperr.Is(err, apperr.Invalid) {
+		t.Errorf("second install: %v", err)
+	}
+	close(answer)
+	if err := <-result; err != nil {
 		t.Fatal(err)
 	}
 	expect(t, events, "install 2.0.0", "restart", "quit")
