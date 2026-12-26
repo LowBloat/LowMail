@@ -182,6 +182,23 @@ func TestWatchScreensFirst(t *testing.T) {
 	}
 }
 
+// Another client of the account screens too, and only that one hears of what
+// it moved.
+func TestWatchHearsOfMailScreenedElsewhere(t *testing.T) {
+	c, server := signIn(t)
+	known := listOf(t, c, inbox, 1).Items[0].From[0].Email
+	rpc[screenerSettings](t, c, "screener.setEnabled", `{"enabled": true}`)
+	events, _ := startWatcher(t, c, nil)
+	// One that this client leaves in the inbox, so that the other moves it.
+	uid := server.Deliver(alice, inbox, strangerMail("<"+known+">", "Para a outra sessão", "e1@example.org"))
+	newMailEvent(t, events)
+	must(otherDevice(t, server).moveMessages(t.Context(), inbox, []uint32{uid}, "Screener"))(t)
+	// What the interface does when it hears of the folder.
+	waitEvent(t, events, func(e model.EventFolderChanged) bool {
+		return e.Folder == "Screener" && must(c.folderCounts(t.Context(), []string{e.Folder}))(t)[0].Total == 1
+	})
+}
+
 // editingProxy stands in front of a server and changes the lines between it
 // and its clients.
 func editingProxy(t *testing.T, server netip.AddrPort, toServer, toClient func(line string) string) model.Endpoint {
