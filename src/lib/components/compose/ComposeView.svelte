@@ -184,7 +184,7 @@
 					<li class="lm-attach lm-attach--busy">
 						<Spinner size={13} />
 						<span class="lm-ellipsis">{u.name}</span>
-						<span class="lm-hint">{size(u.size)}</span>
+						<span class="lm-hint">{u.sent === undefined ? size(u.size) : `${Math.round((u.sent / u.size) * 100)}%`}</span>
 					</li>
 				{/each}
 			</ul>

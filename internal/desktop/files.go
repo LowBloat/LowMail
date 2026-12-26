@@ -2,10 +2,13 @@ package desktop
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 
 	"github.com/google/uuid"
@@ -72,15 +75,71 @@ func writeDownload(path string, data []byte) error {
 
 var errTooLarge = apperr.New(apperr.TooLarge, "Files can have at most 50 MB.")
 
-func (a *App) upload(ctx context.Context, account, name, contentType string, data []byte) (model.Upload, error) {
+func (a *App) upload(ctx context.Context, account, name, contentType string, data []byte) (*model.Upload, error) {
+	if len(data) > service.MaxUpload {
+		return nil, errTooLarge
+	}
 	c, err := a.client(ctx, account, "")
 	if err != nil {
-		return model.Upload{}, err
+		return nil, err
 	}
-	if len(data) > service.MaxUpload {
-		return model.Upload{}, errTooLarge
+	upload, err := c.AddUpload(name, contentType, data)
+	if err != nil {
+		return nil, err
 	}
-	return c.AddUpload(name, contentType, data)
+	return &upload, nil
+}
+
+const (
+	// transfersMax is how many files may arrive in pieces at the same time.
+	transfersMax = 8
+	// transferIdle is after how long without a piece a transfer is given up:
+	// the page was reloaded, or could not read the file to its end.
+	transferIdle = 5 * time.Minute
+)
+
+// transfers are the files that arrive in pieces: one call of the page carries
+// at most 64 MB, base64 included, and nothing shows how far it got.
+type transfers struct {
+	mu   sync.Mutex
+	open map[string]*transfer
+}
+
+type transfer struct {
+	data []byte
+	last time.Time
+}
+
+// add keeps one piece of a file. It returns the whole file with the last one.
+func (t *transfers) add(id string, piece []byte, more bool) (data []byte, whole bool, err error) {
+	if id == "" {
+		return piece, true, nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := time.Now()
+	maps.DeleteFunc(t.open, func(_ string, f *transfer) bool { return now.Sub(f.last) > transferIdle })
+	f := t.open[id]
+	if f == nil {
+		if len(t.open) >= transfersMax {
+			return nil, false, apperr.NewInvalid("Too many files at the same time.")
+		}
+		if t.open == nil {
+			t.open = map[string]*transfer{}
+		}
+		f = &transfer{}
+		t.open[id] = f
+	}
+	if len(f.data)+len(piece) > service.MaxUpload {
+		delete(t.open, id)
+		return nil, false, errTooLarge
+	}
+	f.data, f.last = append(f.data, piece...), now
+	if more {
+		return nil, false, nil
+	}
+	delete(t.open, id)
+	return f.data, true, nil
 }
 
 // pickUploads picks files with the native dialog and attaches them.

@@ -61,6 +61,8 @@ export interface PendingUpload {
 	id: number;
 	name: string;
 	size: number;
+	/** How much of it is there; undefined when that is not known. */
+	sent?: number;
 }
 
 class ComposeState {
@@ -255,7 +257,10 @@ class ComposeState {
 		this.uploading = [...this.uploading, ...entries];
 		const account = this.account ?? currentAccountId();
 		try {
-			const uploads = await uploadFiles(files, account);
+			const uploads = await uploadFiles(files, account, (index, sent) => {
+				const entry = this.uploading.find((u) => u.id === entries[index].id);
+				if (entry) entry.sent = sent;
+			});
 			// The message may have been closed or replaced while uploading.
 			if (this.draft === d) for (const u of uploads) this.attach(u);
 			else for (const u of uploads) void callAs(account, "uploads.delete", { id: u.id }).catch(() => {});

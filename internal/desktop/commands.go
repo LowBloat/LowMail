@@ -241,8 +241,16 @@ func (a *App) commands() map[string]handler {
 			Filename    string `json:"filename"`
 			ContentType string `json:"contentType"`
 			Data        []byte `json:"data"`
-		}) (model.Upload, error) {
-			return a.upload(ctx, args.AccountID, args.Filename, args.ContentType, args.Data)
+			// A large file comes in pieces of the same Transfer, all but the
+			// last with More.
+			Transfer string `json:"transfer"`
+			More     bool   `json:"more"`
+		}) (*model.Upload, error) {
+			data, whole, err := a.pieces.add(args.Transfer, args.Data, args.More)
+			if err != nil || !whole {
+				return nil, err
+			}
+			return a.upload(ctx, args.AccountID, args.Filename, args.ContentType, data)
 		}, "filename", "data"),
 		"upload_pick": command(func(ctx context.Context, args ofAccount) ([]model.Upload, error) {
 			return a.pickUploads(ctx, args.AccountID)

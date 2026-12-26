@@ -216,32 +216,44 @@ export const desktop = {
 
 // ---- files ----
 
+/** The largest file that can be attached, as in the engine. */
+const MAX_UPLOAD = 50 * 1024 * 1024;
+/** Larger files go to the backend in pieces of this size: one call carries at
+ * most 64 MB, and only between calls is it known how far it got. */
+const UPLOAD_PIECE = 4 * 1024 * 1024;
+
 /** The contents of a file in base64: raw request bodies do not reach the
  * backend on Android. */
-function base64(file: File): Promise<string> {
+function base64(data: Blob, name: string): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const reader = new FileReader();
 		reader.onload = () => resolve(String(reader.result).split(",", 2)[1] ?? "");
-		reader.onerror = () => reject(new ApiError("invalid", `${file.name} could not be read.`, String(reader.error)));
-		reader.readAsDataURL(file);
+		reader.onerror = () => reject(new ApiError("invalid", `${name} could not be read.`, String(reader.error)));
+		reader.readAsDataURL(data);
 	});
 }
 
+async function handOver(file: File, account: string | null, sent: (bytes: number) => void): Promise<Upload> {
+	if (file.size > MAX_UPLOAD) throw new ApiError("tooLarge", "Files can have at most 50 MB.");
+	const about = { accountId: account ?? accountId, filename: file.name, contentType: file.type };
+	if (file.size <= UPLOAD_PIECE) return desktop.invoke<Upload>("upload", { ...about, data: await base64(file, file.name) });
+	const transfer = crypto.randomUUID();
+	for (let start = 0; ; ) {
+		const end = Math.min(start + UPLOAD_PIECE, file.size);
+		const more = end < file.size;
+		const done = await desktop.invoke<Upload | null>("upload", { ...about, transfer, more, data: await base64(file.slice(start, end), file.name) });
+		sent(end);
+		if (!more) return done as Upload;
+		start = end;
+	}
+}
+
 /** Uploads files for a message being written (desktop: for `account`, else
- * the open one). */
-export async function upload(files: File[], account: string | null = null): Promise<Upload[]> {
+ * the open one). `sent` hears how much of a large file got there (desktop). */
+export async function upload(files: File[], account: string | null = null, sent?: (index: number, bytes: number) => void): Promise<Upload[]> {
 	if (isDesktop) {
 		const out: Upload[] = [];
-		for (const file of files) {
-			out.push(
-				await desktop.invoke<Upload>("upload", {
-					accountId: account ?? accountId,
-					filename: file.name,
-					contentType: file.type,
-					data: await base64(file),
-				}),
-			);
-		}
+		for (const [i, file] of files.entries()) out.push(await handOver(file, account, (bytes) => sent?.(i, bytes)));
 		return out;
 	}
 	const form = new FormData();

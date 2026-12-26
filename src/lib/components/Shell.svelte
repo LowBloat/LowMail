@@ -74,11 +74,13 @@
 		let unlisten: (() => void) | undefined;
 		const open = (url: string) => /^mailto:/i.test(url) && void compose.mailto(url);
 		void (async () => {
+			// Listening first: the backend sends addresses as events from the
+			// moment it was asked for the ones that came before.
+			unlisten = await listen<string>("open-url", open);
 			if (!startupHandled) {
 				startupHandled = true;
 				for (const url of await desktop.invoke<string[]>("startup_urls").catch(() => [] as string[])) open(url);
 			}
-			unlisten = await listen<string>("open-url", open);
 		})();
 		return () => unlisten?.();
 	});

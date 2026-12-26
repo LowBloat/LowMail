@@ -100,6 +100,7 @@ type App struct {
 	secrets secretStore
 	updates updates
 	signIns signIns
+	pieces  transfers
 
 	// What reaches beyond this process. Tests replace them.
 	signIn          func(ctx context.Context, o service.Options) (client, error)

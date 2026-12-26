@@ -28,8 +28,8 @@ func TestWithMailServer(t *testing.T) {
 	a := newTestApp(t)
 	engine := newApp("1.2.3", a.folders)
 	a.App.signIn, a.App.testAccount = engine.signIn, engine.testAccount
-	account := fmt.Sprintf(`{"email":%q,"name":"Alice","imap":{"host":"127.0.0.1","port":%d,"security":"none"},`+
-		`"smtp":{"host":"127.0.0.1","port":%d,"security":"none"},"sieve":{"host":"127.0.0.1","port":%d,"security":"none"}}`,
+	account := fmt.Sprintf(`{"email":%[1]q,"username":%[1]q,"name":"Alice","imap":{"host":"127.0.0.1","port":%[2]d,"security":"none"},`+
+		`"smtp":{"host":"127.0.0.1","port":%[3]d,"security":"none"},"sieve":{"host":"127.0.0.1","port":%[4]d,"security":"none"}}`,
 		alice, server.IMAPAddr().Port(), server.SMTPAddr().Port(), server.SieveAddr().Port())
 
 	if _, err := a.App.signIn(t.Context(), service.Options{Store: a.store}); isStub(err) {

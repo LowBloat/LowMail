@@ -140,6 +140,18 @@ func TestUploads(t *testing.T) {
 		t.Errorf("upload %s", got)
 	}
 
+	// The same file in two pieces.
+	piece := func(text, more string) string {
+		data := base64.StdEncoding.EncodeToString([]byte(text))
+		return a.mustCall("upload", `{"accountId":"`+id+`","filename":"b.txt","contentType":"text/plain","transfer":"t1","data":"`+data+`"`+more+`}`)
+	}
+	if got := piece("um ", `,"more":true`); got != "null" {
+		t.Errorf("first piece %s", got)
+	}
+	if got := piece("dois", ""); got != `{"id":"u","filename":"b.txt","contentType":"text/plain","size":7}` {
+		t.Errorf("last piece %s", got)
+	}
+
 	if got := a.mustCall("upload_pick", `{"accountId":"`+id+`"}`); got != "[]" {
 		t.Errorf("cancelled: %s", got)
 	}
@@ -149,7 +161,7 @@ func TestUploads(t *testing.T) {
 	}
 	a.native.picked = []string{picked}
 	a.mustCall("upload_pick", `{"accountId":"`+id+`"}`)
-	if !slices.Equal(c.uploads, []string{"a.txt text/plain olá", "foto.jpg  jpg"}) {
+	if !slices.Equal(c.uploads, []string{"a.txt text/plain olá", "b.txt text/plain um dois", "foto.jpg  jpg"}) {
 		t.Errorf("uploads %q", c.uploads)
 	}
 	if !exists(picked) {

@@ -211,6 +211,19 @@ test("a file is handed over in base64", async ({ page }) => {
 	await expect.poll(() => backend.called("upload")).toEqual([{ accountId: "a1", filename: "olá.txt", contentType: "text/plain", data: "b2khCg==" }]);
 });
 
+test("a large file is handed over in pieces", async ({ page }) => {
+	const size = 9 * 1024 * 1024;
+	backend.answers.upload = ({ more }) => (more ? null : { id: "u2", filename: "big.bin", contentType: "application/octet-stream", size });
+	await page.keyboard.press("c");
+	await expect(page.getByRole("textbox", { name: "Subject" })).toBeVisible();
+	await page.locator('input[type="file"][multiple]:not([accept])').setInputFiles({ name: "big.bin", mimeType: "application/octet-stream", buffer: Buffer.alloc(size, 7) });
+	await expect(page.getByRole("button", { name: "Remove big.bin" })).toBeVisible();
+	const calls = backend.called("upload") as { transfer: string; more: boolean; data: string }[];
+	expect(calls.map((c) => c.more)).toEqual([true, true, false]);
+	expect(new Set(calls.map((c) => c.transfer)).size).toBe(1);
+	expect(Buffer.concat(calls.map((c) => Buffer.from(c.data, "base64"))).equals(Buffer.alloc(size, 7))).toBe(true);
+});
+
 test("the webmail never loads the native bridge", async ({ page, browser }) => {
 	void page;
 	const context = await browser.newContext({ serviceWorkers: "block" });
