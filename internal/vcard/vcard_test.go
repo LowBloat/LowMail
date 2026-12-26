@@ -191,6 +191,7 @@ func TestCSV(t *testing.T) {
 	contact := func(name string, emails ...string) model.Contact { return model.Contact{Name: name, Emails: emails} }
 	acme := contact("Ana Souza", "ana@example.com")
 	acme.Organization = "ACME"
+	vietnamese := model.Contact{Name: "Nguyễn Văn An", Emails: []string{"an@x"}, Phones: []string{"1"}, Organization: "ACME", Notes: "khách"}
 	full := contact("Ana", "a@x", "b@x", "c@x")
 	full.Phones, full.Notes = []string{"1", "2"}, "say \"hi\",\nthen; go"
 	for _, c := range []struct {
@@ -209,6 +210,7 @@ func TestCSV(t *testing.T) {
 		},
 		{"semicolons, short and long rows", "Nome;Endereço de E-mail;x,y\rAna;a@x;;;\rZé\r;;z\r", []model.Contact{contact("Ana", "a@x"), contact("Zé")}},
 		{"no addresses", "name,email\nAna,none\n,none\n", []model.Contact{contact("Ana")}},
+		{"Vietnamese", "Họ và tên,Địa chỉ email,Số điện thoại,Công ty,Ghi chú\nNguyễn Văn An,an@x,1,ACME,khách\n", []model.Contact{vietnamese}},
 		{"other columns", "a,b\nc,d\n", nil},
 		{"only a header", "name,email", nil},
 		{"nothing", "\r\n,,\n", nil},

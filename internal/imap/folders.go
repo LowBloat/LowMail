@@ -243,23 +243,28 @@ func personalPrefix(raw []listData, delimiter string) string {
 	return prefix
 }
 
-// roleNames are well-known names for servers without SPECIAL-USE, in English
-// and Portuguese.
+// roleNames are well-known names for servers without SPECIAL-USE, in English,
+// Portuguese and Vietnamese.
 var roleNames = map[string]model.FolderRole{
 	"sent": model.RoleSent, "sent items": model.RoleSent, "sent messages": model.RoleSent, "sent mail": model.RoleSent,
 	"enviados": model.RoleSent, "itens enviados": model.RoleSent, "enviadas": model.RoleSent, "mensagens enviadas": model.RoleSent,
+	"đã gửi": model.RoleSent, "thư đã gửi": model.RoleSent, "mục đã gửi": model.RoleSent,
 
 	"drafts": model.RoleDrafts, "draft": model.RoleDrafts, "rascunhos": model.RoleDrafts, "rascunho": model.RoleDrafts,
+	"thư nháp": model.RoleDrafts, "bản nháp": model.RoleDrafts, "nháp": model.RoleDrafts,
 
 	"trash": model.RoleTrash, "deleted items": model.RoleTrash, "deleted messages": model.RoleTrash, "bin": model.RoleTrash,
 	"lixeira": model.RoleTrash, "itens excluídos": model.RoleTrash, "itens excluidos": model.RoleTrash,
 	"excluídos": model.RoleTrash, "excluidos": model.RoleTrash,
+	"thùng rác": model.RoleTrash, "mục đã xóa": model.RoleTrash, "mục đã xoá": model.RoleTrash,
+	"các mục đã xóa": model.RoleTrash, "thư đã xóa": model.RoleTrash, "thư đã xoá": model.RoleTrash,
 
 	"junk": model.RoleJunk, "spam": model.RoleJunk, "junk e-mail": model.RoleJunk, "junk email": model.RoleJunk,
 	"lixo eletrônico": model.RoleJunk, "lixo eletronico": model.RoleJunk, "bulk mail": model.RoleJunk,
+	"thư rác": model.RoleJunk, "email rác": model.RoleJunk,
 
 	"archive": model.RoleArchive, "archives": model.RoleArchive, "arquivo": model.RoleArchive, "arquivos": model.RoleArchive,
-	"arquivados": model.RoleArchive,
+	"arquivados": model.RoleArchive, "lưu trữ": model.RoleArchive, "thư lưu trữ": model.RoleArchive,
 
 	"snoozed": model.RoleSnoozed, "snooze": model.RoleSnoozed, "adiados": model.RoleSnoozed, "adiadas": model.RoleSnoozed,
 }

@@ -134,6 +134,15 @@ func TestQuotes(t *testing.T) {
 	if !strings.HasPrefix(d.Text, "\n\n---------- Mensagem encaminhada ----------\nDe: ") || !strings.HasSuffix(d.Text, "Cc: c@example.com\n\nHi\n") {
 		t.Errorf("forward %q", d.Text)
 	}
+	vietnamese := QuoteStyle{Locale: "vi", TZOffsetMinutes: 7 * 60, ReplyOnTop: true}
+	d = Prepare(model.ComposeReply, original, model.MessageRef{}, nil, vietnamese, false)
+	if !strings.HasPrefix(d.Text, "\n\nVào 03/03/2026 06:30, ") || !strings.Contains(d.Text, " đã viết:\n> Hi") {
+		t.Errorf("reply %q", d.Text)
+	}
+	d = Prepare(model.ComposeForward, original, model.MessageRef{}, nil, vietnamese, false)
+	if !strings.HasPrefix(d.Text, "\n\n---------- Thư được chuyển tiếp ----------\nTừ: ") || !strings.Contains(d.Text, "\nChủ đề: 1 < 2\n") {
+		t.Errorf("forward %q", d.Text)
+	}
 	if d := Prepare(model.ComposeForwardAttachment, original, model.MessageRef{}, nil, style, false); d.HTML != nil || d.Text != "" || d.Subject != "Fwd: 1 < 2" {
 		t.Errorf("as attachment: %+v", d)
 	}

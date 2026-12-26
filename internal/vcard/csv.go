@@ -8,21 +8,22 @@ import (
 )
 
 // The columns of the exports of Roundcube, Gmail and Outlook, in English and
-// Portuguese, in lower case.
+// Portuguese, and those of lists written in Vietnamese, in lower case.
 var (
-	nameColumns  = []string{"name", "display name", "nome", "nome de exibição", "full name"}
+	nameColumns  = []string{"name", "display name", "nome", "nome de exibição", "full name", "họ và tên", "họ tên", "tên hiển thị"}
 	firstColumns = []string{"first name", "given name", "nome próprio", "primeiro nome"}
 	lastColumns  = []string{"last name", "family name", "sobrenome"}
 	emailColumns = []string{
 		"e-mail", "email", "e-mail address", "email address", "e-mail 2 address", "e-mail 3 address", "email 2",
 		"email 3", "e-mail 1 - value", "e-mail 2 - value", "endereço de email", "endereço de e-mail",
+		"địa chỉ email", "địa chỉ e-mail",
 	}
 	phoneColumns = []string{
 		"phone", "telefone", "mobile phone", "business phone", "home phone", "phone 1 - value", "phone 2 - value",
-		"celular",
+		"celular", "điện thoại", "số điện thoại", "điện thoại di động", "di động",
 	}
-	organizationColumns = []string{"company", "organization", "organization 1 - name", "empresa", "organização"}
-	notesColumns        = []string{"notes", "notas", "observações"}
+	organizationColumns = []string{"company", "organization", "organization 1 - name", "empresa", "organização", "công ty", "tổ chức"}
+	notesColumns        = []string{"notes", "notas", "observações", "ghi chú"}
 )
 
 // ImportCSV reads the contacts of a CSV export by the names of its columns.

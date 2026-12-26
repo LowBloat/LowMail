@@ -3,6 +3,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { en } from "./en";
 import { pt } from "./pt";
+import { vi } from "./vi";
+
+const others = { en, vi };
 
 function read(dir: string, wanted: (path: string) => boolean): string {
 	return readdirSync(dir, { recursive: true, encoding: "utf8" })
@@ -28,19 +31,24 @@ function has(dict: Record<string, string>, key: string) {
 }
 
 describe("translations", () => {
-	test("every key used exists in Portuguese and English", () => {
-		const missingPt = [...used].filter((k) => !has(pt, k));
-		const missingEn = [...used].filter((k) => !has(en, k));
-		expect(missingPt).toEqual([]);
-		expect(missingEn).toEqual([]);
+	test("every key used exists in Portuguese", () => {
+		expect([...used].filter((k) => !has(pt, k))).toEqual([]);
 	});
 
-	test("both languages have the same keys and placeholders", () => {
-		expect(Object.keys(en).sort()).toEqual(Object.keys(pt).sort());
-		for (const key of Object.keys(pt)) {
+	for (const [lang, dict] of Object.entries(others)) {
+		test(`${lang} has the keys and placeholders of Portuguese`, () => {
+			expect(Object.keys(dict).sort()).toEqual(Object.keys(pt).sort());
 			const vars = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
-			expect(vars(en[key] ?? "")).toEqual(vars(pt[key]));
-		}
+			for (const key of Object.keys(pt)) {
+				expect([key, vars(dict[key] ?? "")]).toEqual([key, vars(pt[key])]);
+				expect([key, (dict[key] ?? "").trim() !== ""]).toEqual([key, true]);
+			}
+		});
+	}
+
+	test("Vietnamese is written in composed letters", () => {
+		// Decomposed ones look the same but are not found by a search.
+		expect(Object.entries(vi).filter(([, text]) => text !== text.normalize("NFC"))).toEqual([]);
 	});
 });
 
@@ -52,8 +60,7 @@ describe("error codes", () => {
 		// The web server also sends these back to the sign-in page, and the
 		// installer the last one.
 		for (const code of [...codes, "oauthDomain", "network", "tooMany", "updateRestart"]) {
-			expect(has(pt, `error.code.${code}`)).toBe(true);
-			expect(has(en, `error.code.${code}`)).toBe(true);
+			for (const dict of [pt, ...Object.values(others)]) expect(has(dict, `error.code.${code}`)).toBe(true);
 		}
 	});
 });

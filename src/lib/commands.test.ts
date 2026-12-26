@@ -24,6 +24,7 @@ function ids(sections: { commands: Command[] }[]) {
 describe("fuzzyScore", () => {
 	test("ignores case and accents", () => {
 		expect(normalize("Ação Já")).toBe("acao ja");
+		expect(normalize("Đã gửi")).toBe("da gui");
 		expect(fuzzyScore("acao", "Ação")).not.toBeNull();
 		expect(fuzzyScore("CAIXA", "Caixa de entrada")).not.toBeNull();
 	});

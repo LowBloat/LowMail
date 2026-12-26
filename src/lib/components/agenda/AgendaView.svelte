@@ -28,7 +28,7 @@
 
 	const enabled = $derived(dav.enabled);
 	const known = $derived(dav.status !== null);
-	const grid = $derived(monthGrid(cursor));
+	const grid = $derived(monthGrid(cursor, i18n.weekStart));
 	const weeks = $derived(Array.from({ length: grid.length / 7 }, (_, i) => grid.slice(i * 7, i * 7 + 7)));
 	const from = $derived(mode === "month" ? grid[0] : cursor);
 	const count = $derived(mode === "month" ? grid.length : LIST_DAYS);

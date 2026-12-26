@@ -6,7 +6,7 @@
 	import { SETTINGS_ICONS, settingsSectionLabel, settingsSections } from "../../navigation";
 	import { updates } from "../../state/updates.svelte";
 	import { UNDO_SEND_CHOICES } from "../../state/outbox.svelte";
-	import { errorText, t } from "../../i18n/index.svelte";
+	import { errorText, languages, t } from "../../i18n/index.svelte";
 	import { requestNotificationPermission } from "../../notify";
 	import { push } from "../../state/push.svelte";
 	import type { DesktopSettings, Settings as S } from "../../types";
@@ -101,7 +101,7 @@
 				<h2>{t("settings.general")}</h2>
 				<FormSection title={t("settings.appearance")} layout="list">
 					<SettingItem label={t("settings.language")}>
-						<Select aria-label={t("settings.language")} size="sm" value={s.language} options={opts([["auto", t("settings.language.auto")], ["pt-BR", "Português (Brasil)"], ["en", "English"]])} onchange={(v) => set("language", v as S["language"])} />
+						<Select aria-label={t("settings.language")} size="sm" value={s.language} options={opts([["auto", t("settings.language.auto")], ...Object.entries(languages).map(([id, l]): [string, string] => [id, l.name])])} onchange={(v) => set("language", v as S["language"])} />
 					</SettingItem>
 					<SettingItem label={t("settings.theme")}>
 						<SegmentedControl aria-label={t("settings.theme")} size="sm" value={s.theme} items={opts([["system", t("settings.theme.system")], ["light", t("settings.theme.light")], ["dark", t("settings.theme.dark")]])} onchange={(v) => set("theme", v as S["theme"])} />

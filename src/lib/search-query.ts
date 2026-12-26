@@ -343,13 +343,14 @@ export interface FolderLike {
 	label: string;
 }
 
+/** Without accents, as `fold` leaves them. */
 const ROLE_WORDS: Record<string, string[]> = {
-	inbox: ["inbox", "entrada", "caixa de entrada"],
-	sent: ["sent", "enviados", "enviadas"],
-	drafts: ["drafts", "draft", "rascunhos"],
-	trash: ["trash", "lixeira", "deleted"],
-	junk: ["junk", "spam", "lixo eletronico"],
-	archive: ["archive", "arquivo", "arquivados"],
+	inbox: ["inbox", "entrada", "caixa de entrada", "hop thu den"],
+	sent: ["sent", "enviados", "enviadas", "da gui", "thu da gui"],
+	drafts: ["drafts", "draft", "rascunhos", "thu nhap"],
+	trash: ["trash", "lixeira", "deleted", "thung rac"],
+	junk: ["junk", "spam", "lixo eletronico", "thu rac"],
+	archive: ["archive", "arquivo", "arquivados", "luu tru"],
 };
 
 const fold = (s: string) =>
@@ -357,6 +358,7 @@ const fold = (s: string) =>
 		.normalize("NFD")
 		.replace(/[̀-ͯ]/g, "")
 		.toLowerCase()
+		.replaceAll("đ", "d")
 		.trim();
 
 /** The path of the folder `in:<value>` names, if any. */

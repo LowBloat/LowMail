@@ -118,9 +118,9 @@ export function isAvailable(c: Command, shell: Shell): boolean {
 
 // ---- fuzzy matching -------------------------------------------------------
 
-/** Lower case without accents, so "acao" finds "Ação". */
+/** Lower case without accents, so "acao" finds "Ação". The Vietnamese đ is a letter of its own, not an accented d. */
 export function normalize(text: string): string {
-	return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+	return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replaceAll("đ", "d");
 }
 
 const BOUNDARY = /[\s/\\._\-:›>()[\]]/;

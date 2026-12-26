@@ -80,6 +80,9 @@ func TestQuotesAreDroppedInConversations(t *testing.T) {
 	if !strings.Contains(r.System, "summarize the e-mail conversation (oldest message first) for the user. Write in Brazilian Portuguese.\nFormat:\n") {
 		t.Errorf("%s", r.System)
 	}
+	if r, _ = summarize([]MailText{mail("first")}, "vi"); !strings.Contains(r.System, "Write in Vietnamese.") {
+		t.Errorf("%s", r.System)
+	}
 	// On its own, a message keeps them.
 	if r, _ = summarize([]MailText{mail("> first")}, "de"); !strings.Contains(r.User, "> first") || !strings.Contains(r.System, "in the language of the mail.") {
 		t.Errorf("%+v", r)

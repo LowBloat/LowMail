@@ -162,8 +162,11 @@ func (a *App) startWithSystem(on bool) error {
 
 // trayLabels are those of the tray's menu, in the language of the interface.
 func trayLabels(language string) (open, quit string) {
-	if strings.HasPrefix(strings.ToLower(language), "pt") {
+	switch language = strings.ToLower(language); {
+	case strings.HasPrefix(language, "pt"):
 		return "Abrir o LowMail", "Sair do LowMail"
+	case strings.HasPrefix(language, "vi"):
+		return "Mở LowMail", "Thoát LowMail"
 	}
 	return "Open LowMail", "Quit LowMail"
 }
