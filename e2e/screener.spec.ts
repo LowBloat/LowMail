@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { alice, bob, findMessage, goTo, openFolder, signIn, unique } from "./helpers";
+import { alice, bob, findMessage, folder, goTo, messageList, openFolder, signIn, unique } from "./helpers";
 import { deliver, plainMail } from "./smtp";
 
 async function readingSettings(page: Page) {
@@ -80,5 +80,54 @@ test("screens first-time senders, allows and blocks them", async ({ page }) => {
 			await screenerSwitch(page).click();
 			await expect(screenerSwitch(page)).not.toBeChecked();
 		}
+	}
+});
+
+test("every session counts the senders waiting", async ({ page, browser }) => {
+	const tag = Date.now().toString(36);
+	const other = await (await browser.newContext()).newPage();
+	await signIn(page, alice);
+	await signIn(other, alice);
+	await readingSettings(page);
+	await screenerSwitch(page).click();
+	await expect(page.getByText("New senders will be screened.")).toBeVisible();
+
+	try {
+		await goTo(page, "Mail");
+		await other.reload();
+		await expect(messageList(other, "Inbox")).toBeVisible();
+		// The first answer about the folder comes last: it is old by then.
+		let asked = 0;
+		await page.route("**/api/rpc/folders.counts", async (route) => {
+			const first = !!route.request().postData()?.includes('"Screener"') && ++asked === 1;
+			const response = await route.fetch();
+			if (first) await new Promise((resolve) => setTimeout(resolve, 2000));
+			await route.fulfill({ response });
+		});
+		for (const name of ["um", "dois", "tres"]) {
+			const from = `${name}.${tag}@example.org`;
+			await deliver(bob, from, alice.email, plainMail(`${name} <${from}>`, alice.email, unique("Oi"), "Oi!"));
+		}
+		// Either session may move a message; both show all of them, and still do after the late answer.
+		const three = "3 messages from new senders";
+		await expect(page.getByTestId("screener-banner")).toContainText(three);
+		await expect(other.getByTestId("screener-banner")).toContainText(three);
+		expect(asked).toBeGreaterThan(1);
+		await page.waitForTimeout(2500);
+		await expect(page.getByTestId("screener-banner")).toContainText(three);
+	} finally {
+		await page.unrouteAll({ behavior: "ignoreErrors" });
+		await folder(page, "Screener").click();
+		const blocks = page.getByTestId("screener").getByRole("button", { name: "Block" });
+		while (await blocks.count()) {
+			const left = await blocks.count();
+			await blocks.first().click();
+			await expect(blocks).toHaveCount(left - 1);
+		}
+		await readingSettings(page);
+		for (const name of ["um", "dois", "tres"]) await page.getByRole("button", { name: `Unblock ${name}.${tag}@example.org` }).click();
+		await screenerSwitch(page).click();
+		await expect(screenerSwitch(page)).not.toBeChecked();
+		await other.context().close();
 	}
 });

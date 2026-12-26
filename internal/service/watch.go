@@ -135,6 +135,7 @@ func (w *watcher) follow(ctx context.Context, conn *imap.Conn) error {
 		}
 		// Told in the answer to another command: IDLE would not say it again.
 		changed := conn.News() != news
+		looked := look || changed
 		switch {
 		case look || changed:
 			err = conn.Noop(ctx)
@@ -180,6 +181,19 @@ func (w *watcher) follow(ctx context.Context, conn *imap.Conn) error {
 		} else if changed {
 			w.c.emit(model.EventFolderChanged{Folder: inbox})
 		}
+		if looked || look || changed {
+			w.screenedElsewhere()
+		}
+	}
+}
+
+// screenedElsewhere has the interface count the messages in the Screener
+// folder again, after a change in the inbox. Every client of an account
+// screens its mail (another browser session, the desktop app), and only the
+// one that moves a message knows: to the others it just left the inbox.
+func (w *watcher) screenedElsewhere() {
+	if s := w.c.screenerState(); s.Enabled && model.Str(s.Folder) != "" {
+		w.c.emit(model.EventFolderChanged{Folder: *s.Folder})
 	}
 }
 

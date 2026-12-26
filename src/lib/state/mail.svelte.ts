@@ -116,6 +116,9 @@ class MailState {
 	private markTimer: ReturnType<typeof setTimeout> | undefined;
 	private stopEvents: (() => void) | null = null;
 	private refreshTimer: ReturnType<typeof setTimeout> | undefined;
+	/** The questions for counters so far, and the one whose answer each folder shows. */
+	private countsAsked = 0;
+	private countsShown = new Map<string, number>();
 	/** A list that is not a folder ("scheduled": messages waiting to be sent;
 	 * "followup": follow-up reminders; "unified"/"flagged": the lists of
 	 * every account). */
@@ -287,8 +290,13 @@ class MailState {
 	async refreshCounts(paths?: string[]) {
 		const list = paths ?? this.folders.filter((f) => f.selectable).map((f) => f.path);
 		if (!list.length) return;
+		const asked = ++this.countsAsked;
 		try {
-			this.applyCounts(await call<FolderCount[]>("folders.counts", { paths: list }));
+			const counts = await call<FolderCount[]>("folders.counts", { paths: list });
+			// Answers may come in another order than the questions: an older one does not undo a newer one.
+			const news = counts.filter((c) => asked > (this.countsShown.get(c.path) ?? 0));
+			for (const c of news) this.countsShown.set(c.path, asked);
+			this.applyCounts(news);
 		} catch {
 			// Counters refresh again on the next change.
 		}
