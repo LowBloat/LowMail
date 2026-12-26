@@ -198,23 +198,30 @@ func (s *Store) TakeScheduled(owner, id string) (*ScheduledRecord, [][]byte, err
 }
 
 // Reschedule changes when a waiting or failed message goes out (a failed one
-// waits again).
-func (s *Store) Reschedule(owner, id string, sendAt int64) error {
-	return s.tx(func(c *sqlite.Conn) error {
+// waits again). It returns the message as it waits now: read afterwards, it
+// could be gone, since one that is due goes out at once.
+func (s *Store) Reschedule(owner, id string, sendAt int64) (record *ScheduledRecord, err error) {
+	err = s.tx(func(c *sqlite.Conn) error {
 		changed, err := c.Exec(`UPDATE scheduled SET send_at = ?3, state = 'waiting', retry_at = 0, attempts = 0, error = NULL
 			WHERE owner = ?1 AND id = ?2 AND state != 'sending'`, owner, id, sendAt)
-		if err != nil || changed > 0 {
-			return err
-		}
-		_, exists, err := c.First(sqlite.Text, "SELECT state FROM scheduled WHERE owner = ?1 AND id = ?2", owner, id)
 		if err != nil {
 			return err
 		}
-		if exists {
+		if record, err = scheduled(c, owner, id); err != nil {
+			return err
+		}
+		if record == nil {
+			return apperr.NewNotFound("The message was already sent.")
+		}
+		if changed == 0 {
 			return apperr.NewInvalid("The message is being sent.")
 		}
-		return apperr.NewNotFound("The message was already sent.")
+		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return record, nil
 }
 
 // RecoverScheduled turns sends claimed by a client that stopped half-way (a

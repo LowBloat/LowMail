@@ -305,7 +305,8 @@ func TestScheduled(t *testing.T) {
 	equal(t, "claimed once", must(s.ClaimScheduled("me", "a", 1500)), nil)
 	_, _, err = s.TakeScheduled("me", "a")
 	wantError(t, err, apperr.Invalid, "The message is being sent.")
-	wantError(t, s.Reschedule("me", "a", 9000), apperr.Invalid, "The message is being sent.")
+	_, err = s.Reschedule("me", "a", 9000)
+	wantError(t, err, apperr.Invalid, "The message is being sent.")
 
 	// A failure that may pass, then one that does not.
 	cause := apperr.New(apperr.Network, "No connection.").WithDetail("refused")
@@ -320,11 +321,12 @@ func TestScheduled(t *testing.T) {
 	if a = must(s.Scheduled("me"))[0]; a.State != ScheduledFailed || a.Attempts != 2 || a.Error == nil || a.Error.Kind != apperr.Internal {
 		t.Errorf("%+v", a)
 	}
-	check(t, s.Reschedule("me", "a", 7000))
+	moved := must(s.Reschedule("me", "a", 7000))
 	i := slices.IndexFunc(must(s.Scheduled("me")), func(r ScheduledRecord) bool { return r.ID == "a" })
 	if a = must(s.Scheduled("me"))[i]; a.State != ScheduledWaiting || a.SendAt != 7000 || a.RetryAt != 0 || a.Attempts != 0 || a.Error != nil {
 		t.Errorf("waits again: %+v", a)
 	}
+	equal(t, "returned as it waits", *moved, a)
 
 	// A client that stopped half-way.
 	must(s.ClaimScheduled("me", "a", 7000))
@@ -338,7 +340,8 @@ func TestScheduled(t *testing.T) {
 	}
 	_, _, err = s.TakeScheduled("me", "a")
 	wantError(t, err, apperr.NotFound, "The message was already sent.")
-	wantError(t, s.Reschedule("me", "a", 1), apperr.NotFound, "The message was already sent.")
+	_, err = s.Reschedule("me", "a", 1)
+	wantError(t, err, apperr.NotFound, "The message was already sent.")
 	equal(t, "files gone", len(must(s.ScheduledFiles("me", "a"))), 0)
 	check(t, s.DeleteScheduled("me", "b"))
 	equal(t, "all gone", len(must(s.Scheduled("me"))), 0)

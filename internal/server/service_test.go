@@ -116,7 +116,7 @@ func TestScheduledMessageWaitsForASession(t *testing.T) {
 	// Signing out does not send it (unlike a held message): it waits.
 	b.post("/api/logout", nil).want(t, 200, "{}")
 	// Its time passes while the user is away: still nothing.
-	if err := e.store.Reschedule(alice, id, time.Now().Add(-time.Second).UnixMilli()); err != nil {
+	if _, err := e.store.Reschedule(alice, id, time.Now().Add(-time.Second).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(300 * time.Millisecond)

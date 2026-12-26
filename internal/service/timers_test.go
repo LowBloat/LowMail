@@ -520,7 +520,7 @@ func TestScheduledSurvivesARestart(t *testing.T) {
 	}
 
 	// Its time passes with nobody signed in.
-	if err := db.Reschedule(alice, item.ID, fromNow(-time.Minute)); err != nil {
+	if _, err := db.Reschedule(alice, item.ID, fromNow(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	c = again()
