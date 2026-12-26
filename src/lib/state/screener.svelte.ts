@@ -1,5 +1,5 @@
 /**
- * The screener (screener.rs): new senders wait in their own folder until
+ * The screener (internal/service): new senders wait in their own folder until
  * the user allows them (their mail goes to the inbox) or blocks them (to
  * spam). The engine screens; this keeps the settings, the senders waiting
  * and the undo of a decision.

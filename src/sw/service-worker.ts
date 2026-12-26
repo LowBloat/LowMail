@@ -62,7 +62,7 @@ interface SwScope {
 	addEventListener(type: "pushsubscriptionchange", listener: (e: SwSubscriptionChangeEvent) => void): void;
 }
 
-/** What the server pushes (crates/lowmail-server/src/push/mod.rs). */
+/** What the server pushes (internal/server). */
 interface PushPayload {
 	title?: string;
 	body?: string;

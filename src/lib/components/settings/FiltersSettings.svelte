@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from "svelte";
-	import { Alert, Button, Checkbox, EmptyState, FormSection, IconButton, Row, SegmentedControl, Select, Spinner, Stack, Switch, TextField } from "@codeatlasdev/ui";
+	import { Alert, Button, Checkbox, EmptyState, FormSection, IconButton, Flex, SegmentedControl, Select, Spinner, Stack, Switch, TextField } from "@codeatlasdev/ui";
 	import { ArrowDown, ArrowUp, Filter, Pencil, Plus, Trash2, X } from "@lucide/svelte";
 	import { filters } from "../../state/filters.svelte";
 	import { mail } from "../../state/mail.svelte";
@@ -138,23 +138,23 @@
 
 	{#if editing}
 		<FormSection title={editingIndex < 0 ? t("filters.new") : t("filters.edit")} layout="stack">
-			<Stack gap={12}>
+			<Stack gap="5">
 				<TextField label={t("filters.name")} bind:value={editing.name} placeholder={t("filters.namePlaceholder")} />
 				<div class="lm-rule-block">
-					<Row gap={10} align="center" wrap>
+					<Flex gap="2.5" align="center" wrap>
 						<strong>{t("filters.when")}</strong>
-						<SegmentedControl size="sm" value={editing.matchAll ? "all" : "any"} items={[{ value: "all", label: t("filters.matchAll") }, { value: "any", label: t("filters.matchAny") }]} onchange={(v) => editing && (editing.matchAll = v === "all")} />
-					</Row>
+						<SegmentedControl aria-label={t("filters.when")} size="sm" value={editing.matchAll ? "all" : "any"} items={[{ value: "all", label: t("filters.matchAll") }, { value: "any", label: t("filters.matchAny") }]} onchange={(v) => editing && (editing.matchAll = v === "all")} />
+					</Flex>
 					{#each editing.conditions as c, i (i)}
 						<div class="lm-rule-row">
 							<Select class="lm-rule-select" size="sm" value={c.field} options={fieldOptions} aria-label={t("filters.fieldLabel")} onchange={(v) => setField(c, v as FilterField)} />
 							{#if c.field === "header"}
-								<input class="lm-input" placeholder={t("filters.headerName")} aria-label={t("filters.headerName")} bind:value={c.header} />
+								<TextField class="lm-rule-value" size="sm" label={t("filters.headerName")} hideLabel placeholder={t("filters.headerName")} bind:value={c.header} />
 							{/if}
 							<Select class="lm-rule-select" size="sm" value={c.op} options={c.field === "size" ? sizeOps : textOps} aria-label={t("filters.opLabel")} onchange={(v) => (c.op = v as FilterOp)} />
-							<input class="lm-input lm-rule-row__value" placeholder={c.field === "size" ? t("filters.sizeKb") : t("filters.value")} aria-label={t("filters.value")} bind:value={c.value} type={c.field === "size" ? "number" : "text"} />
+							<TextField class="lm-rule-value" size="sm" label={t("filters.value")} hideLabel placeholder={c.field === "size" ? t("filters.sizeKb") : t("filters.value")} bind:value={c.value} type={c.field === "size" ? "number" : "text"} />
 							{#if editing.conditions.length > 1}
-								<IconButton variant="text" size="sm" aria-label={t("action.remove")} onclick={() => editing?.conditions.splice(i, 1)}><X size={14} /></IconButton>
+								<IconButton variant="ghost" size="sm" aria-label={t("action.remove")} onclick={() => editing?.conditions.splice(i, 1)}><X size={14} /></IconButton>
 							{/if}
 						</div>
 					{/each}
@@ -168,23 +168,23 @@
 							{#if a.type === "move" || a.type === "copy"}
 								<Select class="lm-rule-select lm-rule-select--wide" size="sm" value={a.folder} options={folderOptions} aria-label={t("filters.folder")} onchange={(v) => a.type === "move" || a.type === "copy" ? (a.folder = v) : null} />
 							{:else if a.type === "forward"}
-								<input class="lm-input lm-rule-row__value" type="email" placeholder={t("filters.forwardTo")} aria-label={t("filters.forwardTo")} bind:value={a.to} />
+								<TextField class="lm-rule-value" size="sm" type="email" label={t("filters.forwardTo")} hideLabel placeholder={t("filters.forwardTo")} bind:value={a.to} />
 								<Checkbox label={t("filters.keepCopy")} bind:checked={a.keep} />
 							{:else if a.type === "reject"}
-								<input class="lm-input lm-rule-row__value" placeholder={t("filters.rejectMessage")} aria-label={t("filters.rejectMessage")} bind:value={a.message} />
+								<TextField class="lm-rule-value" size="sm" label={t("filters.rejectMessage")} hideLabel placeholder={t("filters.rejectMessage")} bind:value={a.message} />
 							{/if}
 							{#if editing.actions.length > 1}
-								<IconButton variant="text" size="sm" aria-label={t("action.remove")} onclick={() => editing?.actions.splice(i, 1)}><X size={14} /></IconButton>
+								<IconButton variant="ghost" size="sm" aria-label={t("action.remove")} onclick={() => editing?.actions.splice(i, 1)}><X size={14} /></IconButton>
 							{/if}
 						</div>
 					{/each}
 					<button type="button" class="lm-add" onclick={() => editing?.actions.push({ type: "markRead" })}>+ {t("filters.addAction")}</button>
 				</div>
 				<Checkbox label={t("filters.stop")} bind:checked={editing.stop} />
-				<Row gap={8} justify="flex-end">
+				<Flex gap="2" justify="end">
 					<Button variant="ghost" onclick={() => (editing = null)}>{t("action.cancel")}</Button>
 					<Button variant="filled" loading={filters.saving} onclick={saveRule}>{t("action.save")}</Button>
-				</Row>
+				</Flex>
 			</Stack>
 		</FormSection>
 	{:else}
@@ -197,10 +197,10 @@
 							<span class="lm-rule__name">{rule.name}</span>
 							<span class="lm-hint lm-ellipsis">{describe(rule)}</span>
 						</div>
-						<IconButton variant="text" size="sm" aria-label={t("filters.up")} disabled={i === 0} onclick={() => moveRule(i, -1)}><ArrowUp size={14} /></IconButton>
-						<IconButton variant="text" size="sm" aria-label={t("filters.down")} disabled={i === rules.length - 1} onclick={() => moveRule(i, 1)}><ArrowDown size={14} /></IconButton>
-						<IconButton variant="text" size="sm" aria-label={t("action.edit")} onclick={() => edit(i)}><Pencil size={14} /></IconButton>
-						<IconButton variant="text" size="sm" aria-label={t("action.delete")} onclick={() => remove(i)}><Trash2 size={14} /></IconButton>
+						<IconButton variant="ghost" size="sm" aria-label={t("filters.up")} disabled={i === 0} onclick={() => moveRule(i, -1)}><ArrowUp size={14} /></IconButton>
+						<IconButton variant="ghost" size="sm" aria-label={t("filters.down")} disabled={i === rules.length - 1} onclick={() => moveRule(i, 1)}><ArrowDown size={14} /></IconButton>
+						<IconButton variant="ghost" size="sm" aria-label={t("action.edit")} onclick={() => edit(i)}><Pencil size={14} /></IconButton>
+						<IconButton variant="ghost" size="sm" aria-label={t("action.delete")} onclick={() => remove(i)}><Trash2 size={14} /></IconButton>
 					</li>
 				{/each}
 			</ul>
@@ -231,7 +231,7 @@
 		flex-direction: column;
 		gap: var(--ca-space-2-5);
 		padding: var(--ca-space-4);
-		border: 1px solid var(--ca-outline-subtle);
+		border: 1px solid var(--ca-edge-surface);
 		background: var(--ca-surface-sunken);
 	}
 	.lm-rule-row {
@@ -248,8 +248,9 @@
 		flex-basis: var(--lm-rule-select-wide-w);
 		width: var(--lm-rule-select-wide-w);
 	}
-	.lm-rule-row__value {
+	.lm-rule-row :global(.lm-rule-value) {
 		flex: 1;
+		width: auto;
 		min-width: var(--lm-rule-select-w);
 	}
 	.lm-add {
@@ -266,14 +267,14 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		border: 1px solid var(--ca-outline-subtle);
+		border: 1px solid var(--ca-edge-surface);
 	}
 	.lm-rule {
 		display: flex;
 		align-items: center;
 		gap: var(--ca-space-3-5);
 		padding: var(--ca-space-3-5) var(--ca-space-4);
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 	}
 	.lm-rule--off .lm-rule__text {
 		opacity: 0.6;

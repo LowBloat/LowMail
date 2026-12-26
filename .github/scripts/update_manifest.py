@@ -17,9 +17,11 @@ def build_manifest(version, repo, assets, notes):
             for key in keys:
                 platforms[key] = {"signature": signature.read_text().strip(), "url": f"{base}/{asset}"}
 
-    # Installed Windows copies update with the installer they came from.
+    # Every Windows install updates with the NSIS setup. Copies installed from
+    # the MSI (up to 0.3.0) find no "-msi" key and fall back to
+    # "windows-x86_64"; the setup then replaces the MSI install with a per-user
+    # one.
     signed(["windows-x86_64", "windows-x86_64-nsis"], f"LowMail-{version}-windows-x64-setup.exe")
-    signed(["windows-x86_64-msi"], f"LowMail-{version}-windows-x64.msi")
     signed(["darwin-aarch64", "darwin-x86_64"], f"LowMail-{version}-macos-universal.app.tar.gz")
     # One key per Linux format, never a generic one: a .deb install must get a
     # .deb, an .rpm install an .rpm, and the Arch package nothing (pacman owns it).

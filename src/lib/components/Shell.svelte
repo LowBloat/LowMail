@@ -7,7 +7,8 @@
 	import { onDestroy } from "svelte";
 	import { Avatar, DropdownMenu, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, Tooltip } from "@codeatlasdev/ui";
 	import { ArrowUpCircle, CalendarDays, Check, Command, LogOut, Mail, Plus, Settings, SquarePen, UserRound, WifiOff } from "@lucide/svelte";
-	import { isDesktop } from "../api";
+	import { desktop, isDesktop } from "../api";
+	import { listen } from "../host";
 	import { app, type View } from "../state/app.svelte";
 	import { compose } from "../state/compose.svelte";
 	import { dav } from "../state/dav.svelte";
@@ -73,13 +74,13 @@
 		let unlisten: (() => void) | undefined;
 		const open = (url: string) => /^mailto:/i.test(url) && void compose.mailto(url);
 		void (async () => {
-			const { invoke } = await import("@tauri-apps/api/core");
-			const { listen } = await import("@tauri-apps/api/event");
+			// Listening first: the backend sends addresses as events from the
+			// moment it was asked for the ones that came before.
+			unlisten = await listen<string>("open-url", open);
 			if (!startupHandled) {
 				startupHandled = true;
-				for (const url of await invoke<string[]>("startup_urls").catch(() => [] as string[])) open(url);
+				for (const url of await desktop.invoke<string[]>("startup_urls").catch(() => [] as string[])) open(url);
 			}
-			unlisten = await listen<string>("open-url", (e) => open(e.payload));
 		})();
 		return () => unlisten?.();
 	});
@@ -95,44 +96,55 @@
 			<img class="lm-rail__logo" src="./favicon.svg" alt={app.productName} width="28" height="28" />
 		{/if}
 		<Tooltip content={`${t("action.compose")} (C)`} side="right">
-			<button type="button" class="lm-rail__compose" aria-label={t("action.compose")} onclick={() => (compose.active ? compose.show() : compose.open("new"))}>
-				<SquarePen size={18} />
-			</button>
+			{#snippet triggerChild(props)}
+				<button {...props} type="button" class="lm-rail__compose" aria-label={t("action.compose")} onclick={() => (compose.active ? compose.show() : compose.open("new"))}>
+					<SquarePen size={18} />
+				</button>
+			{/snippet}
 		</Tooltip>
 		<Tooltip content={paletteLabel} side="right">
-			<button type="button" class="lm-rail__item" aria-label={t("palette.open")} aria-keyshortcuts={IS_MAC ? "Meta+K" : "Control+K"} onclick={() => palette.show()}>
-				<Command size={18} />
-			</button>
+			{#snippet triggerChild(props)}
+				<button {...props} type="button" class="lm-rail__item" aria-label={t("palette.open")} aria-keyshortcuts={IS_MAC ? "Meta+K" : "Control+K"} onclick={() => palette.show()}>
+					<Command size={18} />
+				</button>
+			{/snippet}
 		</Tooltip>
 		{#each items as item (item.view)}
 			<Tooltip content={item.label} side="right">
-				<button
-					type="button"
-					class="lm-rail__item"
-					class:lm-rail__item--active={app.view === item.view}
-					aria-label={item.label}
-					aria-current={app.view === item.view ? "page" : undefined}
-					onclick={() => go(item.view)}
-				>
-					<item.icon size={19} />
-					<!-- unified-followup: the unread mail of every account watched -->
-					{#if item.view === "mail" && mail.allUnread > 0}
-						<span class="lm-rail__badge">{mail.allUnread > 99 ? "99+" : mail.allUnread}</span>
-					{/if}
-				</button>
+				{#snippet triggerChild(props)}
+					<button
+						{...props}
+						type="button"
+						class="lm-rail__item"
+						class:lm-rail__item--active={app.view === item.view}
+						aria-label={item.label}
+						aria-current={app.view === item.view ? "page" : undefined}
+						onclick={() => go(item.view)}
+					>
+						<item.icon size={19} />
+						<!-- unified-followup: the unread mail of every account watched -->
+						{#if item.view === "mail" && mail.allUnread > 0}
+							<span class="lm-rail__badge">{mail.allUnread > 99 ? "99+" : mail.allUnread}</span>
+						{/if}
+					</button>
+				{/snippet}
 			</Tooltip>
 		{/each}
 		<div class="lm-spacer"></div>
 		{#if updates.offered}
 			<Tooltip content={updates.label} side="right">
-				<button type="button" class="lm-rail__item lm-rail__update" aria-label={updates.label} onclick={() => (updates.dialogOpen = true)}>
-					<ArrowUpCircle size={19} />
-				</button>
+				{#snippet triggerChild(props)}
+					<button {...props} type="button" class="lm-rail__item lm-rail__update" aria-label={updates.label} onclick={() => (updates.dialogOpen = true)}>
+						<ArrowUpCircle size={19} />
+					</button>
+				{/snippet}
 			</Tooltip>
 		{/if}
 		{#if !app.online}
 			<Tooltip content={t("status.offline")} side="right">
-				<span class="lm-rail__offline" role="status" aria-label={t("status.offline")}><WifiOff size={16} /></span>
+				{#snippet triggerChild(props)}
+					<span {...props} class="lm-rail__offline" role="status" aria-label={t("status.offline")}><WifiOff size={16} /></span>
+				{/snippet}
 			</Tooltip>
 		{/if}
 		<DropdownMenu side="right" align="end">
@@ -202,7 +214,7 @@
 		gap: var(--ca-space-1-5);
 		padding: var(--ca-space-3-5) 0;
 		background: var(--ca-surface-sunken);
-		border-right: 1px solid var(--ca-outline-subtle);
+		border-right: 1px solid var(--ca-edge-separator);
 	}
 	.lm-rail__logo {
 		margin-bottom: var(--ca-space-2);
@@ -270,7 +282,7 @@
 		display: inline-block;
 		width: var(--ca-space-4-5);
 	}
-	@media (max-width: 640px) {
+	@media (max-width: 599.98px) {
 		.lm-rail {
 			--lm-rail-w: 46px;
 		}

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { alice, findMessage, folder, messageBody, messageList, moreAction, openFolder, openMessage, railButton, row, signIn } from "./helpers";
+import { alice, bob, findMessage, folder, messageBody, messageList, moreAction, openFolder, openMessage, railButton, row, signIn, unique } from "./helpers";
+import { deliver, plainMail } from "./smtp";
 
 test.beforeEach(async ({ page }) => {
 	await signIn(page, alice);
@@ -115,4 +116,86 @@ test("moves a message to another folder", async ({ page }) => {
 	await page.getByRole("combobox", { name: "Search mail" }).fill(subject);
 	await page.getByRole("combobox", { name: "Search mail" }).press("Enter");
 	await expect(page.getByText("Nothing found")).toBeVisible();
+});
+
+test("a message as tall as its frame does not grow without an end", async ({ page }) => {
+	const subject = unique("Altura");
+	const html = "<html><head><style>html,body{height:100%}body{padding:20px}</style></head><body><p>Promo</p></body></html>";
+	await deliver(bob, bob.email, alice.email, plainMail(`Bob <${bob.email}>`, alice.email, subject, html).replace("text/plain", "text/html"));
+	await findMessage(page, "Inbox", subject);
+	await openMessage(page, "Inbox", subject);
+	await expect(messageBody(page, subject)).toContainText("Promo");
+	await page.waitForTimeout(500);
+	expect((await page.locator(`iframe[title="${subject}"]`).boundingBox())!.height).toBeLessThan(200);
+});
+
+test("ticking messages selects them and opens none", async ({ page }) => {
+	const rows = messageList(page, "Inbox").getByRole("option");
+	const box = (n: number) => rows.nth(n).getByRole("checkbox", { name: "Select" });
+	await box(1).click();
+	await box(2).click();
+	await expect(page.getByText("2 selected", { exact: true })).toBeVisible();
+	await expect(page.getByText("2 messages selected")).toBeVisible();
+	// With Shift, all from the last one ticked.
+	await box(5).click({ modifiers: ["Shift"] });
+	await expect(page.getByText("5 selected", { exact: true })).toBeVisible();
+	await box(1).click();
+	await expect(page.getByText("4 selected", { exact: true })).toBeVisible();
+	await expect(box(1)).not.toBeChecked();
+	await expect(page.getByText("4 messages selected")).toBeVisible();
+	await page.getByRole("button", { name: "Clear selection" }).click();
+});
+
+test("Enter presses the button with the focus, and opens the message after moving in the list", async ({ page }) => {
+	await messageList(page, "Inbox").getByRole("option").nth(1).click();
+	await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+	const create = page.getByRole("button", { name: "New folder" });
+	await create.focus();
+	await page.keyboard.press("Enter");
+	await expect(page.getByRole("dialog", { name: "New folder" })).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(create).toBeFocused();
+	await page.keyboard.press("j");
+	await page.keyboard.press("Enter");
+	await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("a folder's menu gives the focus back to the folder", async ({ page }) => {
+	const errors: Error[] = [];
+	page.on("pageerror", (e) => errors.push(e));
+	const target = folder(page, "Projetos");
+	await target.focus();
+	await target.click({ button: "right" });
+	await expect(page.getByRole("menuitem", { name: "Rename folder" })).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(page.getByRole("menu")).toHaveCount(0);
+	await expect(target).toBeFocused();
+	expect(errors).toEqual([]);
+});
+
+test("the search filters scroll in a window too low for them", async ({ page }) => {
+	// 1440x900 at 200 % zoom.
+	await page.setViewportSize({ width: 720, height: 450 });
+	await page.getByRole("button", { name: "Search filters" }).click();
+	const submit = page.getByRole("button", { name: "Search", exact: true });
+	await submit.scrollIntoViewIfNeeded();
+	await expect(submit).toBeInViewport({ ratio: 1 });
+});
+
+test.describe("on a phone", () => {
+	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+	test("a message that could not be opened leaves a way back to the list", async ({ page }) => {
+		await page.route("**/api/rpc/messages.get", (r) => r.abort());
+		await messageList(page, "Inbox").getByRole("option").nth(3).click();
+		await expect(page.getByText("The message could not be opened")).toBeVisible();
+		await page.getByRole("button", { name: "Back" }).click();
+		await expect(messageList(page, "Inbox")).toBeVisible();
+	});
+
+	test("a menu shows its last choices when the screen has room for them", async ({ page }) => {
+		await page.getByRole("button", { name: "Sort" }).click();
+		await expect(page.getByRole("menuitemradio", { name: "Unanswered", exact: true })).toBeInViewport({ ratio: 1 });
+	});
 });

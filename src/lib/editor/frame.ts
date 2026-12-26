@@ -5,13 +5,14 @@
  * nothing run or load except images. Its colours come from `frameTheme`.
  */
 import type { FrameTheme } from "../frame-theme";
+import { frameHead } from "../mail-frame";
 
 export const ROOT_ID = "lm-root";
 const THEME_ID = "lm-theme";
 
 /** The frame's document, before the editor is mounted in it. */
 export function frameShell(): string {
-	return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: cid: https: http:; style-src 'unsafe-inline'"><meta name="referrer" content="no-referrer"><style>${BASE}</style><style id="${THEME_ID}"></style></head><body><div id="${ROOT_ID}"></div></body></html>`;
+	return `${frameHead("img-src data: cid: https: http:; style-src 'unsafe-inline'")}<style>${BASE}</style><style id="${THEME_ID}"></style></head><body><div id="${ROOT_ID}"></div></body></html>`;
 }
 
 // Layout that does not depend on the theme (ProseMirror's own rules, which

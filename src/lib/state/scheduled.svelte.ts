@@ -1,5 +1,5 @@
 /**
- * Messages scheduled for a date and time (`scheduled.*` RPC, scheduled.rs).
+ * Messages scheduled for a date and time (`scheduled.*` RPC, internal/scheduled).
  * The engine keeps them, files included, and sends them on time: on the
  * desktop while the app runs (overdue ones at startup), on the web while
  * any session of the user is signed in (otherwise at the next sign-in).

@@ -24,6 +24,35 @@ function settingSaved(page: Page) {
 	return page.waitForResponse((r) => r.url().endsWith("/api/rpc/settings.set") && r.ok());
 }
 
+test("the choices of a setting carry its name", async ({ page }) => {
+	await settingsSection(page, "General");
+	await expect(page.getByRole("button", { name: /^Language/ })).toBeVisible();
+	for (const name of ["Theme", "Reading pane", "Density"]) await expect(page.getByRole("group", { name, exact: true })).toBeVisible();
+	await settingsSection(page, "Reading");
+	await expect(page.getByRole("button", { name: /^Remote images/ })).toBeVisible();
+});
+
+test("the keyboard's place shows on a switch that is on", async ({ page }) => {
+	await settingsSection(page, "Composing");
+	const on = page.getByRole("switch", { checked: true }).first();
+	await on.focus();
+	await page.keyboard.press("Shift+Tab");
+	await page.keyboard.press("Tab");
+	await expect(on).toBeFocused();
+	// The ring has the colour of the switch: it is seen only when it is around it.
+	const track = page.locator("[data-ca-ring]:has(:focus)");
+	await expect(track).toHaveCSS("outline-style", "solid");
+	await expect(track).toHaveCSS("outline-offset", "2px");
+});
+
+test("the actions of a folder are on its row", async ({ page }) => {
+	await settingsSection(page, "Folders");
+	const cells = page.getByRole("row", { name: /Projetos/ }).getByRole("cell");
+	await expect(cells).toHaveCount(4);
+	const ends = await cells.evaluateAll((all) => all.map((c) => Math.round(c.getBoundingClientRect().bottom)));
+	expect(new Set(ends).size).toBe(1);
+});
+
 test("a preference is saved on the server and survives a reload", async ({ page }) => {
 	await settingsSection(page, "General");
 	await expect(segment(page, "Compact")).toHaveAttribute("aria-checked", "true");

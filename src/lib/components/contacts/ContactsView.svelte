@@ -9,6 +9,7 @@
 	import { initials, listDate } from "../../format";
 	import { dav } from "../../state/dav.svelte";
 	import type { Contact } from "../../types";
+	import LinkedText from "../LinkedText.svelte";
 	import ContactPgpKeys from "./ContactPgpKeys.svelte";
 
 	let contacts = $state<Contact[]>([]);
@@ -146,19 +147,24 @@
 			<button type="button" class:active={group === "*collected"} onclick={() => (group = "*collected")}><UserRound size={15} /> {t("contacts.collected")} <span class="lm-hint">{collectedCount}</span></button>
 		</nav>
 		{#if dav.enabled}
-			<div class="lm-contacts__sync" class:lm-contacts__sync--error={!!dav.status?.error} data-testid="contacts-sync">
+			<div class="lm-contacts__sync" class:lm-contacts__sync--error={!!dav.status?.error} data-testid="contacts-sync" data-ca-audit-ignore="text-zoom: the title shows the whole line">
 				<span class="lm-ellipsis" title={dav.status?.error ? errorText(dav.status.error) : syncText}>{syncText}</span>
-				<IconButton variant="text" size="sm" aria-label={t("dav.syncNow")} loading={dav.syncing} onclick={() => dav.sync(true)}><RefreshCw size={14} /></IconButton>
+				<IconButton variant="ghost" size="sm" aria-label={t("dav.syncNow")} loading={dav.syncing} onclick={() => dav.sync(true)}><RefreshCw size={14} /></IconButton>
 			</div>
 		{/if}
 	</aside>
 
-	<section class="lm-pane lm-contacts__list" class:lm-contacts__list--full={phone} hidden={phone && !!editing}>
+	<section
+		class="lm-pane lm-contacts__list"
+		class:lm-contacts__list--full={phone}
+		hidden={phone && !!editing}
+		data-ca-audit-ignore="text-zoom: a row shows the start of the name and the address; the contact shows them whole"
+	>
 		<div class="lm-bar">
-			<input class="lm-input lm-contacts__search" type="search" placeholder={t("contacts.search")} aria-label={t("contacts.search")} bind:value={query} />
-			<Tooltip content={t("contacts.new")}><IconButton variant="filled" size="sm" aria-label={t("contacts.new")} onclick={create}><Plus size={16} /></IconButton></Tooltip>
-			<Tooltip content={t("contacts.import")}><IconButton variant="text" size="sm" aria-label={t("contacts.import")} onclick={() => importInput?.click()}><Upload size={16} /></IconButton></Tooltip>
-			<Tooltip content={t("contacts.export")}><IconButton variant="text" size="sm" aria-label={t("contacts.export")} onclick={exportAll}><Download size={16} /></IconButton></Tooltip>
+			<TextField type="search" label={t("contacts.search")} hideLabel placeholder={t("contacts.search")} bind:value={query} />
+			<Tooltip content={t("contacts.new")}>{#snippet triggerChild(props)}<IconButton {...props} variant="filled" size="sm" aria-label={t("contacts.new")} onclick={create}><Plus size={16} /></IconButton>{/snippet}</Tooltip>
+			<Tooltip content={t("contacts.import")}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("contacts.import")} onclick={() => importInput?.click()}><Upload size={16} /></IconButton>{/snippet}</Tooltip>
+			<Tooltip content={t("contacts.export")}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("contacts.export")} onclick={exportAll}><Download size={16} /></IconButton>{/snippet}</Tooltip>
 		</div>
 		<ul class="lm-scroll lm-contacts__items">
 			{#each shown as c (c.id)}
@@ -181,9 +187,9 @@
 
 	<section class="lm-pane lm-contacts__detail" hidden={phone && !editing}>
 		{#if editing}
-			<div class="lm-bar">
+			<div class="lm-bar" data-ca-audit-ignore="text-zoom: the form under it shows the whole name">
 				{#if phone}
-					<IconButton variant="text" size="sm" aria-label={t("action.back")} onclick={() => ((editing = null), (selectedId = null))}><ArrowLeft size={17} /></IconButton>
+					<IconButton variant="ghost" size="sm" aria-label={t("action.back")} onclick={() => ((editing = null), (selectedId = null))}><ArrowLeft size={17} /></IconButton>
 				{/if}
 				<span class="lm-bar__title">{editing.id ? editing.name || editing.emails[0] : t("contacts.new")}</span>
 				<span class="lm-spacer"></span>
@@ -191,17 +197,17 @@
 					<Button variant="ghost" size="sm" onclick={() => editing && write(editing)}>{#snippet leading()}<Mail size={15} />{/snippet}{t("contacts.write")}</Button>
 				{/if}
 				{#if editing.id}
-					<Tooltip content={t("action.delete")}><IconButton variant="text" size="sm" aria-label={t("action.delete")} onclick={() => editing && remove(editing)}><Trash2 size={16} /></IconButton></Tooltip>
+					<Tooltip content={t("action.delete")}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("action.delete")} onclick={() => editing && remove(editing)}><Trash2 size={16} /></IconButton>{/snippet}</Tooltip>
 				{/if}
 			</div>
 			<form class="lm-scroll lm-contacts__form" onsubmit={(e) => (e.preventDefault(), save())}>
-				<Stack gap={12}>
+				<Stack gap="5">
 					<TextField label={t("contacts.name")} bind:value={editing.name} />
 					{#each editing.emails as _, i (i)}
 						<div class="lm-contacts__multi">
 							<TextField label={t("contacts.email")} hideLabel={i > 0} type="email" bind:value={editing.emails[i]} />
 							{#if editing.emails.length > 1}
-								<IconButton variant="text" size="sm" aria-label={t("action.remove")} onclick={() => editing && editing.emails.splice(i, 1)}><X size={14} /></IconButton>
+								<IconButton variant="ghost" size="sm" aria-label={t("action.remove")} onclick={() => editing && editing.emails.splice(i, 1)}><X size={14} /></IconButton>
 							{/if}
 						</div>
 					{/each}
@@ -210,7 +216,7 @@
 					{#each editing.phones as _, i (i)}
 						<div class="lm-contacts__multi">
 							<TextField label={t("contacts.phone")} hideLabel={i > 0} type="tel" bind:value={editing.phones[i]} />
-							<IconButton variant="text" size="sm" aria-label={t("action.remove")} onclick={() => editing && editing.phones.splice(i, 1)}><X size={14} /></IconButton>
+							<IconButton variant="ghost" size="sm" aria-label={t("action.remove")} onclick={() => editing && editing.phones.splice(i, 1)}><X size={14} /></IconButton>
 						</div>
 					{/each}
 					<button type="button" class="lm-link-btn" onclick={() => editing?.phones.push("")}>+ {t("contacts.addPhone")}</button>
@@ -224,6 +230,7 @@
 						onchange={(v) => editing && (editing.groups = v.split(",").map((g) => g.trim()).filter(Boolean))}
 					/>
 					<TextArea label={t("contacts.notes")} bind:value={editing.notes} rows={4} />
+					<LinkedText only text={editing.notes} />
 					<div class="lm-contacts__actions">
 						<Button variant="ghost" onclick={() => ((editing = null), (selectedId = null))}>{t("action.cancel")}</Button>
 						<Button variant="filled" type="submit" loading={saving}>{t("action.save")}</Button>
@@ -255,6 +262,7 @@
 
 <style>
 	.lm-contacts {
+		container-type: inline-size;
 		flex: 1;
 		min-width: 0;
 		display: flex;
@@ -265,7 +273,7 @@
 		display: flex;
 		flex-direction: column;
 		background: var(--ca-surface-sunken);
-		border-right: 1px solid var(--ca-outline-subtle);
+		border-right: 1px solid var(--ca-edge-separator);
 	}
 	.lm-contacts__nav {
 		display: flex;
@@ -302,7 +310,7 @@
 		gap: var(--ca-space-1-5);
 		margin-top: auto;
 		padding: var(--ca-space-2) var(--ca-space-2) var(--ca-space-2) var(--ca-space-4);
-		border-top: 1px solid var(--ca-outline-subtle);
+		border-top: 1px solid var(--ca-edge-separator);
 		color: var(--ca-text-secondary);
 		font-size: var(--ca-font-size-caption);
 	}
@@ -318,10 +326,7 @@
 	.lm-contacts__list {
 		width: var(--lm-list-w);
 		flex-shrink: 0;
-		border-right: 1px solid var(--ca-outline-subtle);
-	}
-	.lm-contacts__search {
-		flex: 1;
+		border-right: 1px solid var(--ca-edge-separator);
 	}
 	.lm-contacts__items {
 		list-style: none;
@@ -335,7 +340,7 @@
 		gap: var(--ca-space-3-5);
 		padding: var(--ca-space-2-5) var(--ca-space-4);
 		border: 0;
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 		background: transparent;
 		color: var(--ca-text-primary);
 		font: inherit;
@@ -399,7 +404,7 @@
 	.lm-pane[hidden] {
 		display: none;
 	}
-	@media (max-width: 980px) {
+	@container (max-width: 920px) {
 		.lm-contacts__groups {
 			display: none;
 		}

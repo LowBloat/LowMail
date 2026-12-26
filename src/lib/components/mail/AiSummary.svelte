@@ -6,7 +6,7 @@
 </script>
 
 <script lang="ts">
-	import { Alert, IconButton, Spinner, Tooltip, toast } from "@codeatlasdev/ui";
+	import { Alert, IconButton, Spinner, Tooltip, copyToClipboard, toast } from "@codeatlasdev/ui";
 	import { Copy, Sparkles, Square, X } from "@lucide/svelte";
 	import { onDestroy, untrack } from "svelte";
 	import { blocks } from "../../ai";
@@ -42,7 +42,7 @@
 
 	function copy() {
 		if (!run?.text) return;
-		void navigator.clipboard.writeText(run.text.trim()).then(() => toast.success(t("ai.copied")));
+		void copyToClipboard(run.text.trim()).then((ok) => ok && toast.success(t("ai.copied")));
 	}
 
 	onDestroy(() => run?.cancel());
@@ -64,11 +64,11 @@
 			{#if run.running}<Spinner size={14} label={t("ai.working")} />{/if}
 			<span class="lm-spacer"></span>
 			{#if run.running}
-				<Tooltip content={t("ai.stop")}><IconButton variant="text" size="sm" aria-label={t("ai.stop")} onclick={() => run?.cancel()}><Square size={14} /></IconButton></Tooltip>
+				<Tooltip content={t("ai.stop")}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("ai.stop")} onclick={() => run?.cancel()}><Square size={14} /></IconButton>{/snippet}</Tooltip>
 			{:else if run.text}
-				<Tooltip content={t("ai.copy")}><IconButton variant="text" size="sm" aria-label={t("ai.copy")} onclick={copy}><Copy size={14} /></IconButton></Tooltip>
+				<Tooltip content={t("ai.copy")}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("ai.copy")} onclick={copy}><Copy size={14} /></IconButton>{/snippet}</Tooltip>
 			{/if}
-			<Tooltip content={t("ai.close")}><IconButton variant="text" size="sm" aria-label={t("ai.close")} onclick={close}><X size={14} /></IconButton></Tooltip>
+			<Tooltip content={t("ai.close")}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("ai.close")} onclick={close}><X size={14} /></IconButton>{/snippet}</Tooltip>
 		</header>
 		<!-- The model's text is untrusted: text nodes only, never HTML. -->
 		<div class="lm-ai-summary__body" data-testid="ai-summary">
@@ -97,7 +97,7 @@
 	.lm-ai-summary {
 		margin: 0 0 var(--ca-space-3);
 		padding: var(--ca-space-2-5) var(--ca-space-3-5);
-		border: 1px solid var(--ca-outline-subtle);
+		border: 1px solid var(--ca-edge-surface);
 		background: var(--ca-surface-sunken);
 	}
 	.lm-ai-summary header {

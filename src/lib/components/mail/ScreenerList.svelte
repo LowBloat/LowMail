@@ -18,15 +18,17 @@
 <div class="lm-pane lm-screener" data-testid="screener">
 	<div class="lm-bar">
 		{#if narrow}
-			<IconButton variant="text" size="sm" aria-label={t("folders.title")} onclick={onfolders}><Menu size={17} /></IconButton>
+			<IconButton variant="ghost" size="sm" aria-label={t("folders.title")} onclick={onfolders}><Menu size={17} /></IconButton>
 		{/if}
 		<span class="lm-bar__title">{t("screener.folder")}</span>
 		{#if people}<span class="lm-hint">{t("screener.people", { n: people })}</span>{/if}
 		<span class="lm-spacer"></span>
 		<Tooltip content={t("action.refresh")}>
-			<IconButton variant="text" size="sm" aria-label={t("action.refresh")} onclick={() => screener.loadGroups()}>
-				<RefreshCw size={15} class={screener.loading ? "lm-spin" : ""} />
-			</IconButton>
+			{#snippet triggerChild(props)}
+				<IconButton {...props} variant="ghost" size="sm" aria-label={t("action.refresh")} onclick={() => screener.loadGroups()}>
+					<RefreshCw size={15} class={screener.loading ? "lm-spin" : ""} />
+				</IconButton>
+			{/snippet}
 		</Tooltip>
 	</div>
 	<div class="lm-scroll lm-screener__scroll">
@@ -129,7 +131,7 @@
 		flex-direction: column;
 		gap: var(--ca-space-2);
 		padding: var(--ca-space-3-5) var(--ca-space-4);
-		border-top: 1px solid var(--ca-outline-subtle);
+		border-top: 1px solid var(--ca-edge-separator);
 	}
 	.lm-screener__who {
 		display: flex;

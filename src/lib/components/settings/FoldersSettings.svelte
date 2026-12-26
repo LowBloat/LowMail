@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Button, Switch, toast } from "@codeatlasdev/ui";
+	import { Button, DropdownMenu, DropdownMenuItem, Switch, toast } from "@codeatlasdev/ui";
 	import { Plus } from "@lucide/svelte";
 	import { call } from "../../api";
 	import { mail } from "../../state/mail.svelte";
@@ -43,7 +43,7 @@
 
 	function parents(f: Folder) {
 		const delim = f.delimiter ?? "/";
-		return mail.folders.filter((p) => p.path !== f.path && !p.path.startsWith(f.path + delim) && p.canHaveChildren && p.role !== "inbox");
+		return mail.folders.filter((p) => p.path !== f.path && !p.path.startsWith(f.path + delim) && p.canHaveChildren && p.role !== "inbox" && p.path !== f.parent);
 	}
 </script>
 
@@ -76,20 +76,22 @@
 						<Switch checked={f.subscribed} aria-label={t("folders.subscribed")} onchange={(v) => subscribe(f, v)} />
 					{/if}
 				</td>
-				<td class="lm-ftable__actions">
+				<td><div class="lm-ftable__actions">
 					{#if f.canHaveChildren}<button type="button" class="lm-link" onclick={() => create(f)}>{t("folders.newSubShort")}</button>{/if}
 					{#if !f.role}
 						<button type="button" class="lm-link" onclick={() => rename(f)}>{t("action.rename")}</button>
-						<select class="lm-input lm-ftable__move" aria-label={t("folders.moveInto")} value="" onchange={(e) => move(f, (e.currentTarget as HTMLSelectElement).value)}>
-							<option value="" disabled>{t("folders.moveInto")}</option>
-							{#if f.parent}<option value="">{t("folders.topLevel")}</option>{/if}
+						<DropdownMenu align="end">
+							{#snippet triggerChild(props)}
+								<button {...props} type="button" class="lm-link">{t("folders.moveInto")}</button>
+							{/snippet}
+							{#if f.parent}<DropdownMenuItem onclick={() => move(f, "")}>{t("folders.topLevel")}</DropdownMenuItem>{/if}
 							{#each parents(f) as p (p.path)}
-								{#if p.path !== f.parent}<option value={p.path}>{folderPathLabel(p, mail.folders)}</option>{/if}
+								<DropdownMenuItem onclick={() => move(f, p.path)}>{folderPathLabel(p, mail.folders)}</DropdownMenuItem>
 							{/each}
-						</select>
+						</DropdownMenu>
 						<button type="button" class="lm-link lm-link--danger" onclick={() => remove(f)}>{t("action.delete")}</button>
 					{/if}
-				</td>
+				</div></td>
 			</tr>
 		{/each}
 	</tbody>
@@ -109,11 +111,11 @@
 		font-weight: 600;
 		color: var(--ca-text-secondary);
 		padding: var(--ca-space-2) var(--ca-space-3-5);
-		border-bottom: 1px solid var(--ca-outline-default);
+		border-bottom: 1px solid var(--lm-edge-frame);
 	}
 	.lm-ftable td {
 		padding: var(--ca-space-2) var(--ca-space-3-5);
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 	}
 	.lm-ftable__num {
 		text-align: right;
@@ -124,10 +126,6 @@
 		align-items: center;
 		gap: var(--ca-space-4);
 		flex-wrap: wrap;
-	}
-	.lm-ftable__move {
-		height: var(--lm-control-sm);
-		max-width: var(--lm-folder-move-w);
 	}
 	.lm-strong {
 		font-weight: 600;
@@ -142,5 +140,28 @@
 	}
 	.lm-link--danger {
 		color: var(--lm-danger);
+	}
+	/* On a phone the actions go under their folder. */
+	@media (max-width: 599.98px) {
+		.lm-ftable,
+		.lm-ftable thead,
+		.lm-ftable tbody {
+			display: block;
+		}
+		.lm-ftable tr {
+			display: grid;
+			grid-template-columns: 1fr auto auto;
+			align-items: center;
+			border-bottom: 1px solid var(--ca-edge-separator);
+		}
+		.lm-ftable :is(th, td) {
+			border: 0;
+		}
+		.lm-ftable :is(th, td):nth-child(3) {
+			min-width: calc(2 * var(--lm-control));
+		}
+		.lm-ftable :is(th, td):last-child {
+			grid-column: 1 / -1;
+		}
 	}
 </style>

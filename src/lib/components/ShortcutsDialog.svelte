@@ -9,7 +9,7 @@
 
 {#snippet keys(list: ShortcutHelp[])}
 	<dl class="lm-keys">
-		{#each list as s (s.label)}
+		{#each list as s, n (n)}
 			<dt>
 				{#each s.keys as key, i (key)}{#if i > 0}<span class="lm-hint"> / </span>{/if}<kbd>{shortcutLabel(key)}</kbd>{/each}
 			</dt>

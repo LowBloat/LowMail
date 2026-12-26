@@ -1,15 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { UnlistenFn } from "@tauri-apps/api/event";
-
-// Outside the desktop app (the browser dev mock) there is no window to drive.
-function current() {
-	try {
-		return getCurrentWindow();
-	} catch {
-		return null;
-	}
-}
+import { appWindow, invoke, isDesktop, type Unlisten } from "../host";
 
 /** The page background as `#rrggbb`, whatever color syntax the theme uses. */
 function backgroundHex(): string {
@@ -28,23 +17,21 @@ function backgroundHex(): string {
 class WindowFrame {
 	maximized = $state(false);
 	focused = $state(true);
-	private unlisteners: UnlistenFn[] = [];
+	private unlisteners: Unlisten[] = [];
 
 	/** The window starts hidden so the webview's white background never shows;
 	 * this gives it the page background and shows it the first time. Theme
 	 * changes call it again. */
 	painted() {
 		const background = backgroundHex();
-		if (background && "__TAURI_INTERNALS__" in window) void invoke("window_painted", { background }).catch(() => {});
+		if (background && isDesktop) void invoke("window_painted", { background }).catch(() => {});
 	}
 
 	async start() {
-		const win = current();
-		if (!win) return;
 		try {
 			this.unlisteners.push(
-				await win.onResized(() => void this.refresh()),
-				await win.onFocusChanged(({ payload }) => (this.focused = payload)),
+				await appWindow.onResized(() => void this.refresh()),
+				await appWindow.onFocusChanged((focused) => (this.focused = focused)),
 			);
 		} catch {
 			// Without events the buttons still work; only the icons may lag.
@@ -58,15 +45,15 @@ class WindowFrame {
 
 	private async refresh() {
 		try {
-			this.maximized = (await current()?.isMaximized()) ?? false;
+			this.maximized = await appWindow.isMaximized();
 		} catch {
 			// Keep the last known state.
 		}
 	}
 
-	minimize = () => void current()?.minimize().catch(() => {});
-	toggleMaximize = () => void current()?.toggleMaximize().then(() => this.refresh(), () => {});
-	close = () => void current()?.close().catch(() => {});
+	minimize = () => void appWindow.minimize().catch(() => {});
+	toggleMaximize = () => void appWindow.toggleMaximize().then(() => this.refresh(), () => {});
+	close = () => void appWindow.close().catch(() => {});
 }
 
 export const windowFrame = new WindowFrame();

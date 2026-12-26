@@ -100,7 +100,7 @@
 		<aside class="lm-mail__side" style:width="{sideWidth}px">
 			<FolderPane />
 		</aside>
-		<div class="lm-resizer" role="separator" aria-orientation="vertical" aria-label={t("layout.resize")} onpointerdown={resizeSide}></div>
+		<div class="lm-resizer" role="separator" aria-orientation="vertical" aria-label={t("layout.resize")} data-ca-audit-ignore="sibling-overlap: a handle over the line between two panes" onpointerdown={resizeSide}></div>
 	{/if}
 
 	<section class="lm-mail__main" bind:this={listEl}>
@@ -115,7 +115,7 @@
 				<div class="lm-mail__list" style:width="{listWidth}px">
 					{@render list(true)}
 				</div>
-				<div class="lm-resizer" role="separator" aria-orientation="vertical" aria-label={t("layout.resize")} onpointerdown={resizeList}></div>
+				<div class="lm-resizer" role="separator" aria-orientation="vertical" aria-label={t("layout.resize")} data-ca-audit-ignore="sibling-overlap: a handle over the line between two panes" onpointerdown={resizeList}></div>
 				<div class="lm-mail__reader"><MessageView /></div>
 			</div>
 		{:else if layout === "rows"}
@@ -123,7 +123,7 @@
 				<div class="lm-mail__list" style:height="{listHeight}px">
 					{@render list(false)}
 				</div>
-				<div class="lm-resizer lm-resizer--rows" role="separator" aria-orientation="horizontal" aria-label={t("layout.resize")} onpointerdown={resizeListHeight}></div>
+				<div class="lm-resizer lm-resizer--rows" role="separator" aria-orientation="horizontal" aria-label={t("layout.resize")} data-ca-audit-ignore="sibling-overlap: a handle over the line between two panes" onpointerdown={resizeListHeight}></div>
 				<div class="lm-mail__reader"><MessageView /></div>
 			</div>
 		{:else if readerFull}
@@ -202,7 +202,7 @@
 		gap: var(--ca-space-2-5);
 		max-width: var(--lm-popover-w);
 		padding: var(--ca-space-3-5) var(--ca-space-4-5);
-		border: 1px solid var(--ca-outline-strong);
+		border: 1px solid var(--ca-edge-boundary);
 		background: var(--ca-surface-raised, var(--ca-surface-base));
 		color: var(--ca-text-primary);
 		font: inherit;

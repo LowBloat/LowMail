@@ -112,7 +112,7 @@
 	.lm-sched__rule {
 		margin: 0;
 		padding: var(--ca-space-2) var(--ca-space-4);
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 	}
 	.lm-sched__body {
 		flex: 1;
@@ -134,7 +134,7 @@
 		gap: var(--ca-space-1);
 		padding: var(--ca-space-2-5) var(--ca-space-4);
 		border: 0;
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 		background: transparent;
 		color: var(--ca-text-primary);
 		font: inherit;
@@ -168,7 +168,7 @@
 		flex: 2 1 var(--lm-list-w);
 		min-width: 0;
 		padding: var(--ca-space-5);
-		border-left: 1px solid var(--ca-outline-subtle);
+		border-left: 1px solid var(--ca-edge-separator);
 		overflow: auto;
 	}
 	.lm-sched__title {
@@ -189,7 +189,7 @@
 		overflow-wrap: anywhere;
 	}
 	.lm-sched__error {
-		color: var(--ca-text-danger);
+		color: var(--lm-danger);
 	}
 	.lm-sched__actions {
 		display: flex;

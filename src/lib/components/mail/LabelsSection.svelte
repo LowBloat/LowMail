@@ -113,7 +113,8 @@
 {/snippet}
 
 {#if menu}
-	<DropdownMenu open anchor={{ x: menu.x, y: menu.y }} onOpenChange={(o) => !o && (menu = null)}>
+	<!-- "?.": a menu that closes reads where it was, to give the focus back. -->
+	<DropdownMenu open anchor={{ x: menu?.x ?? 0, y: menu?.y ?? 0 }} onOpenChange={(o) => !o && (menu = null)}>
 		{@render items(menu.label)}
 	</DropdownMenu>
 {/if}
@@ -124,7 +125,7 @@
 		align-items: center;
 		margin: var(--ca-space-2) 0 0;
 		padding: var(--ca-space-2) var(--ca-space-2) 0 var(--ca-space-4);
-		border-top: 1px solid var(--ca-outline-subtle);
+		border-top: 1px solid var(--ca-edge-separator);
 	}
 	.lm-labels-head__title {
 		flex: 1;
@@ -182,7 +183,7 @@
 	}
 	.lm-labels-row--drop {
 		background: var(--lm-row-open);
-		outline: 1px dashed var(--ca-outline-strong);
+		outline: 1px dashed var(--ca-edge-boundary);
 		outline-offset: -2px;
 	}
 	.lm-labels-row__run {

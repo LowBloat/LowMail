@@ -1,5 +1,5 @@
 /**
- * unified-followup: the lists of every account on the desktop ("All
+ * The lists of every account on the desktop ("All
  * inboxes", "All flagged"). Rows carry their account in the key, so every
  * action goes to the message's own account; each account's list arrives
  * newest first and the lists are merged by date, page by page. Pure

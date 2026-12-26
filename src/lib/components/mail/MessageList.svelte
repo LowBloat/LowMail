@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Button, Checkbox, DropdownMenu, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, EmptyState, IconButton, Spinner, Tooltip, toast } from "@codeatlasdev/ui";
+	import { Button, Checkbox, DropdownMenu, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, EmptyState, IconButton, Spinner, Tooltip, formatNumber, toast } from "@codeatlasdev/ui";
 	import { Archive, ArrowDownUp, Flag, Forward, Inbox, Mail, MailOpen, Menu, OctagonAlert, Paperclip, Reply, SearchX, Trash2, X, FolderInput, CircleAlert, AlarmClock, AlarmClockCheck, Tag, ChevronDown, ChevronRight, MessagesSquare, WifiOff } from "@lucide/svelte";
 	import LabelChips from "./LabelChips.svelte";
 	import SnoozeHint from "./SnoozeHint.svelte";
@@ -9,8 +9,8 @@
 	import { compose } from "../../state/compose.svelte";
 	import { filterActive, keyOf, mail, parseKey, type RowKey } from "../../state/mail.svelte";
 	import { searches } from "../../state/searches.svelte";
-	import { saveMessage } from "../../api";
-	import { t } from "../../i18n/index.svelte";
+	import { saveMessage } from "../../message-files";
+	import { i18n, t } from "../../i18n/index.svelte";
 	import { displayName, folderLabel, listDate, size as fmtSize } from "../../format";
 	import { toPanel, withPanel } from "../../search-query";
 	import { peopleLabel, type ConversationRow } from "../../conversations";
@@ -24,7 +24,9 @@
 	let viewport = $state(400);
 	let menu = $state<{ key: RowKey; x: number; y: number } | null>(null);
 
-	const rowHeight = $derived(compact ? (app.settings.density === "comfortable" ? 68 : 58) : app.settings.density === "comfortable" ? 42 : 34);
+	/** The height of a row, read from an unseen one: it follows the density and the browser's text size. */
+	let measured = $state(0);
+	const rowHeight = $derived(measured || (compact ? 58 : 34));
 	const first = $derived(Math.max(0, Math.floor(scrollTop / rowHeight) - 6));
 	const last = $derived(Math.min(mail.keys.length, Math.ceil((scrollTop + viewport) / rowHeight) + 6));
 	const slice = $derived(mail.keys.slice(first, last));
@@ -97,6 +99,13 @@
 		mail.click(key, e);
 	}
 
+	let ranged = false;
+	/** The row must not take the click too: it would open the message and select it alone. */
+	function onTick(e: MouseEvent) {
+		e.stopPropagation();
+		ranged = e.shiftKey;
+	}
+
 	function onDragStart(e: DragEvent, key: RowKey) {
 		if (!e.dataTransfer) return;
 		const keys = mail.messagesOf(mail.selected.has(key) ? mail.keys.filter((k) => mail.selected.has(k)) : [key]);
@@ -135,24 +144,24 @@
 </script>
 
 <div class="lm-pane lm-list">
-	<div class="lm-bar">
+	<div class="lm-bar lm-list__bar">
 		{#if narrow}
-			<IconButton variant="text" size="sm" aria-label={t("folders.title")} onclick={onfolders}><Menu size={17} /></IconButton>
+			<IconButton variant="ghost" size="sm" aria-label={t("folders.title")} onclick={onfolders}><Menu size={17} /></IconButton>
 		{/if}
 		{#if selecting}
 			<Checkbox checked={allSelected} indeterminate={!allSelected} aria-label={t("list.selectAll")} onchange={(c) => (c ? mail.selectAll() : mail.selectNone())} />
 			<span class="lm-bar__title">{t("list.selected", { n: mail.selected.size })}</span>
 			<span class="lm-spacer"></span>
-			<Tooltip content={t("action.toggleRead")}><IconButton variant="text" size="sm" aria-label={t("action.toggleRead")} onclick={() => mail.toggleRead()}><MailOpen size={16} /></IconButton></Tooltip>
-			<Tooltip content={t("action.flag")}><IconButton variant="text" size="sm" aria-label={t("action.flag")} onclick={() => mail.toggleFlag()}><Flag size={16} /></IconButton></Tooltip>
-			<Tooltip content={t("action.move")}><IconButton variant="text" size="sm" aria-label={t("action.move")} onclick={() => window.dispatchEvent(new CustomEvent("lm:move"))}><FolderInput size={16} /></IconButton></Tooltip>
-			<Tooltip content={t("action.archive")}><IconButton variant="text" size="sm" aria-label={t("action.archive")} onclick={() => mail.archive()}><Archive size={16} /></IconButton></Tooltip>
-			<Tooltip content={t("action.junk")}><IconButton variant="text" size="sm" aria-label={t("action.junk")} onclick={() => mail.junk(folder?.role !== "junk")}><OctagonAlert size={16} /></IconButton></Tooltip>
-			<Tooltip content={t("action.delete")}><IconButton variant="text" size="sm" aria-label={t("action.delete")} onclick={() => mail.remove()}><Trash2 size={16} /></IconButton></Tooltip>
-			<IconButton variant="text" size="sm" aria-label={t("list.clearSelection")} onclick={() => mail.selectNone()}><X size={16} /></IconButton>
+			<Tooltip content={t("action.toggleRead")}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("action.toggleRead")} onclick={() => mail.toggleRead()}><MailOpen size={16} /></IconButton>{/snippet}</Tooltip>
+			<Tooltip content={t("action.flag")}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("action.flag")} onclick={() => mail.toggleFlag()}><Flag size={16} /></IconButton>{/snippet}</Tooltip>
+			<Tooltip content={t("action.move")}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("action.move")} onclick={() => window.dispatchEvent(new CustomEvent("lm:move"))}><FolderInput size={16} /></IconButton>{/snippet}</Tooltip>
+			<Tooltip content={t("action.archive")}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("action.archive")} onclick={() => mail.archive()}><Archive size={16} /></IconButton>{/snippet}</Tooltip>
+			<Tooltip content={t("action.junk")}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("action.junk")} onclick={() => mail.junk(folder?.role !== "junk")}><OctagonAlert size={16} /></IconButton>{/snippet}</Tooltip>
+			<Tooltip content={t("action.delete")}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("action.delete")} onclick={() => mail.remove()}><Trash2 size={16} /></IconButton>{/snippet}</Tooltip>
+			<IconButton variant="ghost" size="sm" aria-label={t("list.clearSelection")} onclick={() => mail.selectNone()}><X size={16} /></IconButton>
 		{:else}
 			<span class="lm-bar__title" title={title}>{title}</span>
-			{#if mail.total > 0}<span class="lm-hint lm-list__total">{mail.total.toLocaleString()}</span>{/if}
+			{#if mail.total > 0}<span class="lm-hint lm-list__total">{formatNumber(mail.total, i18n.dateLocale)}</span>{/if}
 			<span class="lm-spacer"></span>
 			<!-- unified-followup: the merged lists are one row per message, newest first. -->
 			{#if !mail.merged}
@@ -203,8 +212,10 @@
 		<div class="lm-list__offline" role="status"><WifiOff size={14} /><span>{t("cache.offlineBanner")}</span></div>
 	{/if}
 
+	<div class="lm-list__measure" class:lm-list__measure--compact={compact} bind:offsetHeight={measured} aria-hidden="true"></div>
 	<div
 		class="lm-list__scroll"
+		data-ca-audit-ignore="text-spacing, text-zoom, truncated-with-room, mixed-language: a row shows the start of the sender and the subject; the message shows them whole"
 		bind:this={scroller}
 		bind:clientHeight={viewport}
 		onscroll={() => (scrollTop = scroller?.scrollTop ?? 0)}
@@ -250,7 +261,7 @@
 						ondragstart={(e) => onDragStart(e, key)}
 					>
 						<span class="lm-row__check" class:lm-row__check--show={selecting}>
-							<Checkbox checked={mail.selected.has(key)} aria-label={t("list.select")} onchange={() => mail.toggle(key)} />
+							<Checkbox checked={mail.selected.has(key)} aria-label={t("list.select")} onclick={onTick} onchange={() => mail.toggle(key, ranged)} />
 						</span>
 						{#if m}
 							{#if compact}
@@ -329,7 +340,8 @@
 	{@const ref = parseKey(key)}
 	{@const many = mail.selected.size > 1}
 	{@const whole = mail.countOf(key) > 1 && !mail.expanded.has(key)}
-	<DropdownMenu open anchor={{ x: menu.x, y: menu.y }} onOpenChange={(o) => !o && (menu = null)}>
+	<!-- "?.": a menu that closes reads where it was, to give the focus back. -->
+	<DropdownMenu open anchor={{ x: menu?.x ?? 0, y: menu?.y ?? 0 }} onOpenChange={(o) => !o && (menu = null)}>
 		{#if !many}
 			<DropdownMenuItem onclick={() => mail.openRow(key)}>{t("action.open")}</DropdownMenuItem>
 			<DropdownMenuSeparator />
@@ -369,7 +381,7 @@
 	.lm-list {
 		flex: 1;
 		min-height: 0;
-		border-right: 1px solid var(--ca-outline-subtle);
+		border-right: 1px solid var(--ca-edge-separator);
 	}
 	.lm-list__total {
 		font-variant-numeric: tabular-nums;
@@ -396,38 +408,43 @@
 	.lm-list__note {
 		margin: 0;
 		padding: var(--ca-space-2) var(--ca-space-4);
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 	}
 	.lm-list__search {
 		padding: var(--ca-space-2-5);
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 	}
 	.lm-list__offline {
 		display: flex;
 		align-items: center;
 		gap: var(--ca-space-2);
 		padding: var(--ca-space-2) var(--ca-space-2-5);
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 		background: var(--ca-surface-sunken);
 		color: var(--ca-text-secondary);
 		font-size: var(--ca-font-size-caption);
 	}
-	:global(.lm-input) {
-		height: var(--lm-control);
-		padding: 0 var(--ca-space-2-5);
-		border: 1px solid var(--ca-outline-default);
-		background: var(--ca-surface-base);
-		color: var(--ca-text-primary);
-		font: inherit;
-		font-size: var(--ca-font-size-button);
-		min-width: 0;
+	/* Touch makes the buttons larger: those of a selection take a second line on a phone. */
+	@media (pointer: coarse) {
+		.lm-list__bar {
+			flex-wrap: wrap;
+		}
+	}
+	.lm-list__measure {
+		position: absolute;
+		width: 1px;
+		height: var(--lm-row-h-single);
+		visibility: hidden;
+	}
+	.lm-list__measure--compact {
+		height: var(--lm-row-h);
 	}
 	.lm-list__scroll {
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
 		position: relative;
-		outline: none;
+		outline-color: transparent;
 	}
 	.lm-list__loading {
 		display: grid;
@@ -445,7 +462,7 @@
 		align-items: center;
 		gap: var(--ca-space-2-5);
 		padding: 0 var(--ca-space-3-5) 0 var(--ca-space-1-5);
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 		cursor: default;
 		user-select: none;
 		color: var(--ca-text-secondary);
@@ -475,7 +492,7 @@
 		color: var(--ca-text-primary);
 	}
 	.lm-row--focus {
-		outline: 1px solid var(--ca-outline-strong);
+		outline: 1px solid var(--ca-edge-boundary);
 		outline-offset: -1px;
 	}
 	.lm-row__check {
@@ -486,6 +503,7 @@
 		opacity: 0;
 	}
 	.lm-row:hover .lm-row__check,
+	.lm-row__check:focus-within,
 	.lm-row__check--show,
 	.lm-row--selected .lm-row__check {
 		opacity: 1;
@@ -586,7 +604,7 @@
 		font-size: var(--ca-font-size-caption);
 		font-weight: 500;
 		padding: 0 var(--ca-space-1-5);
-		border: 1px solid var(--ca-outline-default);
+		border: 1px solid var(--lm-edge-frame);
 		color: var(--ca-text-secondary);
 		max-width: var(--lm-folder-tag-w);
 		overflow: hidden;
@@ -610,11 +628,12 @@
 		padding: 0;
 		border: 0;
 		background: transparent;
-		color: var(--ca-text-tertiary, var(--ca-text-secondary));
+		color: var(--ca-text-secondary);
 		cursor: pointer;
 		opacity: 0;
 	}
 	.lm-row:hover .lm-row__flag,
+	.lm-row__flag:focus-visible,
 	.lm-row__flag--on {
 		opacity: 1;
 	}

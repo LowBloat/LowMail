@@ -1,4 +1,4 @@
-/** Types shared with the Rust engine (crates/lowmail-core/src/model.rs). */
+/** Types shared with the engine (internal/model). */
 
 export type Security = "tls" | "startTls" | "none";
 
@@ -80,7 +80,7 @@ export interface MessageSummary {
 	inReplyTo: string | null;
 	references?: string[];
 	listUnsubscribe: boolean;
-	/** Snoozed by LowMail until `until`, or `back` from snooze (timers.rs). */
+	/** Snoozed by LowMail until `until`, or `back` from snooze (internal/service). */
 	snooze?: SnoozeMark;
 	/** Desktop, in the lists of every account: the account the message
 	 * belongs to (set by the interface, not the engine). */
@@ -116,7 +116,7 @@ export interface Filter {
 	query?: Query | null;
 }
 
-/** A search expression (model.rs `Query`). Dates are `YYYY-MM-DD`; `before`
+/** A search expression (`Query`). Dates are `YYYY-MM-DD`; `before`
  * is exclusive, `after` inclusive; sizes in bytes. */
 export type Query =
 	| { kind: "and"; terms: Query[] }
@@ -127,7 +127,7 @@ export type Query =
 	| { kind: "before" | "after" | "on"; date: string }
 	| { kind: "larger" | "smaller"; bytes: number };
 
-/** A named search shown under the folders (model.rs `SavedSearch`). */
+/** A named search shown under the folders (`SavedSearch`). */
 export interface SavedSearch {
 	id: string;
 	name: string;
@@ -178,7 +178,7 @@ export interface Message extends MessageSummary {
 	unsubscribeInfo: UnsubscribeInfo | null;
 	headers: [string, string][];
 	trust: Trust;
-	/** Calendar invitations found in the message (calendar.rs). */
+	/** Calendar invitations found in the message (internal/calendar). */
 	invites?: Invite[];
 	/** OpenPGP: encrypted and/or signed (pgp/). */
 	pgp?: PgpInfo;
@@ -293,7 +293,7 @@ export interface Draft {
 	requestReceipt: boolean;
 	draftRef: MessageRef | null;
 	messageId: string | null;
-	/** "Remind me if nobody replies" (followup.rs). */
+	/** "Remind me if nobody replies" (internal/followup). */
 	followUp?: FollowUpAsk | null;
 	/** Sign and/or encrypt with OpenPGP (pgp/). */
 	pgp?: DraftPgp;
@@ -358,7 +358,7 @@ export type MailEvent =
 	| { type: "davChanged"; contacts: boolean; calendar: boolean };
 
 /** unified-followup: "remind me if nobody replies" in the editor: at a time,
- * or this long after the message goes out (followup.rs `FollowUpAsk`). */
+ * or this long after the message goes out (`FollowUpAsk`). */
 export interface FollowUpAsk {
 	at?: number;
 	afterMs?: number;
@@ -366,7 +366,7 @@ export interface FollowUpAsk {
 
 export type FollowUpKind = "noReply" | "remind";
 
-/** A follow-up reminder (followup.rs `FollowUpItem`). */
+/** A follow-up reminder (`FollowUpItem`). */
 export interface FollowUpItem {
 	id: string;
 	kind: FollowUpKind;
@@ -383,11 +383,11 @@ export interface FollowUpItem {
 	sentAt: number;
 }
 
-/** Label colours (model.rs `LABEL_COLORS`), shown with `--lm-label-*`. */
+/** Label colours (`LabelColors`), shown with `--lm-label-*`. */
 export const LABEL_COLORS = ["slate", "crimson", "amber", "emerald", "cyan", "ocean", "violet", "rose"] as const;
 export type LabelColor = (typeof LABEL_COLORS)[number];
 
-/** A label: an IMAP keyword with a name and a colour (model.rs `Label`). */
+/** A label: an IMAP keyword with a name and a colour (`Label`). */
 export interface Label {
 	id: string;
 	name: string;
@@ -401,7 +401,7 @@ export interface LabelState {
 	canCreate: boolean;
 }
 
-/** A message scheduled for a date and time (scheduled.rs). */
+/** A message scheduled for a date and time (internal/scheduled). */
 export interface ScheduledItem {
 	id: string;
 	/** Milliseconds since the epoch. */
@@ -421,7 +421,7 @@ export interface SendResult {
 
 export type OutboxStatus = "waiting" | "sending" | "failed";
 
-/** A message held before sending ("undo send"; outbox.rs). */
+/** A message held before sending ("undo send"; internal/outbox). */
 export interface OutboxItem {
 	id: string;
 	/** Milliseconds since the epoch, by the engine's clock. */
@@ -435,7 +435,7 @@ export interface OutboxItem {
 	savedInDrafts: boolean;
 }
 
-// ---- filters (sieve.rs) ----
+// ---- filters (internal/sieve) ----
 
 export type FilterField = "from" | "to" | "cc" | "recipient" | "subject" | "body" | "header" | "size";
 export type FilterOp = "contains" | "notContains" | "is" | "isNot" | "startsWith" | "endsWith" | "over" | "under";
@@ -520,7 +520,7 @@ export interface Settings {
 	groupConversations: boolean;
 }
 
-// ---- invites-screener (calendar.rs, screener.rs) ----
+// ---- invites-screener (internal/calendar, internal/service) ----
 
 /** A start or end of an event. `local` is the wall-clock time in `tz`
  * (`YYYY-MM-DDTHH:MM:SS`), or the date for all-day events (`YYYY-MM-DD`). */
@@ -629,7 +629,7 @@ export interface CacheStatus {
 	offline: boolean;
 }
 
-// ---- OpenPGP (crates/lowmail-core/src/pgp) ----
+// ---- OpenPGP (internal/pgp) ----
 
 export type PgpDecryption = "decrypted" | "locked" | "noKey" | "failed";
 export type PgpSignatureState = "verified" | "mismatch" | "unknownKey" | "bad";

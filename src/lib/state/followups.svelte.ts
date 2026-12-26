@@ -1,5 +1,5 @@
 /**
- * unified-followup: follow-up reminders (`followups.*` RPC, followup.rs).
+ * unified-followup: follow-up reminders (`followups.*` RPC, internal/followup).
  * "Remind me if nobody replies" is asked in the editor and recorded when the
  * message goes out; "Remind me about this" works on any message, which stays
  * where it is. The engine checks them on the timer loop of scheduled sending,

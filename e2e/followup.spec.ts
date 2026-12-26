@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { alice, bob, findMessage, moreAction, openFolder, openMessage, railButton, row, signIn, typeBody, unique } from "./helpers";
+import { alice, bob, findMessage, moreAction, openFolder, openMessage, railButton, row, signIn, typeBody, typeDateTime, unique } from "./helpers";
 
 // unified-followup: follow-up reminders in the webmail (the merged
 // "All inboxes" is desktop only, so the web does not offer it).
@@ -16,9 +16,6 @@ function followUpFolder(page: Page) {
 function followUpRow(page: Page, subject: string) {
 	return page.getByTestId("followup-row").filter({ hasText: subject });
 }
-
-const pad = (n: number) => String(n).padStart(2, "0");
-const localInput = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 test("the web has no merged inbox", async ({ page }) => {
 	await expect(page.getByRole("button", { name: "All inboxes" })).toHaveCount(0);
@@ -53,7 +50,7 @@ test("a reminder set in the editor waits in Follow up until cancelled", async ({
 	await expect(page.getByRole("note").filter({ hasText: "while you are signed in" })).toBeVisible();
 	const item = followUpRow(page, subject);
 	await expect(item).toBeVisible();
-	await expect(item).toContainText(`To ${bob.email}`);
+	await expect(item).toContainText(/To (Bob <)?bob@lowmail\.test/);
 	await expect(page.getByRole("list", { name: "Waiting" }).getByTestId("followup-row").filter({ hasText: subject })).toBeVisible();
 
 	await item.click();
@@ -88,8 +85,8 @@ test("a message is kept in place and comes back in Follow up", async ({ page }) 
 	const later = page.getByRole("dialog", { name: "Remind me later" });
 	const at = new Date(Date.now() + 5 * 86_400_000);
 	at.setHours(9, 15, 0, 0);
-	await later.locator("#lm-when-input").fill(localInput(at));
-	await later.getByRole("button", { name: "Set reminder" }).click();
+	await typeDateTime(later.getByRole("group", { name: "Pick a date and time" }), at);
+	await page.keyboard.press("Enter");
 	await expect(page.getByText(/^You'll be reminded again /)).toBeVisible();
 	await expect(item).toContainText(/09:15\sAM/);
 

@@ -14,10 +14,16 @@
 	import PasswordPrompt from "./lib/components/desktop/PasswordPrompt.svelte";
 	import { windowFrame } from "./lib/state/window-frame.svelte";
 	import { push } from "./lib/state/push.svelte";
+	import { followPageLink } from "./lib/open-link";
 	import OfflineScreen from "./lib/components/OfflineScreen.svelte";
 
 	onMount(() => {
-		void app.init().then(() => requestAnimationFrame(() => windowFrame.painted()));
+		void app.init().then(() => {
+			// The window waits for the first frame to be shown, and some webviews
+			// draw no frame until it is.
+			if (document.hidden) windowFrame.painted();
+			else requestAnimationFrame(() => windowFrame.painted());
+		});
 		updates.start();
 		void push.start();
 	});
@@ -28,11 +34,18 @@
 	});
 </script>
 
+<svelte:document onclick={followPageLink} onauxclick={followPageLink} />
+
 <div class="lm-root">
 	{#if isDesktop && !isMobile}
 		<TitleBar />
 	{/if}
-	<main class="lm-main">
+	<!-- The audit's exceptions hold for the whole window: its panes touch and fill it, and at 44 px the
+	     small tools of a bar would not fit a phone (rows, menus and the rail have that size on touch). -->
+	<main
+		class="lm-main"
+		data-ca-audit-ignore="gutter, pane-gutter, dead-area, stretched-card, line-length-max, off-scale-shadow, stacked-fields, target-size-coarse: a dense three-pane window"
+	>
 		{#if !app.ready}
 			<div class="lm-splash" role="status">
 				<Spinner size={28} label={t("app.loading")} />

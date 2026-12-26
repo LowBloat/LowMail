@@ -19,21 +19,7 @@ async function roundTrip(input: string): Promise<string> {
 	return finishForMail(getHTMLFromFragment(doc.content, s));
 }
 
-describe("links and images", () => {
-	test("normalizes typed link addresses", async () => {
-		const { normalizeLink } = await html();
-		expect(normalizeLink("lowmail.test/docs")).toBe("https://lowmail.test/docs");
-		expect(normalizeLink("http://x.test")).toBe("http://x.test");
-		expect(normalizeLink("ana@lowmail.test")).toBe("mailto:ana@lowmail.test");
-		expect(normalizeLink("mailto:ana@lowmail.test")).toBe("mailto:ana@lowmail.test");
-		expect(normalizeLink("tel:+5511999990000")).toBe("tel:+5511999990000");
-		expect(normalizeLink("localhost:8080/x")).toBe("https://localhost:8080/x");
-		expect(normalizeLink("javascript:alert(1)")).toBeNull();
-		expect(normalizeLink("data:text/html,x")).toBeNull();
-		expect(normalizeLink("two words")).toBeNull();
-		expect(normalizeLink("  ")).toBeNull();
-	});
-
+describe("colours and images", () => {
 	test("reads colours as the palette writes them", async () => {
 		const { hexColor } = await html();
 		expect(hexColor("rgb(180, 35, 24)")).toBe("#b42318");

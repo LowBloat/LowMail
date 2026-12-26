@@ -1,0 +1,4 @@
+// The Gradle version that goes with it is in .github/scripts/android_build.sh.
+plugins {
+    id 'com.android.application' version '9.3.1' apply false
+}

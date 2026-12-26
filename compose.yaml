@@ -9,8 +9,9 @@ name: lowmail
 
 services:
   lowmail:
+    # Or without `build`, the released image: ghcr.io/lowbloat/lowmail:latest
     build: .
-    image: lowmail:0.1.0
+    image: lowmail
     container_name: lowmail
     restart: unless-stopped
     # Time to send the messages held for "undo send" before the container stops.
@@ -18,7 +19,8 @@ services:
     ports:
       - "8480:8480"
     volumes:
-      # Preferences, identities and contacts (SQLite). No passwords or mail.
+      # Preferences, contacts, scheduled messages, OpenPGP keys and calendars
+      # (SQLite); mail too with LOWMAIL_CACHE. Never passwords.
       - lowmail-data:/data
     environment:
       # Your mail server. Ports and security default to IMAPS 993,
@@ -42,6 +44,8 @@ services:
       # LOWMAIL_PRODUCT_NAME: "Webmail Example"
       # LOWMAIL_ACCEPT_INVALID_CERTS: "false" # self-signed certificate on the mail server
       # LOWMAIL_LOG: "info"
+      # With a memory limit on the container, a little less than it:
+      # GOMEMLIMIT: "200MiB"
 
 volumes:
   lowmail-data:

@@ -5,7 +5,7 @@
 	 * under "Server settings". Or it signs in with Google, Microsoft or an
 	 * OpenID provider in the browser instead of a password (oauth).
 	 */
-	import { Alert, Button, Checkbox, Dialog, Divider, FormSection, NumberField, Row, Select, Stack, Switch, TextField, toast } from "@codeatlasdev/ui";
+	import { Alert, Button, Checkbox, Dialog, Divider, FormSection, NumberField, Flex, Select, Stack, Switch, TextField, toast } from "@codeatlasdev/ui";
 	import { LogIn } from "@lucide/svelte";
 	import { desktop, isMobile, type AccountOAuth, type OAuthKind, type OAuthProvider, type OAuthSignIn } from "../../api";
 	import { app } from "../../state/app.svelte";
@@ -157,6 +157,11 @@
 			if (!form.imap.host || (!advanced && discoveredFor !== email)) await discover();
 			const toSave: AccountConfig = { ...$state.snapshot(form), sieve: sieveOn ? $state.snapshot(form.sieve) : null };
 			if (toSave.sieve && !toSave.sieve.host) toSave.sieve.host = toSave.imap.host;
+			// A cleared port means the usual one.
+			for (const kind of ["imap", "smtp", "sieve"] as const) {
+				const endpoint = toSave[kind];
+				if (endpoint) endpoint.port ||= defaultPort(kind, endpoint.security);
+			}
 			const grant = signedIn?.grant ?? null;
 			await desktop.testAccount(toSave, grant ? null : password || null, grant);
 			const saved = await desktop.saveAccount(toSave, grant ? null : password || null, grant);
@@ -176,7 +181,7 @@
 
 {#snippet fields()}
 	<form id="lm-account-form" onsubmit={submit}>
-		<Stack gap={12}>
+		<Stack gap="5">
 			<TextField label={t("account.name")} description={t("account.nameHint")} bind:value={form.name} autocomplete="name" />
 			<TextField label={t("account.email")} type="email" bind:value={form.email} autocomplete="email" required onblur={() => void suggest()} />
 			{#if signedIn}
@@ -200,7 +205,7 @@
 				{#if providers.length}
 					<Divider />
 					{#if current}<p class="lm-muted lm-oauth-note">{t("oauth.current", { name: current.name })}</p>{/if}
-					<Row gap={8} wrap>
+					<Flex gap="2" wrap>
 						{#each providers as p (p.id)}
 							<Button
 								variant={suggested === p.id ? "filled" : "outlined"}
@@ -213,7 +218,7 @@
 								{p.id === "generic" ? t("oauth.otherProvider") : t("oauth.signInWith", { name: p.name })}
 							</Button>
 						{/each}
-					</Row>
+					</Flex>
 					{#if showGeneric}
 						<FormSection title={t("oauth.genericTitle")} description={t("oauth.genericHint")} layout="stack">
 							<TextField label={t("oauth.issuer")} bind:value={generic.issuer} placeholder={t("oauth.issuerExample")} />
@@ -231,29 +236,29 @@
 			<Checkbox label={t("account.serverSettings")} bind:checked={advanced} />
 			{#if advanced}
 				<FormSection title={t("account.incoming")} layout="stack">
-					<Row gap={10} wrap>
+					<Flex gap="2.5" wrap>
 						<div class="lm-grow"><TextField label={t("account.host")} bind:value={form.imap.host} placeholder={t("account.imapHostExample")} /></div>
 						<div class="lm-port"><NumberField label={t("account.port")} min={1} max={65535} bind:value={form.imap.port} /></div>
 						<Select label={t("account.security")} value={form.imap.security} options={securityOptions} onchange={(v) => setSecurity("imap", v)} />
-					</Row>
+					</Flex>
 					<TextField label={t("account.username")} description={t("account.usernameHint")} bind:value={form.username} />
 				</FormSection>
 				<FormSection title={t("account.outgoing")} layout="stack">
-					<Row gap={10} wrap>
+					<Flex gap="2.5" wrap>
 						<div class="lm-grow"><TextField label={t("account.host")} bind:value={form.smtp.host} placeholder={t("account.smtpHostExample")} /></div>
 						<div class="lm-port"><NumberField label={t("account.port")} min={1} max={65535} bind:value={form.smtp.port} /></div>
 						<Select label={t("account.security")} value={form.smtp.security} options={securityOptions} onchange={(v) => setSecurity("smtp", v)} />
-					</Row>
+					</Flex>
 					<Switch label={t("account.smtpAuth")} bind:checked={form.smtpAuth} />
 				</FormSection>
 				<FormSection title={t("account.sieve")} description={t("account.sieveHint")} layout="stack">
 					<Switch label={t("account.sieveOn")} bind:checked={sieveOn} />
 					{#if sieveOn && form.sieve}
-						<Row gap={10} wrap>
+						<Flex gap="2.5" wrap>
 							<div class="lm-grow"><TextField label={t("account.host")} bind:value={form.sieve.host} placeholder={form.imap.host} /></div>
 							<div class="lm-port"><NumberField label={t("account.port")} min={1} max={65535} bind:value={form.sieve.port} /></div>
 							<Select label={t("account.security")} value={form.sieve.security} options={securityOptions} onchange={(v) => setSecurity("sieve", v)} />
-						</Row>
+						</Flex>
 					{/if}
 				</FormSection>
 				<Checkbox
@@ -268,7 +273,8 @@
 				<TextField label={t("account.label")} description={t("account.labelHint")} bind:value={form.label} />
 			{/if}
 			{#if error}
-				<Alert severity="error" title={error}>{detail}</Alert>
+				<!-- Under the server settings, which a refused sign-in opens: out of sight without this. -->
+				<div {@attach (el) => el.scrollIntoView({ block: "nearest" })}><Alert severity="error" title={error}>{detail}</Alert></div>
 			{/if}
 		</Stack>
 	</form>
@@ -278,10 +284,10 @@
 	<Dialog open title={editing ? t("account.edit") : t("account.add")} size="lg" onOpenChange={(o) => !o && close()}>
 		{@render fields()}
 		{#snippet actions()}
-			<Row gap={8} justify="flex-end">
+			<Flex gap="2" justify="end">
 				<Button variant="ghost" onclick={close}>{t("action.cancel")}</Button>
 				<Button variant="filled" loading={busy} onclick={() => (document.getElementById("lm-account-form") as HTMLFormElement | null)?.requestSubmit()}>{editing ? t("action.save") : t("account.connect")}</Button>
-			</Row>
+			</Flex>
 		{/snippet}
 	</Dialog>
 {:else}
@@ -291,10 +297,10 @@
 			<h1>{first ? t("account.welcome") : t("account.add")}</h1>
 			<p class="lm-muted">{t("account.welcomeHint")}</p>
 			{@render fields()}
-			<Row gap={8} justify="flex-end">
+			<Flex gap="2" justify="end">
 				{#if !first}<Button variant="ghost" onclick={close}>{t("action.cancel")}</Button>{/if}
 				<Button variant="filled" loading={busy} onclick={() => (document.getElementById("lm-account-form") as HTMLFormElement | null)?.requestSubmit()}>{t("account.connect")}</Button>
-			</Row>
+			</Flex>
 		</div>
 	</div>
 {/if}

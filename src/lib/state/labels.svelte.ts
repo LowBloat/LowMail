@@ -1,6 +1,6 @@
 /**
  * Labels: IMAP keywords with a name and a colour, defined per account in
- * the local store (`labels.*` RPC, labeling.rs). Renaming never touches the
+ * the local store (`labels.*` RPC, internal/labels). Renaming never touches the
  * messages: they keep the keyword.
  */
 import { toast } from "@codeatlasdev/ui";

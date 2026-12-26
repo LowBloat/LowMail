@@ -31,6 +31,12 @@
 		suggestions = [];
 	}
 
+	/** Adds what is still typed; returns what is not an address. */
+	export function take(): string[] {
+		if (text.trim()) commit();
+		return invalid;
+	}
+
 	async function pick(a: Address) {
 		if (a.email.startsWith("group:")) {
 			// A contact group: add every member.
@@ -70,7 +76,8 @@
 		timer = setTimeout(async () => {
 			try {
 				const found = await call<Address[]>("compose.suggest", { query: q });
-				if (mine !== seq) return;
+				// Too late once the address was entered: the next Tab would add someone else.
+				if (mine !== seq || text.trim() !== q) return;
 				suggestions = found.filter((s) => !addresses.some((a) => a.email.toLowerCase() === s.email.toLowerCase()));
 				active = 0;
 			} catch {
@@ -167,7 +174,11 @@
 		align-items: flex-start;
 		gap: var(--ca-space-2-5);
 		min-height: var(--lm-field-row);
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
+	}
+	/* The line of the row shows the focus: a ring would box the text in. */
+	.lm-rcpt:has(input:focus) {
+		border-bottom-color: var(--ca-edge-focus);
 	}
 	.lm-rcpt--invalid {
 		border-bottom-color: var(--lm-danger);
@@ -190,10 +201,10 @@
 	}
 	.lm-rcpt__box input {
 		flex: 1;
-		min-width: var(--lm-menu-min-w);
+		min-width: min(var(--lm-menu-min-w), 100%);
 		height: var(--lm-control-sm);
 		border: 0;
-		outline: none;
+		outline-color: transparent;
 		background: transparent;
 		color: var(--ca-text-primary);
 		font: inherit;
@@ -203,7 +214,7 @@
 		align-items: center;
 		max-width: 100%;
 		height: var(--lm-control-sm);
-		border: 1px solid var(--ca-outline-default);
+		border: 1px solid var(--lm-edge-frame);
 		background: var(--ca-surface-sunken);
 	}
 	.lm-chip__text {
@@ -243,7 +254,7 @@
 		padding: var(--ca-space-1-5) 0;
 		list-style: none;
 		background: var(--ca-surface-raised, var(--ca-surface-base));
-		border: 1px solid var(--ca-outline-strong);
+		border: 1px solid var(--ca-edge-boundary);
 		box-shadow: var(--lm-lift) var(--lm-lift) 0 color-mix(in oklab, var(--ca-text-primary) 12%, transparent);
 	}
 	.lm-rcpt__list button {

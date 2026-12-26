@@ -3,7 +3,7 @@ import { alice, findMessage, goTo, labelled, openMessage, rail, signIn, unique }
 
 /**
  * dav: the Agenda, invitations filed in the calendar and contacts synced
- * with the demo's CalDAV/CardDAV server (crates/lowmail-testserver/src/dav.rs),
+ * with the demo's CalDAV/CardDAV server (internal/testserver),
  * which `lowmail demo` offers to every user (LOWMAIL_DAV_URL).
  */
 const davBase = `http://127.0.0.1:${process.env.E2E_DAV_PORT ?? "15232"}`;
@@ -116,4 +116,13 @@ test("contacts sync both ways with the address book", async ({ page, request }) 
 	expect(put.status()).toBe(201);
 	await page.getByTestId("contacts-sync").getByRole("button", { name: "Sync now" }).click();
 	await expect(page.getByRole("button", { name: new RegExp(other) })).toBeVisible();
+});
+
+test("on a phone, an event without a title says so where it can be seen", async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await openAgenda(page);
+	await page.getByRole("button", { name: "New event" }).click();
+	const dialog = page.getByRole("dialog", { name: "New event" });
+	await dialog.getByRole("button", { name: "Save", exact: true }).click();
+	await expect(dialog.getByRole("alert")).toBeInViewport({ ratio: 1 });
 });

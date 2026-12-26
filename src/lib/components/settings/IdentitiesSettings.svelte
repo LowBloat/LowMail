@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Badge, Button, FormSection, Row, Stack, Switch, TextField, toast } from "@codeatlasdev/ui";
+	import { Badge, Button, FormSection, Flex, Stack, Switch, TextField, toast } from "@codeatlasdev/ui";
 	import { Plus } from "@lucide/svelte";
 	import { call } from "../../api";
 	import { app } from "../../state/app.svelte";
@@ -58,7 +58,7 @@
 
 {#if editing}
 	<FormSection title={editing.id ? t("identities.edit") : t("identities.new")} layout="stack">
-		<Stack gap={12}>
+		<Stack gap="5">
 			<TextField label={t("identities.name")} description={t("identities.nameHint")} bind:value={editing.name} />
 			<TextField label={t("identities.email")} type="email" required bind:value={editing.email} />
 			<TextField label={t("identities.replyTo")} type="email" value={editing.replyTo ?? ""} onchange={(v) => editing && (editing.replyTo = v)} />
@@ -71,17 +71,17 @@
 				</div>
 			</div>
 			<Switch label={t("identities.default")} bind:checked={editing.isDefault} />
-			<Row gap={8} justify="space-between">
+			<Flex gap="2" justify="between">
 				<div>
 					{#if editing.id && app.identities.length > 1}
-						<Button variant="ghost" class="ca-btn-danger-ghost" onclick={() => editing && remove(editing)}>{t("action.delete")}</Button>
+						<Button variant="ghost" tone="danger" onclick={() => editing && remove(editing)}>{t("action.delete")}</Button>
 					{/if}
 				</div>
-				<Row gap={8}>
+				<Flex gap="2">
 					<Button variant="ghost" onclick={() => (editing = null)}>{t("action.cancel")}</Button>
 					<Button variant="filled" loading={saving} onclick={save}>{t("action.save")}</Button>
-				</Row>
-			</Row>
+				</Flex>
+			</Flex>
 		</Stack>
 	</FormSection>
 {:else}
@@ -114,7 +114,7 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		border: 1px solid var(--ca-outline-subtle);
+		border: 1px solid var(--ca-edge-surface);
 	}
 	.lm-id {
 		width: 100%;
@@ -123,7 +123,7 @@
 		gap: var(--ca-space-4);
 		padding: var(--ca-space-4) var(--ca-space-4-5);
 		border: 0;
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 		background: transparent;
 		color: var(--ca-text-primary);
 		font: inherit;

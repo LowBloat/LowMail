@@ -1,5 +1,5 @@
 /**
- * The local copy of the mail (the engine's `cache.rs`): whether it is on,
+ * The local copy of the mail (internal/cache): whether it is on,
  * its size and settings, and the offline state it makes possible. Offline,
  * the saved mail is shown and actions that need the server are turned off
  * (not queued): `blocked()` says so instead of running them.

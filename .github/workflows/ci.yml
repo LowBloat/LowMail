@@ -7,6 +7,7 @@ on:
   pull_request:
     paths-ignore: ["**/*.md", "docs/**"]
   workflow_dispatch:
+  # The release workflow reuses these checks before building installers.
   workflow_call:
 
 permissions:
@@ -14,6 +15,7 @@ permissions:
 
 concurrency:
   group: verify-${{ github.workflow }}-${{ github.ref }}
+  # Cancel superseded pull request runs, but let every push to main finish.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -22,66 +24,87 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - run: bun install --frozen-lockfile
+      - run: bun scripts/check-version.mjs
       - run: bun run check
       - run: bun run lint:ui
       - run: bun test src
       - name: Release scripts
         run: python3 -m unittest discover -s .github/scripts -p "test_*.py"
       - run: bun run build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist
-          path: dist
+          path: internal/webui/dist
 
-  rust:
+  go:
     name: Engine, server and desktop
     needs: frontend
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 45
+    env:
+      # internal/desktop imports Wails, which on Linux links GTK and WebKitGTK
+      # through cgo; gtk3 picks the WebKitGTK 4.1 backend the packages use.
+      GOFLAGS: -tags=gtk3
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-      - name: Linux desktop dependencies
+          go-version-file: go.mod
+      - name: GTK and WebKitGTK headers
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev libdbus-1-dev
-      - uses: actions/download-artifact@v4
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: dist
-          path: dist
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+          path: internal/webui/dist
+      - name: Formatting
+        run: |
+          files="$(git ls-files -z '*.go' | xargs -0 gofmt -l)"
+          if [ -n "$files" ]; then
+            printf 'Run gofmt on:\n%s\n' "$files" >&2
+            exit 1
+          fi
+      - run: go vet ./...
+      - name: go vet of the demo server
+        run: go vet -tags demo ./cmd/lowmail
+      # The bug checks and unused code, not the style ones: error messages are
+      # shown to people and start with a capital letter.
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 -checks "SA*,S1*,U1000" ./...
+      - name: No test server in the released programs
+        run: |
+          if go list -deps . ./cmd/lowmail | grep /internal/testserver; then exit 1; fi
+      - name: Unit and integration tests
+        run: go test -race -count=1 ./...
 
   e2e:
     name: Webmail in the browser
     needs: frontend
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          key: e2e
+          go-version-file: go.mod
       - run: bun install --frozen-lockfile
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: dist
-          path: dist
+          path: internal/webui/dist
       - name: Demo server
-        run: cargo build -p lowmail-server --features demo
+        run: CGO_ENABLED=0 go build -tags demo -o build/demo/lowmail ./cmd/lowmail
       - name: Chromium
         run: bunx playwright install --with-deps chromium
       - run: bun run e2e
-      - uses: actions/upload-artifact@v4
+        env:
+          E2E_SERVER_BIN: ${{ github.workspace }}/build/demo/lowmail
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
           name: playwright-report
@@ -95,11 +118,304 @@ jobs:
     needs: frontend
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      # An image of the Rust server, whose data folders must keep working.
+      OLD_IMAGE: ghcr.io/lowbloat/lowmail:0.3.0
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      # What the release pushes; then the same layers as an image to run here.
+      - name: Build for both processors
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
+          platforms: linux/amd64,linux/arm64
           push: false
+      - name: Build for this machine
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          load: true
           tags: lowmail:ci
+      - name: Runs on a new data folder and on one of an older image
+        run: |
+          set -euo pipefail
+          healthy() {
+            docker run -d --name lowmail -v "$2:/data" -p 8480:8480 -e TZ=America/Sao_Paulo "$1"
+            for _ in $(seq 1 60); do
+              if [ "$(docker inspect -f '{{.State.Health.Status}}' lowmail)" = healthy ]; then
+                curl -fsS -o page.html http://127.0.0.1:8480/
+                grep -qi '<!doctype html' page.html
+                docker exec lowmail id
+                docker exec lowmail ls -ln /data
+                # Stops on the signal, long before Docker gives up and kills it.
+                docker stop -t 30 lowmail
+                test "$(docker inspect -f '{{.State.ExitCode}}' lowmail)" = 0
+                # The time zone is known, though the image has no files of them.
+                docker logs lowmail 2>&1 | grep -- '-03:00 level=INFO'
+                docker rm lowmail
+                return
+              fi
+              sleep 1
+            done
+            docker logs lowmail
+            return 1
+          }
+          docker image inspect -f '{{.Size}} bytes, user {{.Config.User}}' lowmail:ci
+          docker run --rm lowmail:ci version
+          healthy lowmail:ci new-data
+          docker run -d --name old -v old-data:/data "$OLD_IMAGE"
+          sleep 5
+          docker rm -f old
+          healthy lowmail:ci old-data
+
+  # The release files, built with the release scripts, and upgrades from the
+  # last Tauri release the way its updater installs them. The packages get a
+  # version above every Tauri release, so the setup, dpkg and rpm do a real
+  # upgrade; the app inside still reports package.json's version.
+  windows-setup:
+    name: Windows setup (upgrade from Tauri)
+    needs: frontend
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      VERSION: "99.0.0"
+      TAURI_RELEASE: v0.3.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dist
+          path: internal/webui/dist
+      - run: go vet ./...
+      - run: go test -count=1 ./...
+      # The packages carry the licences of the npm packages in the interface.
+      - run: bun install --frozen-lockfile
+      - name: Build the setup and the portable zip
+        shell: bash
+        run: bash packaging/windows/build.sh
+      - name: Build the test mail server
+        run: go build -o build/test/lowmail-testserver.exe ./cmd/lowmail-testserver
+      - name: Download the Tauri setup and MSI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${TAURI_RELEASE#v}"
+          gh release download "$TAURI_RELEASE" --repo "$GITHUB_REPOSITORY" --dir tauri \
+            --pattern "LowMail-$v-windows-x64-setup.exe" --pattern "LowMail-$v-windows-x64.msi"
+      - name: Upgrade a Tauri install, uninstall, install fresh
+        shell: pwsh
+        run: |
+          $old = "tauri/LowMail-$($env:TAURI_RELEASE.TrimStart('v'))-windows-x64"
+          ./packaging/test/windows-upgrade.ps1 `
+            -TauriSetup (Resolve-Path "$old-setup.exe") `
+            -TauriMsi (Resolve-Path "$old.msi") `
+            -Setup (Resolve-Path "build/release/LowMail-$env:VERSION-windows-x64-setup.exe") `
+            -BuiltExe (Resolve-Path build/windows/lowmail-desktop.exe) `
+            -TestServer (Resolve-Path build/test/lowmail-testserver.exe) `
+            -Version $env:VERSION
+      - name: Portable zip holds the app
+        shell: pwsh
+        run: |
+          Expand-Archive "build/release/LowMail-$env:VERSION-windows-x64-portable.zip" portable
+          Get-ChildItem portable
+          if ((Get-FileHash portable/LowMail.exe).Hash -ne (Get-FileHash build/windows/lowmail-desktop.exe).Hash) { throw 'LowMail.exe is not the built app' }
+
+  linux-packages:
+    name: Linux packages (upgrade from Tauri)
+    needs: frontend
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    env:
+      VERSION: "99.0.0"
+      TAURI_RELEASE: v0.3.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install system libraries (GTK 3, WebKitGTK 4.1) and test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev \
+            xvfb xdotool imagemagick dbus desktop-file-utils
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dist
+          path: internal/webui/dist
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - run: bun install --frozen-lockfile
+      - run: desktop-file-validate packaging/linux/LowMail.desktop packaging/arch/lowmail.desktop
+      - name: Build the .deb, .rpm, AppImage and portable tarball
+        run: bash packaging/linux/build.sh
+      - name: Build the webmail server (x64 and ARM64)
+        run: bash packaging/webmail/build.sh
+      - name: Download the Tauri packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${TAURI_RELEASE#v}"
+          gh release download "$TAURI_RELEASE" --repo "$GITHUB_REPOSITORY" --dir tauri \
+            --pattern "LowMail-$v-linux-x64.deb" --pattern "LowMail-$v-linux-x64.rpm"
+      - name: Package name and files match the Tauri package
+        run: |
+          set -euo pipefail
+          old="tauri/LowMail-${TAURI_RELEASE#v}-linux-x64.deb"
+          new="build/release/LowMail-${VERSION}-linux-x64.deb"
+          test "$(dpkg-deb -f "$old" Package)" = "$(dpkg-deb -f "$new" Package)"
+          # Regular files and links only: the Tauri .deb also lists every
+          # directory, without the trailing slash dpkg-deb usually prints.
+          files() { dpkg-deb -c "$1" | awk '$1 !~ /^d/ {print $6}' | sed -E 's|^\.?/?|/|' | sort; }
+          # New are only the licences of the work of others.
+          notices=/usr/share/doc/low-mail/THIRD_PARTY_
+          diff <(files "$old") <(files "$new" | grep -v "^$notices")
+          test "$(files "$new" | grep -c "^$notices")" = 2
+          dpkg-deb -I "$new"
+      - name: dpkg -i upgrades the Tauri .deb
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y "./tauri/LowMail-${TAURI_RELEASE#v}-linux-x64.deb"
+          test "$(dpkg-query -W -f='${Version}' low-mail)" = "${TAURI_RELEASE#v}"
+          # What the Tauri updater runs (through pkexec).
+          sudo dpkg -i "build/release/LowMail-${VERSION}-linux-x64.deb"
+          test "$(dpkg-query -W -f='${Version}' low-mail)" = "$VERSION"
+          cmp /usr/bin/lowmail-desktop build/linux/lowmail-desktop
+          dpkg-query -S "$(readlink -f /usr/bin/lowmail-desktop)"
+          test -f /usr/share/applications/LowMail.desktop
+      - name: Installed app starts
+        run: bash packaging/test/app-starts.sh /usr/bin/lowmail-desktop build/screens/deb.png
+      - name: rpm -U upgrades the Tauri .rpm (Fedora)
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /src -e VERSION -e TAURI_RELEASE fedora:44 bash -euo pipefail -c '
+            dnf install -y --setopt=install_weak_deps=False "./tauri/LowMail-${TAURI_RELEASE#v}-linux-x64.rpm"
+            test "$(rpm -q --qf "%{VERSION}" low-mail)" = "${TAURI_RELEASE#v}"
+            rpm -U "build/release/LowMail-${VERSION}-linux-x64.rpm"
+            test "$(rpm -q --qf "%{VERSION}" low-mail)" = "$VERSION"
+            test "$(sha256sum < /usr/bin/lowmail-desktop)" = "$(sha256sum < build/linux/lowmail-desktop)"
+            rpm -qf "$(readlink -f /usr/bin/lowmail-desktop)"
+            # Every library the app links comes with the packages it requires.
+            ldd /usr/bin/lowmail-desktop > /tmp/libraries
+            if grep "not found" /tmp/libraries; then exit 1; fi
+          '
+      - name: AppImage starts
+        run: |
+          file "build/release/LowMail-${VERSION}-linux-x64.AppImage"
+          "build/release/LowMail-${VERSION}-linux-x64.AppImage" --appimage-extract 'usr/share/doc/low-mail/*'
+          test -s squashfs-root/usr/share/doc/low-mail/THIRD_PARTY_LICENSES.txt
+          # No FUSE on the runner: the AppImage runtime extracts itself instead.
+          APPIMAGE_EXTRACT_AND_RUN=1 bash packaging/test/app-starts.sh \
+            "build/release/LowMail-${VERSION}-linux-x64.AppImage" build/screens/appimage.png
+      - name: Portable tarball starts
+        run: |
+          mkdir portable
+          tar -xzf "build/release/LowMail-${VERSION}-linux-x64-portable.tar.gz" -C portable
+          ls -l portable
+          bash packaging/test/app-starts.sh portable/LowMail build/screens/portable.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: linux-screens
+          path: build/screens
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Webmail server runs
+        run: |
+          set -euo pipefail
+          mkdir webmail
+          tar -xzf "build/release/LowMail-${VERSION}-webmail-linux-x64.tar.gz" -C webmail
+          ls -l webmail
+          webmail/lowmail version
+          file build/webmail/*/lowmail
+          file build/webmail/arm64/lowmail | grep -q 'ARM aarch64.*statically linked'
+
+  macos-app:
+    name: macOS universal app
+    needs: frontend
+    runs-on: macos-15
+    # macOS runners can queue for long: build and check the bundle, and the DMG
+    # only when asked (the release makes its own).
+    timeout-minutes: 30
+    env:
+      VERSION: "99.0.0"
+      MACOS_DMG: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dist
+          path: internal/webui/dist
+      # How the installed app is swapped for a new one is code of macOS alone.
+      - run: go test -count=1 ./internal/updater
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - run: bun install --frozen-lockfile
+      - name: Build LowMail.app and the updater bundle
+        run: bash packaging/macos/build.sh
+      - name: Bundle matches the Tauri one
+        run: |
+          set -euo pipefail
+          app=build/macos/LowMail.app
+          plist="$app/Contents/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = dev.lowbloat.lowmail
+          test "$(plutil -extract CFBundleExecutable raw "$plist")" = lowmail-desktop
+          test "$(plutil -extract CFBundleIconFile raw "$plist")" = icon.icns
+          test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$VERSION"
+          test "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$plist")" = mailto
+          # macOS 13 is the oldest Go 1.27 supports; Finder refuses older
+          # systems with a clear message instead of a crash.
+          test "$(plutil -extract LSMinimumSystemVersion raw "$plist")" = 13.0
+          for arch in arm64 x86_64; do
+            vtool -arch "$arch" -show-build "$app/Contents/MacOS/lowmail-desktop" | grep -E 'minos 13\.0$'
+          done
+          test -f "$app/Contents/Resources/icon.icns"
+          lipo "$app/Contents/MacOS/lowmail-desktop" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict "$app"
+          codesign -dv "$app" 2>&1 | grep 'Signature=adhoc'
+          # The Tauri updater drops the first path component of every entry.
+          tar -tzf "build/release/LowMail-${VERSION}-macos-universal.app.tar.gz" > entries.txt
+          head -n 5 entries.txt
+          if grep -v '^LowMail\.app/' entries.txt; then exit 1; fi
+      - name: DMG holds the app
+        if: env.MACOS_DMG == '1'
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/dmg"
+          hdiutil attach "build/release/LowMail-${VERSION}-macos-universal.dmg" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg"
+          ls -l "$RUNNER_TEMP/dmg"
+          test "$(readlink "$RUNNER_TEMP/dmg/Applications")" = /Applications
+          codesign --verify --deep --strict "$RUNNER_TEMP/dmg/LowMail.app"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+      - name: App starts
+        run: bash packaging/test/app-starts.sh build/macos/LowMail.app/Contents/MacOS/lowmail-desktop
+
+  arch-package:
+    name: Arch Linux package
+    if: github.event_name == 'workflow_dispatch'
+    needs: frontend
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install system libraries (GTK 3, WebKitGTK 4.1)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dist
+          path: internal/webui/dist
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - run: bun install --frozen-lockfile
+      - run: bash packaging/linux/build.sh
+      - name: makepkg in an Arch container
+        run: bash packaging/arch/build.sh

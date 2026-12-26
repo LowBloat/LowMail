@@ -74,13 +74,13 @@
 		gap: var(--ca-space-2-5);
 		margin: 0 var(--ca-space-7) var(--ca-space-3-5);
 		padding: var(--ca-space-2-5) var(--ca-space-4);
-		border: 1px solid var(--ca-outline-default);
+		border: 1px solid var(--lm-edge-frame);
 		border-left: var(--lm-accent) solid var(--lm-signal);
 		background: var(--ca-surface-sunken);
 		font-size: var(--ca-font-size-button);
 	}
 	.lm-pgp-notice--quiet {
-		border-left-color: var(--ca-outline-default);
+		border-left-color: var(--lm-edge-frame);
 	}
 	.lm-pgp-notice--warn {
 		border-left-color: var(--lm-flag);
@@ -92,7 +92,7 @@
 	.lm-pgp-notice--danger :global(svg) {
 		color: var(--lm-danger);
 	}
-	@media (max-width: 520px) {
+	@container (max-width: 400px) {
 		.lm-pgp-notice {
 			margin-left: var(--ca-space-4-5);
 			margin-right: var(--ca-space-4-5);

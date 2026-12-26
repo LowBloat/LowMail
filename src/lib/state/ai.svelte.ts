@@ -1,5 +1,5 @@
 /**
- * The optional AI assistant (crates/lowmail-core/src/ai): its settings and
+ * The optional AI assistant (internal/ai): its settings and
  * the requests the user starts. A request streams through a long poll
  * (`ai.start`, then `ai.poll` until done) that works the same on the web
  * and on the desktop. The answer is only ever shown as text, inserted into

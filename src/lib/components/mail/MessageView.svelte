@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Avatar, Badge, Button, Dialog, DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, EmptyState, IconButton, Lightbox, Skeleton, Tooltip, colorScheme, toast } from "@codeatlasdev/ui";
+	import { MediaQuery } from "svelte/reactivity";
+	import { Avatar, Badge, Button, Dialog, DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, EmptyState, IconButton, Lightbox, Skeleton, Tooltip, colorScheme, copyToClipboard, formatDate, toast } from "@codeatlasdev/ui";
 	import {
 		Archive,
 		ArrowLeft,
@@ -35,7 +36,8 @@
 		Sparkles,
 		KeyRound,
 	} from "@lucide/svelte";
-	import { isDesktop, openAttachment, saveAttachment, saveMessage } from "../../api";
+	import { isDesktop } from "../../api";
+	import { openAttachment, saveAttachment, saveMessage } from "../../message-files";
 	import { app } from "../../state/app.svelte";
 	import { compose } from "../../state/compose.svelte";
 	import { callFor, keyOfMessage, mail } from "../../state/mail.svelte";
@@ -61,6 +63,12 @@
 	import { draftReplyTo } from "../../ai-commands";
 
 	let { back = false }: { back?: boolean } = $props();
+
+	/** Touch makes the buttons of the bar larger: where they no longer fit, some move to its menu. */
+	const touch = new MediaQuery("pointer: coarse");
+	let width = $state(0);
+	// With a mouse too, where the "more" menu would not fit.
+	const tight = $derived(width < (touch.current ? 640 : ai.enabled ? 330 : 290));
 
 	let details = $state(false);
 	let showHeaders = $state(false);
@@ -182,7 +190,7 @@
 	}
 
 	function shortDate(ms: number) {
-		return new Date(ms).toLocaleDateString(i18n.dateLocale, { day: "numeric", month: "long", year: "numeric" });
+		return formatDate(ms, i18n.dateLocale, { day: "numeric", month: "long", year: "numeric" });
 	}
 </script>
 
@@ -194,11 +202,17 @@
 		<DropdownMenuItem onclick={() => writeTo(a)}>{t("message.writeTo")}</DropdownMenuItem>
 		<DropdownMenuItem onclick={() => addContact(a)}>{t("message.addContact")}</DropdownMenuItem>
 		<DropdownMenuItem onclick={() => searchFrom(a)}>{t("message.searchFrom")}</DropdownMenuItem>
-		<DropdownMenuItem onclick={() => navigator.clipboard.writeText(a.email).then(() => toast.success(t("message.copied")))}>{t("message.copyAddress")}</DropdownMenuItem>
+		<DropdownMenuItem onclick={() => copyToClipboard(a.email).then((ok) => ok && toast.success(t("message.copied")))}>{t("message.copyAddress")}</DropdownMenuItem>
 	</DropdownMenu>
 {/snippet}
 
-<div class="lm-pane lm-reader">
+{#snippet backButton()}
+	<IconButton variant="ghost" size="sm" aria-label={t("action.back")} onclick={() => mail.closeMessage()}><ArrowLeft size={17} /></IconButton>
+{/snippet}
+
+<div class="lm-pane lm-reader" bind:clientWidth={width}>
+	<!-- Over the list (phones), a message that did not load must have a way out too. -->
+	{#if back && mail.open && !m}<div class="lm-bar">{@render backButton()}</div>{/if}
 	{#if !mail.open}
 		<div class="lm-reader__empty">
 			<EmptyState icon={Mail} title={mail.selected.size ? t("reader.selected", { n: mail.selected.size }) : t("reader.none")} description={mail.selected.size ? "" : t("reader.noneHint")} />
@@ -217,27 +231,27 @@
 		</div>
 	{:else}
 		<div class="lm-bar lm-reader__bar">
-			{#if back}
-				<IconButton variant="text" size="sm" aria-label={t("action.back")} onclick={() => mail.closeMessage()}><ArrowLeft size={17} /></IconButton>
-			{/if}
-			<Button variant="ghost" size="sm" onclick={() => ref && compose.open("reply", ref)}>
+			{#if back}{@render backButton()}{/if}
+			<Button variant="ghost" size="sm" aria-label={t("action.reply")} onclick={() => ref && compose.open("reply", ref)}>
 				{#snippet leading()}<Reply size={15} />{/snippet}
 				<span class="lm-hide-phone">{t("action.reply")}</span>
 			</Button>
-			<Button variant="ghost" size="sm" onclick={() => ref && compose.open("replyAll", ref)}>
+			<Button variant="ghost" size="sm" aria-label={t("action.replyAll")} onclick={() => ref && compose.open("replyAll", ref)}>
 				{#snippet leading()}<ReplyAll size={15} />{/snippet}
 				<span class="lm-hide-narrow">{t("action.replyAll")}</span>
 			</Button>
-			<DropdownMenu>
-				{#snippet triggerChild(props)}
-					<button {...props} type="button" class="lm-ghost-btn">
-						<Forward size={15} />
-						<span class="lm-hide-narrow">{t("action.forward")}</span>
-					</button>
-				{/snippet}
-				<DropdownMenuItem onclick={() => ref && compose.open("forward", ref)}>{t("action.forwardInline")}</DropdownMenuItem>
-				<DropdownMenuItem onclick={() => ref && compose.open("forwardAttachment", ref)}>{t("action.forwardAttachment")}</DropdownMenuItem>
-			</DropdownMenu>
+			{#if !tight}
+				<DropdownMenu>
+					{#snippet triggerChild(props)}
+						<button {...props} type="button" class="lm-ghost-btn" aria-label={t("action.forward")}>
+							<Forward size={15} />
+							<span class="lm-hide-narrow">{t("action.forward")}</span>
+						</button>
+					{/snippet}
+					<DropdownMenuItem onclick={() => ref && compose.open("forward", ref)}>{t("action.forwardInline")}</DropdownMenuItem>
+					<DropdownMenuItem onclick={() => ref && compose.open("forwardAttachment", ref)}>{t("action.forwardAttachment")}</DropdownMenuItem>
+				</DropdownMenu>
+			{/if}
 			<span class="lm-spacer"></span>
 			{#if ai.enabled}
 				<DropdownMenu align="end">
@@ -251,23 +265,58 @@
 					<DropdownMenuItem onclick={() => ref && draftReplyTo(ref)}>{t("ai.draftReply")}</DropdownMenuItem>
 				</DropdownMenu>
 			{/if}
-			<Tooltip content={`${t("labels.apply")} (L)`}><IconButton variant="text" size="sm" aria-label={t("labels.apply")} onclick={() => window.dispatchEvent(new CustomEvent("lm:labels"))}><Tag size={16} /></IconButton></Tooltip>
-			{#if inFolder?.role === "snoozed"}
-				<Tooltip content={t("snooze.unsnooze")}><IconButton variant="text" size="sm" aria-label={t("snooze.unsnooze")} onclick={() => mail.unsnooze()}><AlarmClockOff size={16} /></IconButton></Tooltip>
-			{:else}
-				<Tooltip content={`${t("snooze.menu")} (B)`}><IconButton variant="text" size="sm" aria-label={t("snooze.menu")} onclick={() => window.dispatchEvent(new CustomEvent("lm:snooze"))}><AlarmClock size={16} /></IconButton></Tooltip>
+			{#if !tight}
+				<Tooltip content={`${t("labels.apply")} (L)`}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("labels.apply")} onclick={() => window.dispatchEvent(new CustomEvent("lm:labels"))}><Tag size={16} /></IconButton>{/snippet}</Tooltip>
+				{#if inFolder?.role === "snoozed"}
+					<Tooltip content={t("snooze.unsnooze")}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("snooze.unsnooze")} onclick={() => mail.unsnooze()}><AlarmClockOff size={16} /></IconButton>{/snippet}</Tooltip>
+				{:else}
+					<Tooltip content={`${t("snooze.menu")} (B)`}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("snooze.menu")} onclick={() => window.dispatchEvent(new CustomEvent("lm:snooze"))}><AlarmClock size={16} /></IconButton>{/snippet}</Tooltip>
+				{/if}
 			{/if}
-			<Tooltip content={`${t("action.archive")} (E)`}><IconButton variant="text" size="sm" aria-label={t("action.archive")} onclick={() => mail.archive()}><Archive size={16} /></IconButton></Tooltip>
-			{#if inFolder?.role === "junk"}
-				<Tooltip content={t("action.notJunk")}><IconButton variant="text" size="sm" aria-label={t("action.notJunk")} onclick={() => mail.junk(false)}><MailCheck size={16} /></IconButton></Tooltip>
-			{:else}
-				<Tooltip content={`${t("action.junk")} (!)`}><IconButton variant="text" size="sm" aria-label={t("action.junk")} onclick={() => mail.junk(true)}><OctagonAlert size={16} /></IconButton></Tooltip>
+			<Tooltip content={`${t("action.archive")} (E)`}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("action.archive")} onclick={() => mail.archive()}><Archive size={16} /></IconButton>{/snippet}</Tooltip>
+			{#if !tight}
+				{#if inFolder?.role === "junk"}
+					<Tooltip content={t("action.notJunk")}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("action.notJunk")} onclick={() => mail.junk(false)}><MailCheck size={16} /></IconButton>{/snippet}</Tooltip>
+				{:else}
+					<Tooltip content={`${t("action.junk")} (!)`}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("action.junk")} onclick={() => mail.junk(true)}><OctagonAlert size={16} /></IconButton>{/snippet}</Tooltip>
+				{/if}
 			{/if}
-			<Tooltip content={`${t("action.delete")} (Del)`}><IconButton variant="text" size="sm" aria-label={t("action.delete")} onclick={() => mail.remove()}><Trash2 size={16} /></IconButton></Tooltip>
+			<Tooltip content={`${t("action.delete")} (Del)`}>{#snippet triggerChild(props)}<IconButton {...props} variant="ghost" size="sm" aria-label={t("action.delete")} onclick={() => mail.remove()}><Trash2 size={16} /></IconButton>{/snippet}</Tooltip>
 			<DropdownMenu align="end">
 				{#snippet triggerChild(props)}
 					<button {...props} type="button" class="lm-reader__more" aria-label={t("action.more")} title={t("action.more")}><Ellipsis size={17} /></button>
 				{/snippet}
+				{#if tight}
+					<DropdownMenuItem onclick={() => ref && compose.open("forward", ref)}>{t("action.forwardInline")}</DropdownMenuItem>
+					<DropdownMenuItem onclick={() => ref && compose.open("forwardAttachment", ref)}>{t("action.forwardAttachment")}</DropdownMenuItem>
+					<DropdownMenuSeparator />
+					<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:labels"))}>
+						{#snippet icon()}<Tag size={14} />{/snippet}
+						{t("labels.apply")}
+					</DropdownMenuItem>
+					{#if inFolder?.role === "snoozed"}
+						<DropdownMenuItem onclick={() => mail.unsnooze()}>
+							{#snippet icon()}<AlarmClockOff size={14} />{/snippet}
+							{t("snooze.unsnooze")}
+						</DropdownMenuItem>
+					{:else}
+						<DropdownMenuItem onclick={() => window.dispatchEvent(new CustomEvent("lm:snooze"))}>
+							{#snippet icon()}<AlarmClock size={14} />{/snippet}
+							{t("snooze.menu")}
+						</DropdownMenuItem>
+					{/if}
+					{#if inFolder?.role === "junk"}
+						<DropdownMenuItem onclick={() => mail.junk(false)}>
+							{#snippet icon()}<MailCheck size={14} />{/snippet}
+							{t("action.notJunk")}
+						</DropdownMenuItem>
+					{:else}
+						<DropdownMenuItem onclick={() => mail.junk(true)}>
+							{#snippet icon()}<OctagonAlert size={14} />{/snippet}
+							{t("action.junk")}
+						</DropdownMenuItem>
+					{/if}
+				{/if}
 				<DropdownMenuItem onclick={() => mail.setFlags([keyOfMessage(m)], { seen: !m.flags.seen })}>
 					{#snippet icon()}{#if m.flags.seen}<Mail size={14} />{:else}<MailOpen size={14} />{/if}{/snippet}
 					{m.flags.seen ? t("action.markUnread") : t("action.markRead")}
@@ -310,7 +359,7 @@
 				<div class="lm-reader__sender">
 					<Avatar size="md" fallback={initials(m.from[0])} alt="" decorative />
 					<div class="lm-reader__who">
-						<div class="lm-reader__from">
+						<div class="lm-reader__from" data-ca-audit-ignore="text-zoom, text-spacing: the details show the whole address">
 							{#each m.from as a (a.email)}
 								{@render addressMenu(a)}
 								<span class="lm-hint lm-ellipsis">&lt;{a.email}&gt;</span>
@@ -480,14 +529,20 @@
 								</div>
 								{#if isKeyFile(a)}
 									<Tooltip content={t("pgp.importKey")}>
-										<IconButton variant="text" size="sm" aria-label={t("pgp.importKey")} onclick={() => pgp.importAttachment(m, a)}><KeyRound size={15} /></IconButton>
+										{#snippet triggerChild(props)}
+											<IconButton {...props} variant="ghost" size="sm" aria-label={t("pgp.importKey")} onclick={() => pgp.importAttachment(m, a)}><KeyRound size={15} /></IconButton>
+										{/snippet}
 									</Tooltip>
 								{/if}
 								<Tooltip content={isDesktop ? t("attachment.open") : t("attachment.preview")}>
-									<IconButton variant="text" size="sm" aria-label={t("attachment.open")} onclick={() => openAttachment(m.folder, m.uid, a.part, m.account)}><ExternalLink size={15} /></IconButton>
+									{#snippet triggerChild(props)}
+										<IconButton {...props} variant="ghost" size="sm" aria-label={t("attachment.open")} onclick={() => openAttachment(m.folder, m.uid, a.part, m.account)}><ExternalLink size={15} /></IconButton>
+									{/snippet}
 								</Tooltip>
 								<Tooltip content={t("attachment.download")}>
-									<IconButton variant="text" size="sm" aria-label={t("attachment.download")} onclick={() => saveAttachment(m.folder, m.uid, a.part, m.account)}><Download size={15} /></IconButton>
+									{#snippet triggerChild(props)}
+										<IconButton {...props} variant="ghost" size="sm" aria-label={t("attachment.download")} onclick={() => saveAttachment(m.folder, m.uid, a.part, m.account)}><Download size={15} /></IconButton>
+									{/snippet}
 								</Tooltip>
 							</li>
 						{/each}
@@ -521,6 +576,9 @@
 		place-items: center;
 		padding: var(--ca-space-8);
 	}
+	.lm-reader {
+		container-type: inline-size;
+	}
 	.lm-reader__loading {
 		display: flex;
 		flex-direction: column;
@@ -533,6 +591,7 @@
 		scrollbar-width: none;
 	}
 	.lm-reader__more {
+		flex-shrink: 0;
 		width: var(--lm-control);
 		height: var(--lm-control);
 		display: grid;
@@ -568,7 +627,7 @@
 		flex: 1;
 		margin: 0;
 		font-size: var(--ca-font-size-xl);
-		line-height: 1.3;
+		line-height: var(--ca-line-height-tight);
 		font-weight: 700;
 		overflow-wrap: anywhere;
 	}
@@ -576,7 +635,7 @@
 		border: 0;
 		background: transparent;
 		padding: var(--ca-space-1-5);
-		color: var(--ca-text-tertiary, var(--ca-text-secondary));
+		color: var(--ca-text-secondary);
 		cursor: pointer;
 	}
 	.lm-reader__flag--on {
@@ -606,6 +665,7 @@
 	}
 	.lm-addr {
 		border: 0;
+		min-height: var(--lm-tool-sm);
 		padding: 0;
 		background: transparent;
 		color: var(--ca-text-primary);
@@ -619,7 +679,7 @@
 	.lm-reader__to {
 		text-align: left;
 		border: 0;
-		padding: 0;
+		padding: var(--ca-space-1) 0;
 		background: transparent;
 		color: var(--ca-text-secondary);
 		font: inherit;
@@ -655,13 +715,13 @@
 		gap: var(--ca-space-2-5);
 		margin: 0 var(--ca-space-7) var(--ca-space-3-5);
 		padding: var(--ca-space-2-5) var(--ca-space-4);
-		border: 1px solid var(--ca-outline-default);
+		border: 1px solid var(--lm-edge-frame);
 		border-left: var(--lm-accent) solid var(--lm-signal);
 		background: var(--ca-surface-sunken);
 		font-size: var(--ca-font-size-button);
 	}
 	.lm-banner--quiet {
-		border-left-color: var(--ca-outline-default);
+		border-left-color: var(--lm-edge-frame);
 	}
 	.lm-banner--danger {
 		border-color: var(--lm-danger);
@@ -695,7 +755,7 @@
 	}
 	.lm-thread {
 		margin: 0 var(--ca-space-7) var(--ca-space-4);
-		border: 1px solid var(--ca-outline-subtle);
+		border: 1px solid var(--ca-edge-surface);
 	}
 	.lm-thread__toggle {
 		width: 100%;
@@ -725,7 +785,7 @@
 		align-items: center;
 		padding: var(--ca-space-2-5) var(--ca-space-4);
 		border: 0;
-		border-top: 1px solid var(--ca-outline-subtle);
+		border-top: 1px solid var(--ca-edge-separator);
 		background: transparent;
 		color: var(--ca-text-secondary);
 		font: inherit;
@@ -757,7 +817,7 @@
 		width: var(--lm-thumb-w);
 		height: var(--lm-thumb-h);
 		padding: 0;
-		border: 1px solid var(--ca-outline-default);
+		border: 1px solid var(--lm-edge-frame);
 		background: var(--ca-surface-sunken);
 		cursor: zoom-in;
 		overflow: hidden;
@@ -770,7 +830,7 @@
 	}
 	.lm-files {
 		margin: var(--ca-space-2-5) var(--ca-space-7) var(--ca-space-10);
-		border-top: 1px solid var(--ca-outline-subtle);
+		border-top: 1px solid var(--ca-edge-separator);
 		padding-top: var(--ca-space-4);
 	}
 	.lm-files__head {
@@ -791,7 +851,7 @@
 		align-items: center;
 		gap: var(--ca-space-3-5);
 		padding: var(--ca-space-2-5) var(--ca-space-2) var(--ca-space-2-5) var(--ca-space-3-5);
-		border: 1px solid var(--ca-outline-default);
+		border: 1px solid var(--lm-edge-frame);
 		background: var(--ca-surface-sunken);
 		color: var(--ca-text-secondary);
 	}
@@ -814,12 +874,13 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
-	@media (max-width: 1100px) {
+	/* By the pane's own width: the reader can be narrow in a wide window. */
+	@container (max-width: 520px) {
 		.lm-hide-narrow {
 			display: none;
 		}
 	}
-	@media (max-width: 520px) {
+	@container (max-width: 400px) {
 		.lm-hide-phone {
 			display: none;
 		}

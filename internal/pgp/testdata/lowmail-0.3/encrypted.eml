@@ -1,0 +1,54 @@
+Autocrypt: addr=alice@lowmail.test; keydata=
+ xjMEay9JJBYJKwYBBAHaRw8BAQdAbjrYGMibQZEcUQOPXOropOEOHJJXU1NdsWqOtPbc01fN
+ H0FsaWNlIFRlc3QgPGFsaWNlQGxvd21haWwudGVzdD7CigQTFggAMgUCay9JKRYhBKJI5nWm
+ OPbjUqaSSWvx56FLaxwPAhsDAh4BAwsJBwMVCAoBFgEnAhkBAAoJEGvx56FLaxwPa5AA+wcX
+ nE437kPVN6W37J06dYe/jQcbNAr/9acaWT8v3EIcAP9JsjJ9lB9Ye2xBxgrCEQSodLEE7mEE
+ m7P12Qtrv42OB844BGsvSSQSCisGAQQBl1UBBQEBB0CbYfOXapiwl1lBiVsXWTomQimCKhx4
+ 54SG0jqi3veALgMBCAfCeAQYFggAIAUCay9JKwIbDBYhBKJI5nWmOPbjUqaSSWvx56FLaxwP
+ AAoJEGvx56FLaxwPwYMBAMa1L6oWgJqSD/SJww04fWaqHsRDnTUEsWlBWnkZrE5GAQC8IJBF
+ B3mr3TOv3iHVfOODEr9k3Ja7k5jRVZLICedaDw==
+From: <alice@lowmail.test>
+Subject: enc
+Message-ID: <404d865d-e0b5-4f8d-9bd9-ae27bc0a97d7@lowmail.test>
+Date: Sat, 26 Dec 2026 05:11:36 +0000
+User-Agent: LowMail/0.3.0
+To: <bob@lowmail.test>
+MIME-Version: 1.0
+Content-Type: multipart/encrypted;
+ protocol="application/pgp-encrypted"; boundary="lm-pgp-a891884a495f47ac869178cefaa461b9"
+
+This is an OpenPGP/MIME encrypted message (RFC 4880 and 3156)
+--lm-pgp-a891884a495f47ac869178cefaa461b9
+Content-Type: application/pgp-encrypted
+Content-Description: PGP/MIME version identification
+
+Version: 1
+
+--lm-pgp-a891884a495f47ac869178cefaa461b9
+Content-Type: application/octet-stream; name="encrypted.asc"
+Content-Description: OpenPGP encrypted message
+Content-Disposition: inline; filename="encrypted.asc"
+
+-----BEGIN PGP MESSAGE-----
+
+wV4DPr1qWzdsvM8SAQdAInEPw7IyMqBolTy4UOakPbp0l1C86EQL3UqFFj6Wsl4w
+SzGwQD20nsBJFh2erF3oBiaks3YV2Tergv2956cYJspuBvye2WeVKZpz3wXmYQQm
+wV4DQMU76jCWerMSAQdAAXSgU6zIhatncaMMOAje9icCNZdSQhF+qurIlwlWH14w
+8LTpEeFfYzlEKEaKBSeGY5rAhh5Vq6AZwFvEH9baim1InmagLpLQmnXZxLUIJ6ZU
+0sGaAd6sowlqvIqaYTkWwnEjCeI3fC65XvXuq+enNrjK17u50SmGfsu56oQCSXUo
+b+JIt9MzpnwVSE5/IVbBrBKLohOA6Y9b/h8qKSYujyCptY1yg177je9qaozXnyFC
+ugBb0ut2HKEQNWPe2N4EY7JeoPFxrRyptnIIGWHl9KbI0ejYlIGE3+LHdquEwCXG
+ckUfyL8GDf6ezQGllcy/6ODH9RM6koOiEcfcXa2xcPjrKvdxe3XOBeFfm3RME8gg
+pV5iAbokumM2Jt1K3M7Y0AEdxrY8HE7Woggmw2titC9uqQL7xPQxaUZqeETonZA5
+tLp058SUWBxBzziuVM+775YqmuIsMexdYcQETj/jxF4XeEP0tYBg2pG1gxMifHr4
++Cwjvoke1QAKAQwRtPIuytIiHBll8ZmnF0HLp2D72nT1hxAIM7Bcl0cxn5BUMmA0
+vZ8HDo9H05XSskA9jZHHiUkkau27DOlwgcgximN3rI8roziEIisgk9e8Vw4oMPgZ
+eoKh1qaVgFGJXgQ8ZFmxT9abVBy/Kg3m+GokQlh/E7TnDr5MA2eSy1I/kl9Yda4P
+kb5koKuPN9+9mFfZPUWmhPL8icBlSftFU3HxsmETwDsRVhHReSfrv/bFMDlSSSZO
+pk/2uvw9NxS0nBVLlVxndGHPwKDBBNgjvhj0ySCZDWAvyOHwB3iym/dR1LfIB38s
+HCogPhyGJ7HayakaXM8f71Kucgmu9vt2tUCyJraY48CNE3et4WjiBO1pxiNUDtXe
++fhA9dLUZU/RtYiN84EGKmzIeVFqtvkP82b+knc=
+=Jn6N
+-----END PGP MESSAGE-----
+--lm-pgp-a891884a495f47ac869178cefaa461b9--
+

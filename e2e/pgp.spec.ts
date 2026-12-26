@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { alice, bob, findMessage, goTo, messageBody, openMessage, railButton, signIn, typeBody, unique } from "./helpers";
 
-/** The demo key of alice and its passphrase (crates/lowmail-testserver/src/pgp_demo). */
-const ALICE_KEY = readFileSync(new URL("../crates/lowmail-testserver/src/pgp_demo/alice.sec.asc", import.meta.url), "utf8");
+/** The demo key of alice and its passphrase (internal/testserver/pgpdemo). */
+const ALICE_KEY = readFileSync(new URL("../internal/testserver/pgpdemo/alice.sec.asc", import.meta.url), "utf8");
 const PASSPHRASE = "lowmail-demo";
 
 async function openPgpSettings(page: Page) {
@@ -39,6 +39,11 @@ test("an encrypted message opens once the key is unlocked, and a signed one veri
 	await keys.getByRole("button", { name: "Lock", exact: true }).click();
 	await expect(keys).toContainText("Locked");
 	await expect(keys).not.toContainText("Unlocked");
+	// On a phone the key keeps its room: the buttons go under it.
+	const size = page.viewportSize()!;
+	await page.setViewportSize({ width: 390, height: 844 });
+	expect((await keys.getByText("Alice <alice@lowmail.test>").boundingBox())!.width).toBeGreaterThan(150);
+	await page.setViewportSize(size);
 
 	// The encrypted demo message asks for the key, then shows its text.
 	const encrypted = "Plano do projeto Aurora (criptografado)";
@@ -54,6 +59,10 @@ test("an encrypted message opens once the key is unlocked, and a signed one veri
 	await expect(badge).toContainText("Encrypted");
 	await expect(badge).toContainText("(verified)");
 	await expect(page.getByRole("region", { name: "Attachments" })).toContainText("orcamento-aurora.csv");
+	// In a narrow reader too, all of it can be read.
+	await page.setViewportSize({ width: 320, height: 844 });
+	expect(await badge.evaluate((b) => [b.scrollWidth - b.clientWidth, b.scrollHeight - b.clientHeight])).toEqual([0, 0]);
+	await page.setViewportSize(size);
 
 	// A signed message to bob, who learns alice's key from its Autocrypt header.
 	const subject = unique("Mensagem assinada");
@@ -63,7 +72,7 @@ test("an encrypted message opens once the key is unlocked, and a signed one veri
 	const to = page.getByRole("combobox", { name: "To" });
 	await to.fill(bob.email);
 	await to.press("Enter");
-	await expect(page.getByRole("button", { name: `Remove ${bob.email}` })).toBeVisible();
+	await expect(page.getByRole("button", { name: /^Remove (Bob|bob@lowmail\.test)$/ })).toBeVisible();
 	await page.getByRole("textbox", { name: "Subject" }).fill(subject);
 	await typeBody(page, text);
 	await page.getByRole("switch", { name: "Sign" }).check();

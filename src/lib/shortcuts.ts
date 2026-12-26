@@ -66,8 +66,29 @@ function typing(target: EventTarget | null) {
 	return !!el?.closest?.("input, textarea, select, [contenteditable=''], [contenteditable='true'], iframe");
 }
 
+/** The button or link with the focus: Enter is its own. */
+function button(target: EventTarget | null) {
+	return (target as HTMLElement | null)?.closest?.<HTMLElement>("button, a, [role='button']");
+}
+
+/** Moves in the list, which takes Enter back from the last button pressed. */
+function step(by: 1 | -1, e: KeyboardEvent) {
+	button(e.target)?.blur();
+	mail.move(by, e.shiftKey);
+}
+
+/** Attached to forms with date and time pickers: their parts are not inputs,
+ * so Enter in them does not submit the form by itself. */
+export function submitOnEnter(form: HTMLFormElement) {
+	form.addEventListener("keydown", (e) => {
+		if (e.key !== "Enter" || e.defaultPrevented || (e.target as Element).getAttribute("role") !== "spinbutton") return;
+		e.preventDefault();
+		form.requestSubmit();
+	});
+}
+
 export function modalOpen() {
-	return !!document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"], dialog[open], [role="menu"]');
+	return !!document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"], dialog[open], [role="menu"]:not([data-state="closed"])');
 }
 
 /** The message the reply/forward shortcuts and commands act on. */
@@ -96,8 +117,9 @@ export function handleShortcut(e: KeyboardEvent) {
 	else if (k === "r" && source()) void compose.open("reply", source());
 	else if (k === "a" && source()) void compose.open("replyAll", source());
 	else if (k === "f" && source()) void compose.open("forward", source());
-	else if (k === "j" || k === "ArrowDown") mail.move(1, e.shiftKey);
-	else if (k === "k" || k === "ArrowUp") mail.move(-1, e.shiftKey);
+	else if (k === "j" || k === "ArrowDown") step(1, e);
+	else if (k === "k" || k === "ArrowUp") step(-1, e);
+	else if (k === "Enter" && button(e.target)) handled = false;
 	else if ((k === "Enter" || k === "o") && mail.focused) void mail.openRow(mail.focused);
 	else if ((k === "ArrowRight" || k === "ArrowLeft") && !e.shiftKey) handled = mail.expand(k === "ArrowRight");
 	else if (k === "Escape") {

@@ -1,0 +1,51 @@
+import groovy.json.JsonSlurper
+
+plugins {
+    id 'com.android.application'
+}
+
+// Every build of LowMail takes its version from package.json. The version
+// code keeps the formula of the Tauri builds (up to 0.3.0): Android installs
+// an update only when this number does not go down.
+def appVersion = new JsonSlurper().parse(rootProject.file('../../package.json')).version
+def numbers = appVersion.tokenize('.').collect { it.toInteger() }
+
+android {
+    // Also the package of MainActivity: home screens keep an icon by that name.
+    namespace = 'dev.lowbloat.lowmail'
+    compileSdk = 37
+
+    defaultConfig {
+        applicationId = 'dev.lowbloat.lowmail'
+        minSdk = 24
+        targetSdk = 37
+        versionCode = numbers[0] * 1000000 + numbers[1] * 1000 + numbers[2]
+        versionName = appVersion
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    // The Go linker already left the symbols out (android_build.sh), and
+    // Android's strip does not know what else a Go library needs.
+    packaging {
+        jniLibs {
+            keepDebugSymbols.add('**/libwails.so')
+        }
+    }
+}
+
+// No signing configuration: the release workflow aligns and signs the APK in
+// a step of its own, so the key never reaches Gradle or its plugins.
+
+dependencies {
+    implementation 'androidx.activity:activity:1.10.1'
+    implementation 'androidx.appcompat:appcompat:1.7.1'
+    implementation 'androidx.webkit:webkit:1.14.0'
+}

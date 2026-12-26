@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- public/favicon.svg without its square, sized so that the 72dp a launcher
+     shows of the 108dp are the logo. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="1.8"
+        android:scaleY="1.8"
+        android:translateX="18"
+        android:translateY="18">
+        <path
+            android:fillColor="@color/logo_ink"
+            android:pathData="M8,11h24v18H8z" />
+        <path
+            android:fillColor="@color/logo_paper"
+            android:pathData="M8,11h24L20,21.5z" />
+    </group>
+</vector>

@@ -1,7 +1,7 @@
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test, type Page } from "@playwright/test";
-import { alice, findMessage, goTo, labelled, openMessage, signIn, unique } from "./helpers";
+import { alice, findMessage, goTo, labelled, openMessage, railButton, signIn, unique } from "./helpers";
 import { deliver } from "./smtp";
 
 /**
@@ -98,6 +98,16 @@ async function saveAi(page: Page): Promise<string> {
 async function chooseProvider(page: Page, name: string) {
 	await page.getByLabel("Provider", { exact: true }).click();
 	await page.getByRole("option", { name, exact: true }).click();
+}
+
+/** Turns the assistant on, with the stub as its provider. */
+async function turnOn(page: Page) {
+	await openAiSettings(page);
+	await page.getByRole("switch", { name: "Turn on the AI assistant" }).check();
+	await chooseProvider(page, "OpenAI-compatible endpoint");
+	await page.getByRole("textbox", { name: "Model" }).fill("stub-model");
+	await page.getByRole("textbox", { name: "Endpoint address", exact: true }).fill(`${base}/v1`);
+	await saveAi(page);
 }
 
 /** A message from a stranger, with text that tries to steer the model. */
@@ -206,4 +216,24 @@ test("drafts a reply into the editor for review, never sending it", async ({ pag
 
 	await labelled(page, "Discard").click();
 	await page.getByRole("alertdialog").getByRole("button", { name: "Discard" }).click();
+});
+
+test("with the assistant on, the reader's menu is still on the screen", async ({ page }) => {
+	await turnOn(page);
+	await goTo(page, "Mail");
+	await page.setViewportSize({ width: 1024, height: 700 });
+	await openMessage(page, "Inbox", "Almoço sexta?");
+	await expect(labelled(page, "AI assistant").last()).toBeVisible();
+	await expect(labelled(page, "More actions")).toBeInViewport({ ratio: 1 });
+});
+
+test.describe("on a small phone", () => {
+	test.use({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+
+	test("with the assistant on, the editor's options are still on the screen", async ({ page }) => {
+		await turnOn(page);
+		await railButton(page, "Compose").click();
+		await expect(labelled(page, "AI assistant")).toBeVisible();
+		await expect(page.getByRole("button", { name: "Options" })).toBeInViewport({ ratio: 1 });
+	});
 });

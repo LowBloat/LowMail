@@ -12,33 +12,39 @@
 	--lm-unread: var(--ca-text-primary);
 	--lm-flag: var(--ca-semantic-warning);
 	--lm-danger: var(--ca-semantic-error);
-	--lm-row-h: 58px;
-	--lm-row-h-single: 34px;
+	--lm-row-h: calc(58 * var(--lm-px));
+	--lm-row-h-single: calc(34 * var(--lm-px));
 	--lm-rail-w: 52px;
 
 	/*
 	 * Layout sizes. Spacing and type come from --ca-space-* and
 	 * --ca-font-size-*; these are the fixed sizes of LowMail's own parts.
+	 * What holds a line of text counts in --lm-px, a pixel at the kit's root size
+	 * of 15px, so it grows with the browser's text size.
 	 */
+	--lm-px: calc(1rem / 15);
 	--lm-stroke: 2px;
+	/* Framed parts (attachments, notices, chips) on flat panes: firmer than the kit's hairline. */
+	--lm-edge-frame: var(--ca-outline-default);
+	/* HTML mail is designed for white paper, in the dark theme too. */
+	--lm-paper: white;
 	--lm-accent: 3px;
 	--lm-lift: 4px;
 	--lm-resizer: 5px;
 	--lm-dot: 8px;
-	--lm-glyph: 10px;
 	--lm-icon: 16px;
-	--lm-tool-sm: 22px;
+	--lm-tool-sm: calc(24 * var(--lm-px));
 	--lm-swatch: 24px;
-	--lm-control-sm: 26px;
-	--lm-tool: 28px;
-	--lm-tool-wide: 30px;
-	--lm-control: 32px;
-	--lm-nav-row: 32px;
-	--lm-menu-row: 34px;
-	--lm-control-lg: 36px;
-	--lm-field-row: 38px;
+	--lm-control-sm: calc(26 * var(--lm-px));
+	--lm-tool: calc(28 * var(--lm-px));
+	--lm-tool-wide: calc(30 * var(--lm-px));
+	--lm-control: calc(32 * var(--lm-px));
+	--lm-nav-row: calc(32 * var(--lm-px));
+	--lm-menu-row: calc(34 * var(--lm-px));
+	--lm-control-lg: calc(36 * var(--lm-px));
+	--lm-field-row: calc(38 * var(--lm-px));
 	--lm-rail-item: 38px;
-	--lm-bar: 44px;
+	--lm-bar: calc(44 * var(--lm-px));
 	--lm-label-w: 64px;
 	--lm-menu-min-w: 140px;
 	--lm-notes-max-h: min(50vh, 420px);
@@ -48,8 +54,6 @@
 
 	/* Desktop window */
 	--lm-titlebar-h: 34px;
-	--lm-caption-button-w: 46px;
-	--lm-mac-lights-w: 78px;
 
 	/* Message list and reader */
 	--lm-filters-w: 290px;
@@ -83,7 +87,6 @@
 	--lm-script-max-h: 260px;
 	--lm-rule-select-w: 180px;
 	--lm-rule-select-wide-w: 240px;
-	--lm-folder-move-w: 150px;
 	--lm-host-min-w: 200px;
 	--lm-port-w: 110px;
 
@@ -95,6 +98,10 @@
 	--lm-agenda-cell-min-h: 96px;
 	--lm-agenda-time-w: 132px;
 	--lm-agenda-day-w: 48px;
+	--lm-event-field-min-w: 190px;
+	/* Menus take the height the window has: at the kit's 32rem, rows as high as
+	 * a finger leave the last ones out, and nothing shows that it scrolls. */
+	--ca-menu-max: 100vh;
 }
 
 :root.dark {
@@ -104,8 +111,18 @@
 }
 
 :root[data-density="comfortable"] {
-	--lm-row-h: 68px;
-	--lm-row-h-single: 42px;
+	--lm-row-h: calc(68 * var(--lm-px));
+	--lm-row-h-single: calc(42 * var(--lm-px));
+}
+
+/* Rows and the rail are as high as a finger is wide; the bars keep their small tools. */
+@media (pointer: coarse) {
+	:root {
+		--lm-rail-item: 44px;
+		--lm-nav-row: calc(44 * var(--lm-px));
+		--lm-menu-row: calc(44 * var(--lm-px));
+		--lm-control-lg: calc(44 * var(--lm-px));
+	}
 }
 
 html,
@@ -126,7 +143,7 @@ body {
 /* Work app: denser than a website, 14px body text. */
 body {
 	font-size: var(--ca-font-size-body1);
-	line-height: 1.45;
+	line-height: var(--ca-line-height-snug);
 }
 
 /* Zero radius and no decorative shadows, like the rest of LowBloat. */
@@ -150,6 +167,12 @@ body {
 	font-weight: 650;
 }
 
+/* A popover taller than the window scrolls, as the kit's menus do. */
+.ca-popover-content {
+	max-block-size: var(--ca-available-height, calc(var(--ca-vh) - var(--ca-space-8)));
+	overflow-y: auto;
+}
+
 ::selection {
 	background: var(--lm-selection);
 }
@@ -157,6 +180,15 @@ body {
 * {
 	scrollbar-width: thin;
 	scrollbar-color: var(--ca-outline-default) transparent;
+}
+
+/* The focus ring is drawn inside (theme.ts): on what is filled with its own colour it was not seen. */
+.ca-switch,
+.ca-checkbox:not([data-ca-edge]),
+.ca-btn--filled,
+.ca-icon-btn--filled,
+.lm-rail__compose {
+	--ca-focus-offset: var(--lm-stroke);
 }
 
 @media (pointer: fine) {
@@ -181,7 +213,7 @@ body {
 	flex-shrink: 0;
 	min-height: var(--lm-bar);
 	padding: 0 var(--ca-space-2-5);
-	border-bottom: 1px solid var(--ca-outline-subtle);
+	border-bottom: 1px solid var(--ca-edge-separator);
 	background: var(--ca-surface-base);
 }
 
@@ -209,7 +241,7 @@ body {
 }
 
 .lm-hint {
-	color: var(--ca-text-tertiary, var(--ca-text-secondary));
+	color: var(--ca-text-secondary);
 	font-size: var(--ca-font-size-body2);
 }
 
@@ -252,16 +284,11 @@ body {
 	inset: calc((var(--lm-resizer) - 1px) / 2) 0;
 }
 
-/*
- * Visible keyboard focus everywhere. In the kit's base layer so components
- * that draw their own focus (a text field's border) can turn it off: an
- * unlayered rule would win over theirs and draw a second ring inside.
- */
-@layer ca.base {
-	:focus-visible {
-		outline: var(--lm-stroke) solid var(--lm-signal);
-		outline-offset: calc(-1 * var(--lm-stroke));
-	}
+/* The app's own fields; the kit's bring this colour with them. */
+input::placeholder,
+textarea::placeholder {
+	color: var(--ca-text-hint);
+	opacity: 1;
 }
 
 kbd,
@@ -269,7 +296,7 @@ kbd,
 	font-family: var(--ca-font-mono);
 	font-size: var(--ca-font-size-caption);
 	padding: 1px var(--ca-space-1-5);
-	border: 1px solid var(--ca-outline-default);
+	border: 1px solid var(--lm-edge-frame);
 	background: var(--ca-surface-sunken);
 }
 
@@ -298,13 +325,7 @@ kbd,
 	background: var(--lm-row-hover);
 }
 
-/* Server details in toasts can be long words (addresses, URLs). */
-.ca-toaster {
-	max-width: calc(100vw - 2 * var(--ca-space-5));
-	overflow-wrap: anywhere;
-}
-
-/* labels-snooze-schedule: the label palette (model.rs LABEL_COLORS) and its
+/* labels-snooze-schedule: the label palette (internal/model) and its
  * chips. The colours are the kit's swatch presets; chips mix them with the
  * surface and the text colour, so they read in light and dark. */
 :root {
@@ -316,7 +337,7 @@ kbd,
 	--lm-label-ocean: var(--ca-preset-swatch-ocean);
 	--lm-label-violet: var(--ca-preset-swatch-violet);
 	--lm-label-rose: var(--ca-preset-swatch-rose);
-	--lm-label-h: 18px;
+	--lm-label-h: calc(18 * var(--lm-px));
 	--lm-label-max-w: 140px;
 	--lm-label-dot: 10px;
 }

@@ -6,14 +6,14 @@
  *   bun run build
  *   bun run e2e
  *
- * e2e/server.ts builds this checkout's server with `--features demo` (cargo
- * only rebuilds what changed) and runs a copy of it from the run folder.
+ * e2e/server.ts builds this checkout's server with `-tags demo` (Go only
+ * rebuilds what changed) into the run folder.
  *
  * Environment:
  *   E2E_PORT          web port (18480); E2E_IMAP_PORT, E2E_SMTP_PORT,
  *                     E2E_SIEVE_PORT the demo mail server (11143, 11025, 14190)
  *   E2E_DAV_PORT      the demo CalDAV/CardDAV server (15232)
- *   E2E_SERVER_BIN    run this `lowmail` binary (built with `--features demo`)
+ *   E2E_SERVER_BIN    run this `lowmail` binary (built with `-tags demo`)
  *                     instead of building one
  *   E2E_CHANNEL       a browser installed on this machine instead of the
  *                     bundled Chromium, e.g. `msedge` or `chrome`

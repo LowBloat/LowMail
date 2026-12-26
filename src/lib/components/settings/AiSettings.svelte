@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Alert, Button, FormSection, Row, Select, Spinner, Stack, Switch, TextField, toast } from "@codeatlasdev/ui";
+	import { Alert, Button, FormSection, Flex, Select, Spinner, Stack, Switch, TextField, toast } from "@codeatlasdev/ui";
 	import { ShieldCheck } from "@lucide/svelte";
 	import { onMount } from "svelte";
 	import type { AiProvider } from "../../ai";
@@ -72,7 +72,7 @@
 	<Alert severity="info">{t("ai.unavailable")}</Alert>
 {:else}
 	<FormSection layout="stack">
-		<Stack gap={12}>
+		<Stack gap="5">
 			<Switch label={t("ai.enable")} bind:checked={enabled} />
 			<Select label={t("ai.provider")} value={provider} options={providers} onchange={(v) => (provider = v as AiProvider)} />
 			{#if provider === "server"}
@@ -96,11 +96,11 @@
 					bind:value={baseUrl}
 				/>
 				{#if !askKey}
-					<Row gap={8} align="center" wrap>
+					<Flex gap="2" align="center" wrap>
 						<span class="lm-key"><ShieldCheck size={16} aria-hidden="true" />{t("ai.keySaved")}</span>
 						<Button size="sm" variant="outlined" onclick={() => (replacing = true)}>{t("ai.keyReplace")}</Button>
 						<Button size="sm" variant="ghost" disabled={saving} onclick={() => save(true)}>{t("ai.keyRemove")}</Button>
-					</Row>
+					</Flex>
 				{:else}
 					<TextField
 						label={t("ai.apiKey")}
@@ -115,10 +115,10 @@
 			{/if}
 			<Alert severity="info" title={t("ai.privacyTitle")}>{t("ai.privacy")}</Alert>
 			{#if error}<Alert severity="error" title={error}>{detail}</Alert>{/if}
-			<Row justify="flex-end" gap={8}>
+			<Flex justify="end" gap="2">
 				{#if replacing}<Button variant="ghost" onclick={() => ((replacing = false), (apiKey = ""))}>{t("action.cancel")}</Button>{/if}
 				<Button variant="filled" loading={saving} onclick={() => save()}>{t("action.save")}</Button>
-			</Row>
+			</Flex>
 		</Stack>
 	</FormSection>
 {/if}

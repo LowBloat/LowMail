@@ -1,6 +1,6 @@
 /**
  * "Undo send": messages the engine holds for a few seconds before sending
- * (crates/lowmail-core/src/outbox.rs). The snackbar counts down the newest
+ * (internal/outbox). The snackbar counts down the newest
  * one; undo takes it back from the engine and reopens the editor as it was.
  * The engine keeps the timer, so closing the page neither loses a held
  * message nor sends it early. On the desktop every held message remembers

@@ -3,7 +3,7 @@
  * signature of the chosen identity, attachments, autosave and sending.
  */
 import { toast } from "@codeatlasdev/ui";
-import { callAs, currentAccountId, isDesktop, upload as uploadFiles } from "../api";
+import { callAs, currentAccountId, isDesktop, upload } from "../api";
 import { errorText, i18n, t } from "../i18n/index.svelte";
 import { escapeHtml, htmlToText, whenText } from "../format";
 import { SIGNATURE_CLASS, plainToHtml, signatureBlock } from "../editor/html";
@@ -61,6 +61,8 @@ export interface PendingUpload {
 	id: number;
 	name: string;
 	size: number;
+	/** How much of it is there; undefined when that is not known. */
+	sent?: number;
 }
 
 class ComposeState {
@@ -195,6 +197,9 @@ class ComposeState {
 
 	/** Set by the editor: hands over the last keystrokes before an action. */
 	flushEditor: (() => void) | null = null;
+	/** Set by the open editor: turns what is still typed in the recipient
+	 * fields into recipients and returns what is not an address. */
+	takeRecipients: (() => string[]) | null = null;
 	private savePromise: Promise<boolean> | null = null;
 
 	private flush() {
@@ -254,16 +259,21 @@ class ComposeState {
 		const entries = files.map((f) => ({ id: ++this.uploadSeq, name: f.name, size: f.size }));
 		this.uploading = [...this.uploading, ...entries];
 		const account = this.account ?? currentAccountId();
-		try {
-			const uploads = await uploadFiles(files, account);
-			// The message may have been closed or replaced while uploading.
-			if (this.draft === d) for (const u of uploads) this.attach(u);
-			else for (const u of uploads) void callAs(account, "uploads.delete", { id: u.id }).catch(() => {});
-		} catch (e) {
-			toast.error(errorText(e));
-		} finally {
-			const ids = new Set(entries.map((e) => e.id));
-			this.uploading = this.uploading.filter((u) => !ids.has(u.id));
+		for (const [i, { id }] of entries.entries()) {
+			try {
+				// The message may be closed or replaced while uploading.
+				if (this.draft !== d) continue;
+				const u = await upload(files[i], account, (sent) => {
+					const entry = this.uploading.find((e) => e.id === id);
+					if (entry) entry.sent = sent;
+				});
+				if (this.draft === d) this.attach(u);
+				else void callAs(account, "uploads.delete", { id: u.id }).catch(() => {});
+			} catch (e) {
+				toast.error(files[i].name, { description: errorText(e) });
+			} finally {
+				this.uploading = this.uploading.filter((e) => e.id !== id);
+			}
 		}
 	}
 
@@ -350,6 +360,12 @@ class ComposeState {
 
 	/** The checks before a message goes out: recipients, subject, files. */
 	private async readyToSend(d: Draft): Promise<boolean> {
+		// Never sent without someone the field still shows.
+		const invalid = this.takeRecipients?.() ?? [];
+		if (invalid.length) {
+			toast.error(t("compose.invalidAddress", { list: invalid.join(", ") }), { duration: 10_000 });
+			return false;
+		}
 		if (!d.to.length && !d.cc.length && !d.bcc.length) {
 			toast.error(t("compose.noRecipients"));
 			return false;
@@ -387,12 +403,12 @@ class ComposeState {
 	}
 
 	/** Schedules the message for `sendAt` (ms since the epoch): the engine
-	 * keeps it with its files and sends it then (scheduled.rs). */
+	 * keeps it with its files and sends it then (internal/scheduled). */
 	async schedule(sendAt: number) {
 		this.flush();
 		const d = this.draft;
 		if (d?.pgp?.sign || d?.pgp?.encrypt) {
-			// The key may be locked when the time comes (scheduled.rs).
+			// The key may be locked when the time comes (internal/scheduled).
 			toast.error(t("pgp.compose.noSchedule"), { duration: 10_000 });
 			return;
 		}

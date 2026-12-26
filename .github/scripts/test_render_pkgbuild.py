@@ -20,12 +20,12 @@ class RenderTest(unittest.TestCase):
     def test_local_recipe_packages_the_built_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             build = Path(tmp)
-            for name in ["lowmail-desktop", "lowmail.desktop", "lowmail.png"]:
+            for name in ["lowmail-desktop", "lowmail.desktop", "lowmail.png", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_LICENSES.txt"]:
                 (build / name).write_bytes(name.encode())
             text = render_local("1.2.3", build)
-            expected = sha256(build / "lowmail-desktop")
-        self.assertIn(expected, text)
-        self.assertIn("source=('lowmail-desktop' 'lowmail.desktop' 'lowmail.png')", text)
+            for path in build.iterdir():
+                self.assertIn(sha256(path), text)
+                self.assertIn(f"'{path.name}'", text)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
 	 * to the engine and is cleared from this field at once; on the web the
 	 * unlocked key stays in the server's memory for the session.
 	 */
-	import { Button, Dialog, Row, TextField } from "@codeatlasdev/ui";
+	import { Button, Dialog, Flex, TextField } from "@codeatlasdev/ui";
 	import { focusTextField } from "@codeatlasdev/ui/actions";
 	import { isDesktop } from "../api";
 	import { pgp } from "../state/pgp.svelte";
@@ -51,10 +51,10 @@
 			<TextField label={t("pgp.passphrase")} type="password" autocomplete="off" revealable bind:value={passphrase} bind:ref={input} error={error || undefined} />
 		</form>
 		{#snippet actions()}
-			<Row gap={8} justify="flex-end">
+			<Flex gap="2" justify="end">
 				<Button variant="ghost" onclick={() => pgp.finishUnlock(false)}>{t("action.cancel")}</Button>
 				<Button variant="filled" loading={busy} disabled={!passphrase} onclick={() => submit()}>{t("pgp.unlock.action")}</Button>
-			</Row>
+			</Flex>
 		{/snippet}
 	</Dialog>
 {/if}

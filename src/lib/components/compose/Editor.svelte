@@ -14,7 +14,7 @@
 		DropdownMenuRadioItem,
 		DropdownMenuSeparator,
 		Popover,
-		Row,
+		Flex,
 		Stack,
 		TextField,
 		Tooltip,
@@ -43,7 +43,9 @@
 	import { IS_MAC, shortcutLabel } from "../../app-menu";
 	import { frameTheme } from "../../frame-theme";
 	import { ROOT_ID, applyFrameTheme, frameShell, frameThemeCss } from "../../editor/frame";
-	import { normalizeLink } from "../../editor/html";
+	import { normalizeLink } from "../../links";
+	import { frameSandbox } from "../../mail-frame";
+	import { follow } from "../../open-link";
 	import type { Alignment, MailEditor, TextSize, ToolbarCommand, ToolbarState } from "../../editor/mail-editor";
 	import { t } from "../../i18n/index.svelte";
 
@@ -197,6 +199,7 @@
 				onState: (s) => (toolbar = s),
 				onKeydown: onFrameKeydown,
 				onFiles: (files) => onfiles?.(files),
+				onOpenLink: (href) => void follow(href),
 			});
 			editor.load(body);
 			loadedVersion = version;
@@ -340,10 +343,12 @@
 </script>
 
 <div class="lm-editor">
-	<div class="lm-editor__bar" role="toolbar" aria-label={t("editor.toolbar")}>
+	<div class="lm-editor__bar" role="toolbar" aria-label={t("editor.toolbar")} data-ca-audit-ignore="reimplemented-component: marks, menus, colours and inserts in one bar, not a group of toggles">
 		{#each marks as tool (tool.cmd)}
 			<Tooltip content={tool.label}>
-				<button type="button" class="lm-tool" class:lm-tool--on={tool.on} aria-label={tool.label} aria-pressed={tool.on} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={() => run(tool.cmd)}><tool.icon size={15} /></button>
+				{#snippet triggerChild(props)}
+					<button {...props} type="button" class="lm-tool" class:lm-tool--on={tool.on} aria-label={tool.label} aria-pressed={tool.on} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={() => run(tool.cmd)}><tool.icon size={15} /></button>
+				{/snippet}
 			</Tooltip>
 		{/each}
 		<span class="lm-editor__sep"></span>
@@ -384,36 +389,49 @@
 		<span class="lm-editor__sep"></span>
 		{#each lists as tool (tool.cmd)}
 			<Tooltip content={tool.label}>
-				<button type="button" class="lm-tool" class:lm-tool--on={tool.on} aria-label={tool.label} aria-pressed={tool.on} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={() => run(tool.cmd)}><tool.icon size={15} /></button>
+				{#snippet triggerChild(props)}
+					<button {...props} type="button" class="lm-tool" class:lm-tool--on={tool.on} aria-label={tool.label} aria-pressed={tool.on} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={() => run(tool.cmd)}><tool.icon size={15} /></button>
+				{/snippet}
 			</Tooltip>
 		{/each}
 		<Tooltip content={t("editor.quote")}>
-			<button type="button" class="lm-tool" class:lm-tool--on={toolbar.blockquote} aria-label={t("editor.quote")} aria-pressed={toolbar.blockquote} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={() => run("blockquote")}><Quote size={15} /></button>
+			{#snippet triggerChild(props)}
+				<button {...props} type="button" class="lm-tool" class:lm-tool--on={toolbar.blockquote} aria-label={t("editor.quote")} aria-pressed={toolbar.blockquote} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={() => run("blockquote")}><Quote size={15} /></button>
+			{/snippet}
 		</Tooltip>
 		<span class="lm-editor__sep lm-editor__sep--wide"></span>
 		{#each aligns as tool (tool.value)}
 			<Tooltip content={tool.label}>
-				<button
-					type="button"
-					class="lm-tool lm-tool--wide"
-					class:lm-tool--on={toolbar.align === tool.value && tool.value !== "left"}
-					aria-label={tool.label}
-					aria-pressed={toolbar.align === tool.value}
-					disabled={off}
-					onmousedown={(e) => e.preventDefault()}
-					onclick={() => editor?.setAlign(tool.value)}><tool.icon size={15} /></button
-				>
+				{#snippet triggerChild(props)}
+					<button
+						{...props}
+						type="button"
+						class="lm-tool lm-tool--wide"
+						class:lm-tool--on={toolbar.align === tool.value && tool.value !== "left"}
+						aria-label={tool.label}
+						aria-pressed={toolbar.align === tool.value}
+						disabled={off}
+						onmousedown={(e) => e.preventDefault()}
+						onclick={() => editor?.setAlign(tool.value)}><tool.icon size={15} /></button
+					>
+				{/snippet}
 			</Tooltip>
 		{/each}
 		<span class="lm-editor__sep"></span>
 		<Tooltip content={shortcutLabel(t("editor.linkKey"))}>
-			<button type="button" class="lm-tool" class:lm-tool--on={toolbar.link} aria-label={shortcutLabel(t("editor.linkKey"))} aria-pressed={toolbar.link} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={openLink}><Link size={15} /></button>
+			{#snippet triggerChild(props)}
+				<button {...props} type="button" class="lm-tool" class:lm-tool--on={toolbar.link} aria-label={shortcutLabel(t("editor.linkKey"))} aria-pressed={toolbar.link} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={openLink}><Link size={15} /></button>
+			{/snippet}
 		</Tooltip>
 		<Tooltip content={t("editor.image")}>
-			<button type="button" class="lm-tool" aria-label={t("editor.image")} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={() => fileInput?.click()}><Image size={15} /></button>
+			{#snippet triggerChild(props)}
+				<button {...props} type="button" class="lm-tool" aria-label={t("editor.image")} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={() => fileInput?.click()}><Image size={15} /></button>
+			{/snippet}
 		</Tooltip>
 		<Tooltip content={t("editor.clear")}>
-			<button type="button" class="lm-tool" aria-label={t("editor.clear")} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={() => run("clear")}><RemoveFormatting size={15} /></button>
+			{#snippet triggerChild(props)}
+				<button {...props} type="button" class="lm-tool" aria-label={t("editor.clear")} disabled={off} onmousedown={(e) => e.preventDefault()} onclick={() => run("clear")}><RemoveFormatting size={15} /></button>
+			{/snippet}
 		</Tooltip>
 		<input
 			bind:this={fileInput}
@@ -434,13 +452,13 @@
 			<Button variant="outlined" size="sm" onclick={mount}>{t("action.retry")}</Button>
 		</div>
 	{/if}
-	<iframe bind:this={frame} class="lm-editor__frame" class:lm-editor__frame--hidden={failed} title={label ?? t("editor.body")} srcdoc={shell} sandbox="allow-same-origin" style:min-height="{minHeight}px" onload={mount}></iframe>
+	<iframe bind:this={frame} class="lm-editor__frame" class:lm-editor__frame--hidden={failed} title={label ?? t("editor.body")} srcdoc={shell} sandbox={frameSandbox()} style:min-height="{minHeight}px" onload={mount}></iframe>
 </div>
 
 <Dialog open={linkOpen} title={linkEditing ? t("editor.editLink") : t("editor.link")} size="sm" onOpenChange={(o) => !o && closeLink()}>
 	<!-- Two text fields block implicit submission, so each field handles Enter. -->
 	<form id="lm-link" onsubmit={saveLink}>
-		<Stack gap={12}>
+		<Stack gap="5">
 			<TextField label={t("editor.linkUrl")} placeholder={URL_HINT} bind:value={linkUrl} bind:ref={linkInput} error={linkError} onkeydown={linkKeydown} />
 			{#if linkNeedsText}
 				<TextField label={t("editor.linkText")} bind:value={linkText} onkeydown={linkKeydown} />
@@ -448,17 +466,18 @@
 		</Stack>
 	</form>
 	{#snippet actions()}
-		<Row gap={8} justify="space-between">
+		<Flex gap="2" justify="between">
 			<div>
 				{#if linkEditing}
-					<Button variant="ghost" class="ca-btn-danger-ghost" onclick={removeLink}>{t("editor.removeLink")}</Button>
+					<Button variant="ghost" tone="danger" onclick={removeLink}>{t("editor.removeLink")}</Button>
+					<Button variant="ghost" tone="neutral" disabled={!linkUrl.trim()} onclick={() => void follow(linkUrl)}>{t("link.open")}</Button>
 				{/if}
 			</div>
-			<Row gap={8}>
+			<Flex gap="2">
 				<Button variant="ghost" onclick={closeLink}>{t("action.cancel")}</Button>
 				<Button variant="filled" disabled={!linkUrl.trim()} onclick={() => saveLink()}>{linkEditing ? t("action.save") : t("editor.insert")}</Button>
-			</Row>
-		</Row>
+			</Flex>
+		</Flex>
 	{/snippet}
 </Dialog>
 
@@ -468,7 +487,7 @@
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
-		border: 1px solid var(--ca-outline-default);
+		border: 1px solid var(--ca-edge-boundary);
 	}
 	.lm-editor__bar {
 		display: flex;
@@ -476,7 +495,7 @@
 		align-items: center;
 		gap: 1px;
 		padding: var(--ca-space-1) var(--ca-space-1-5);
-		border-bottom: 1px solid var(--ca-outline-subtle);
+		border-bottom: 1px solid var(--ca-edge-separator);
 		background: var(--ca-surface-sunken);
 	}
 	.lm-tool {
@@ -507,7 +526,7 @@
 		margin: 0 var(--ca-space-1-5);
 		background: var(--ca-outline-subtle);
 	}
-	@media (max-width: 760px) {
+	@media (max-width: 599.98px) {
 		.lm-tool--wide,
 		.lm-editor__sep--wide {
 			display: none;
@@ -539,7 +558,7 @@
 	.lm-swatch {
 		width: var(--lm-swatch);
 		height: var(--lm-swatch);
-		border: 1px solid var(--ca-outline-default);
+		border: 1px solid var(--ca-edge-boundary);
 		cursor: pointer;
 	}
 	.lm-swatch--on {
@@ -549,7 +568,7 @@
 	.lm-editor__auto {
 		grid-column: 1 / -1;
 		padding: var(--ca-space-1-5) var(--ca-space-2);
-		border: 1px solid var(--ca-outline-default);
+		border: 1px solid var(--lm-edge-frame);
 		background: transparent;
 		color: var(--ca-text-primary);
 		font: inherit;

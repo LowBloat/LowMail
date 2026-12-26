@@ -80,3 +80,46 @@ test("a new message with an attachment is sent and received", async ({ page, bro
 		await expect(bobPage.getByRole("region", { name: "Attachments" })).toContainText(filename);
 	});
 });
+
+test("an address still in the field is a recipient, and a wrong one holds the message", async ({ page }) => {
+	await signIn(page, alice);
+	await railButton(page, "Compose").click();
+	const to = page.getByRole("combobox", { name: "To" });
+	await to.fill(bob.email);
+	await to.press("Enter");
+	await page.getByRole("textbox", { name: "Subject" }).fill(unique("Dois destinatários"));
+
+	// As a tap does: the click comes before the field has reacted to losing the focus.
+	const send = page.getByRole("button", { name: "Send", exact: true });
+	await to.fill("carol@example");
+	await send.dispatchEvent("click");
+	await expect(page.getByRole("region", { name: "Notifications" }).getByText("Invalid address: carol@example")).toBeVisible();
+	await expect(page.getByRole("region", { name: "New message" })).toBeVisible();
+
+	await to.fill(alice.email);
+	const sent = page.waitForRequest((r) => r.url().endsWith("/api/rpc/messages.sendLater"));
+	await send.dispatchEvent("click");
+	const { draft } = (await sent).postDataJSON() as { draft: { to: { email: string }[] } };
+	expect(draft.to.map((a) => a.email)).toEqual([bob.email, alice.email]);
+	await page.getByRole("button", { name: "Undo" }).click();
+	await expect(page.getByRole("region", { name: "New message" })).toBeVisible();
+});
+
+test("suggestions that come after the address was entered add nobody", async ({ page }) => {
+	// A contact whose address ends like the one typed.
+	await page.route("**/api/rpc/compose.suggest", async (route) => {
+		await page.waitForTimeout(300);
+		await route.fulfill({ json: [{ name: null, email: "mariana@example.com" }] });
+	});
+	await signIn(page, alice);
+	await railButton(page, "Compose").click();
+	const to = page.getByRole("combobox", { name: "To" });
+	const asked = page.waitForRequest("**/api/rpc/compose.suggest");
+	const answered = page.waitForResponse("**/api/rpc/compose.suggest");
+	await to.pressSequentially("ana@example.com");
+	await asked;
+	await to.press("Enter");
+	await answered;
+	await to.press("Tab");
+	await expect(page.getByRole("button", { name: /^Remove / })).toHaveCount(1);
+});

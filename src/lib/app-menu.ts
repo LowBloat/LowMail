@@ -1,7 +1,8 @@
-/** Application menus (File, Query, View, Help). Windows and Linux show them in
+/** Application menus (File, Message, View, Help). Windows and Linux show them in
  * the title bar; macOS puts them in the global menu bar. */
+import { invoke, listen, windowOs } from "./host";
 
-export const IS_MAC = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
+export const IS_MAC = windowOs === "macos";
 
 type ModKeyEvent = Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "key">;
 
@@ -57,37 +58,61 @@ export function accelerator(shortcut: string | undefined): string | undefined {
 	return shortcut?.replace(/^Ctrl\+/, "CmdOrCtrl+");
 }
 
-/** Replaces the macOS menu bar: an application menu (About, Hide, Quit), the
- * standard Edit menu so Command+C and friends keep working in text fields,
- * `menus`, and the standard Window menu. */
-export async function setNativeAppMenu(menus: AppMenu[], about: MenuItem): Promise<void> {
-	const { Menu, Submenu, MenuItem, CheckMenuItem, PredefinedMenuItem } = await import("@tauri-apps/api/menu");
-	const predefined = (...items: Parameters<typeof PredefinedMenuItem.new>[0][]) => Promise.all(items.map((item) => PredefinedMenuItem.new(item)));
-	const item = (entry: MenuEntry) => {
-		if (isSeparator(entry)) return PredefinedMenuItem.new({ item: "Separator" });
-		const options = { text: entry.label, enabled: !entry.disabled, accelerator: accelerator(entry.shortcut), action: () => void entry.action() };
-		return entry.checked === undefined ? MenuItem.new(options) : CheckMenuItem.new({ ...options, checked: entry.checked });
+/** An entry of the menu bar as the backend receives it (set_app_menu). */
+export type NativeMenuEntry = { separator: true } | { id: string; label: string; accelerator?: string; disabled?: boolean; checked?: boolean };
+
+export interface NativeMenuBar {
+	about: { id: string; label: string };
+	menus: { label: string; entries: NativeMenuEntry[] }[];
+}
+
+/** The description of `menus` for the backend, and the action of each entry
+ * id. Ids are the menu id and the label, so a click that crosses a rebuild
+ * (an entry added or removed above) still runs the entry it was meant for. */
+export function describeNativeMenu(menus: AppMenu[], about: MenuItem): { bar: NativeMenuBar; actions: Map<string, () => unknown> } {
+	const actions = new Map<string, () => unknown>([["about", about.action]]);
+	const describe = (menu: AppMenu, entry: MenuEntry): NativeMenuEntry => {
+		if (isSeparator(entry)) return { separator: true };
+		const base = `${menu.id}/${entry.label}`;
+		let id = base;
+		for (let n = 2; actions.has(id); n++) id = `${base}#${n}`;
+		// The id is taken even when disabled, so the others do not shift.
+		actions.set(id, entry.disabled ? () => {} : entry.action);
+		const keys = accelerator(entry.shortcut);
+		return {
+			id,
+			label: entry.label,
+			...(keys && { accelerator: keys }),
+			...(entry.disabled && { disabled: true }),
+			...(entry.checked !== undefined && { checked: entry.checked }),
+		};
 	};
-	const menu = await Menu.new({
-		items: [
-			await Submenu.new({
-				text: "LowMail",
-				items: [
-					await MenuItem.new({ text: about.label, action: () => void about.action() }),
-					...(await predefined({ item: "Separator" }, { item: "Services" }, { item: "Separator" }, { item: "Hide" }, { item: "HideOthers" }, { item: "ShowAll" }, { item: "Separator" }, { item: "Quit" })),
-				],
-			}),
-			await Submenu.new({
-				text: "Edit",
-				items: await predefined({ item: "Undo" }, { item: "Redo" }, { item: "Separator" }, { item: "Cut" }, { item: "Copy" }, { item: "Paste" }, { item: "SelectAll" }),
-			}),
-			...(await Promise.all(menus.map(async (m) => Submenu.new({ text: m.label, items: await Promise.all(m.entries.map(item)) })))),
-			await Submenu.new({
-				text: "Window",
-				items: await predefined({ item: "Minimize" }, { item: "Maximize" }, { item: "Fullscreen" }, { item: "Separator" }, { item: "BringAllToFront" }),
-			}),
-		],
-	});
-	const previous = await menu.setAsAppMenu();
-	await previous?.close();
+	return {
+		bar: {
+			about: { id: "about", label: about.label },
+			menus: menus.map((menu) => ({ label: menu.label, entries: menu.entries.map((entry) => describe(menu, entry)) })),
+		},
+		actions,
+	};
+}
+
+let menuActions = new Map<string, () => unknown>();
+let menuListener: Promise<unknown> | null = null;
+
+/** Runs the action of the entry chosen in the native menu bar. */
+export function runNativeMenuAction(id: string, actions = menuActions): void {
+	const action = actions.get(id);
+	if (action) void Promise.resolve(action()).catch((e) => console.error(`Menu action ${id} failed:`, e));
+}
+
+/** Replaces the macOS menu bar with `menus`. The backend adds the
+ * application menu (About, Hide, Quit), the standard Edit menu, so Command+C
+ * and friends keep working in text fields, and the Window menu; it reports
+ * clicks as the `app-menu` event with the entry's id. */
+export async function setNativeAppMenu(menus: AppMenu[], about: MenuItem): Promise<void> {
+	const { bar, actions } = describeNativeMenu(menus, about);
+	menuActions = actions;
+	menuListener ??= listen<{ id: string }>("app-menu", (e) => runNativeMenuAction(e.id));
+	await menuListener;
+	await invoke("set_app_menu", { ...bar });
 }

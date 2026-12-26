@@ -4,10 +4,22 @@ import { join, relative, sep } from "node:path";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { caThemePlugin } from "@codeatlasdev/ui/vite";
 import { defineConfig, transformWithOxc, type Plugin } from "vite";
+import { version } from "./package.json";
 import { theme } from "./src/theme.ts";
 
-const host = process.env.TAURI_DEV_HOST;
-const desktop = !!process.env.TAURI_ENV_PLATFORM;
+/** Where the mail server's API is in development (`bun run server`). */
+const api = `http://127.0.0.1:${process.env.LOWMAIL_DEV_API_PORT ?? 8480}`;
+
+/** Tells the Go programs, which embed the build, the version they are. */
+function versionFile(): Plugin {
+	return {
+		name: "lowmail-version",
+		apply: "build",
+		generateBundle() {
+			this.emitFile({ type: "asset", fileName: "version.json", source: JSON.stringify({ version }) });
+		},
+	};
+}
 
 /** Files of the app shell the service worker keeps (no source maps). */
 const SHELL_FILE = /\.(js|css|woff2?|svg|png|webmanifest)$/;
@@ -46,7 +58,9 @@ function serviceWorker(): Plugin {
 				const item = bundle[name];
 				hash.update(name);
 				hash.update(item.type === "chunk" ? item.code : item.source);
-				if (SHELL_FILE.test(name)) shell.push(name);
+				// The native app's bridge is never used in a browser.
+				const native = item.type === "chunk" && item.moduleIds.some((id) => id.includes("@wailsio/runtime"));
+				if (SHELL_FILE.test(name) && !native) shell.push(name);
 			}
 			for (const name of filesIn(publicDir).sort()) {
 				hash.update(name);
@@ -62,27 +76,25 @@ function serviceWorker(): Plugin {
 	};
 }
 
-// One build serves both front ends: the Tauri desktop app and the web
-// server (`lowmail`), which embeds `dist/`. Relative asset paths let the web
-// app live under any path behind a reverse proxy (/webmail/, for example).
+// One build serves both front ends, the desktop app and the web server
+// (`lowmail`), which embed it. Relative asset paths let the web app live under
+// any path behind a reverse proxy (/webmail/, for example).
 export default defineConfig({
 	base: "./",
-	plugins: [caThemePlugin(theme), svelte(), serviceWorker()],
+	plugins: [caThemePlugin(theme), svelte(), versionFile(), serviceWorker()],
 	clearScreen: false,
 	server: {
 		port: 1430,
 		strictPort: true,
-		host: host || "127.0.0.1",
-		hmr: host ? { protocol: "ws", host, port: 1431 } : undefined,
-		watch: { ignored: ["**/src-tauri/**", "**/crates/**", "**/target/**"] },
-		// Web development: the API comes from `bun run server` (port 8480).
-		proxy: desktop ? undefined : { "/api": { target: "http://127.0.0.1:8480", changeOrigin: false } },
+		host: "127.0.0.1",
+		watch: { ignored: ["**/build/**", "**/bin/**", "**/target/**", "**/*.go"] },
+		// Only the web app asks for it: the desktop app has no /api.
+		proxy: { "/api": { target: api, changeOrigin: false } },
 	},
-	envPrefix: ["VITE_", "TAURI_ENV_*"],
 	build: {
-		target: process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome111" : "es2022",
-		minify: !process.env.TAURI_ENV_DEBUG,
-		sourcemap: !!process.env.TAURI_ENV_DEBUG,
+		outDir: "internal/webui/dist",
+		emptyOutDir: true,
+		target: "es2022",
 		chunkSizeWarningLimit: 1500,
 	},
 });

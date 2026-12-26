@@ -38,7 +38,7 @@ def render_release(version, assets, root=ROOT):
             "__VERSION__": version,
             "__SHA256_PORTABLE__": sha256(assets / f"LowMail-{version}-linux-x64-portable.tar.gz"),
             "__SHA256_DESKTOP__": sha256(root / "packaging/arch/lowmail.desktop"),
-            "__SHA256_ICON__": sha256(root / "src-tauri/icons/128x128.png"),
+            "__SHA256_ICON__": sha256(root / "packaging/icons/128x128.png"),
         },
     )
 
@@ -51,6 +51,8 @@ def render_local(version, build, root=ROOT):
             "__SHA256_BIN__": sha256(build / "lowmail-desktop"),
             "__SHA256_DESKTOP__": sha256(build / "lowmail.desktop"),
             "__SHA256_ICON__": sha256(build / "lowmail.png"),
+            "__SHA256_NOTICES__": sha256(build / "THIRD_PARTY_NOTICES.md"),
+            "__SHA256_LICENSES__": sha256(build / "THIRD_PARTY_LICENSES.txt"),
         },
     )
 

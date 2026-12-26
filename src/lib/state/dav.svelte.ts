@@ -1,6 +1,6 @@
 /**
  * dav: calendars and contacts on a CalDAV/CardDAV server (`dav.*` and
- * `agenda.*`, crates/lowmail-core/src/dav). The engine syncs by itself (a
+ * `agenda.*`, internal/dav). The engine syncs by itself (a
  * second after sign-in, every five minutes and after the contacts change;
  * on the web while a session is signed in); this keeps its status for
  * Settings, Contacts and the Agenda, and bumps `calendarVersion` /

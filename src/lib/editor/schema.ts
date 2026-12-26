@@ -12,7 +12,8 @@ import { Color, FontSize, TextStyle } from "@tiptap/extension-text-style";
 import { TextAlign } from "@tiptap/extension-text-align";
 import { Image } from "@tiptap/extension-image";
 import { Placeholder } from "@tiptap/extensions";
-import { INDENT_PX, MARKER_CLASSES, MAX_INDENT, RAW_ATTR, SIGNATURE_CLASS, isSafeLink } from "./html";
+import { INDENT_PX, MARKER_CLASSES, MAX_INDENT, RAW_ATTR, SIGNATURE_CLASS } from "./html";
+import { isSafeLink } from "../links";
 
 declare module "@tiptap/core" {
 	interface Commands<ReturnType> {

@@ -1,5 +1,5 @@
 /**
- * dav: calendars and contacts on a CalDAV/CardDAV server (crates/lowmail-core/src/dav).
+ * dav: calendars and contacts on a CalDAV/CardDAV server (internal/dav).
  * The types of `dav.*` and `agenda.*`, and the date arithmetic of the
  * Agenda (pure, tested in dav.test.ts). Days are the user's local days.
  */
@@ -42,7 +42,7 @@ export interface DavStatus {
 	cards: number;
 }
 
-/** One occurrence of an event (events.rs `Occurrence`). */
+/** One occurrence of an event (internal/dav `Occurrence`). */
 export interface Occurrence {
 	calendar: string;
 	href: string;
@@ -64,7 +64,7 @@ export interface Occurrence {
 /** What became of an invitation in the calendar. */
 export type CalendarOutcome = { type: "saved"; calendar: string } | { type: "removed" } | { type: "unchanged" } | { type: "failed"; message: string };
 
-/** What `agenda.save` takes (events.rs `EventInput`). */
+/** What `agenda.save` takes (internal/dav `EventInput`). */
 export interface EventInput {
 	summary: string;
 	location: string | null;

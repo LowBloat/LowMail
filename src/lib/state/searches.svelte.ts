@@ -1,6 +1,6 @@
 /**
  * Saved searches: named texts of the search box, kept per account in the
- * local store (`searches.*` RPC, store.rs), listed under the folders.
+ * local store (`searches.*` RPC, internal/store), listed under the folders.
  */
 import { toast } from "@codeatlasdev/ui";
 import { call } from "../api";
