@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="src-tauri/icons/128x128@2x.png" alt="LowMail logo" width="112">
+  <img src="packaging/icons/128x128@2x.png" alt="LowMail logo" width="112">
 </p>
 
 <h1 align="center">LowMail</h1>
@@ -24,11 +24,11 @@
 
 LowMail talks to any standard mail server: **IMAP** to read, **SMTP** (submission) to send and **ManageSieve** for server-side filters and the vacation reply. There is no LowMail-specific server component and nothing to change on your mail server: point it at the same hosts and ports your users already use.
 
-One Rust engine (`lowmail-core`) does all the mail work. The same Svelte interface runs in two shells:
+One Go engine (`internal/service` and the packages under it) does all the mail work. The same Svelte interface runs in two shells:
 
 | | Webmail (`lowmail`) | Desktop (`LowMail`) |
 | --- | --- | --- |
-| Shell | Rust web server (axum), one binary or one container | Tauri 2 app |
+| Shell | Go web server, one binary or one container | [Wails 3](https://v3.wails.io/) app |
 | Sign-in | E-mail and password of the mail server, per browser session | Several accounts, passwords in the OS credential store |
 | Local data | Preferences, identities and contacts per user in SQLite | The same, on the computer |
 | New mail | IMAP IDLE pushed to the browser (Server-Sent Events) | IMAP IDLE, native notifications |
@@ -39,8 +39,8 @@ Every [release](https://github.com/LowBloat/LowMail/releases/latest) has:
 
 | System | Files |
 | --- | --- |
-| Windows | `windows-x64-setup.exe` (installer), `windows-x64.msi`, `windows-x64-portable.zip` |
-| macOS (Apple Silicon and Intel) | `macos-universal.dmg` |
+| Windows | `windows-x64-setup.exe` (installer), `windows-x64-portable.zip` |
+| macOS 13 or later (Apple Silicon and Intel) | `macos-universal.dmg` |
 | Linux | `linux-x64.AppImage`, `linux-x64.deb`, `linux-x64.rpm`, `linux-x64-portable.tar.gz` |
 | Arch Linux | `linux-x86_64.pkg.tar.zst` (`sudo pacman -U`), or the `PKGBUILD` |
 | Android | `android-universal.apk` |
@@ -72,7 +72,7 @@ Every [release](https://github.com/LowBloat/LowMail/releases/latest) has:
 - **Folders**: create, rename, move, delete, show or hide (subscriptions); Sent, Drafts, Trash, Spam and Archive found through SPECIAL-USE or common names in English and Portuguese, `INBOX.` namespaces (Courier, cPanel) shown as top level.
 - **Command palette** (`Ctrl+K`, `⌘K` on macOS): fuzzy search over every action — write, go to any folder (with unread counts), contacts or a settings page, search the mail, switch theme, density or reading pane, reply, archive, move to a folder, mark, print, view source, switch account — with each command's shortcut, and recently used commands first.
 - **Webmail as an app**: a service worker keeps the interface (never mail or the API) so it opens at once, shows an offline screen without a network and offers "Reload" when a new version is deployed; **notifications with the tab closed** (Web Push, opt-in per browser, with or without sender and subject) while your session lasts.
-- **OpenPGP** (Settings › OpenPGP): PGP/MIME (RFC 3156) and inline messages are decrypted and their signatures checked when opened, with a badge beside the SPF/DKIM/DMARC pills ("Encrypted", "Signed by … (verified)", unknown key, bad signature). Sign and Encrypt toggles per message (encrypting needs a key for every recipient and names the missing ones; attachments travel inside the encrypted part), an optional "sign every new message", and **Autocrypt** Level 1: your key goes out in an `Autocrypt` header and correspondents' keys are learned from theirs. Generate an Ed25519/Curve25519 key for an identity or import yours, export the public key or attach it to a message; correspondents' keys come from `.asc` attachments, Autocrypt, a WKD lookup or pasting. Keys are unlocked with their passphrase for the session and lock again after a chosen idle time. Built on [rPGP](https://github.com/rpgp/rpgp) (pure Rust, no C crypto library).
+- **OpenPGP** (Settings › OpenPGP): PGP/MIME (RFC 3156) and inline messages are decrypted and their signatures checked when opened, with a badge beside the SPF/DKIM/DMARC pills ("Encrypted", "Signed by … (verified)", unknown key, bad signature). Sign and Encrypt toggles per message (encrypting needs a key for every recipient and names the missing ones; attachments travel inside the encrypted part), an optional "sign every new message", and **Autocrypt** Level 1: your key goes out in an `Autocrypt` header and correspondents' keys are learned from theirs. Generate an Ed25519/Curve25519 key for an identity or import yours, export the public key or attach it to a message; correspondents' keys come from `.asc` attachments, Autocrypt, a WKD lookup or pasting. Keys are unlocked with their passphrase for the session and lock again after a chosen idle time. Built on [Go OpenPGP](https://github.com/ProtonMail/go-crypto) (pure Go, no C crypto library).
 - **AI assistant** (optional, off until turned on in Settings › AI assistant): summarize a message or a whole conversation (bullets, action items, dates), draft a reply or a new message from a short instruction, rewrite a selection (shorter, more formal, friendlier, fixed grammar) and turn a description into search operators. Each answer is shown for review — inserted in the editor or put in the search box, never sent or run by itself. Anthropic (Claude) by default, or any OpenAI-compatible endpoint (a local model on the desktop); mail leaves LowMail only when you press an AI action. Also in the palette.
 - **Sign in with Google, Microsoft or an OpenID provider** (OAuth 2.0 with PKCE; the mail servers get the token through SASL XOAUTH2 or OAUTHBEARER): on the web when the administrator turns providers on, in the apps for any account (Gmail and Outlook addresses are recognised by domain or MX and get their servers filled in). Password sign-in stays as it was.
 - **Interface**: Portuguese (Brazil) and English, light and dark themes, compact or comfortable density, phone layout, LowBloat design built with [@codeatlasdev/ui](https://ui.codeatlas.com.br/).
@@ -91,8 +91,8 @@ Without Docker, build the interface and the server, then run the binary:
 
 ```sh
 bun install && bun run build
-cargo build --release -p lowmail-server
-LOWMAIL_IMAP_HOST=mail.example.com LOWMAIL_DOMAIN=example.com ./target/release/lowmail serve
+CGO_ENABLED=0 go build ./cmd/lowmail
+LOWMAIL_IMAP_HOST=mail.example.com LOWMAIL_DOMAIN=example.com ./lowmail serve
 ```
 
 ### Check an account before going live
@@ -149,7 +149,7 @@ Users of Gmail / Google Workspace and Outlook.com / Microsoft 365 sign in at the
 - **Google**: in Google Cloud console, create an OAuth client of type *Web application* with the redirect URI `https://<your host>/api/oauth/callback`, add the scope `https://mail.google.com/` to the consent screen, and set `LOWMAIL_OAUTH=google`, `LOWMAIL_OAUTH_GOOGLE_CLIENT_ID` and `LOWMAIL_OAUTH_GOOGLE_CLIENT_SECRET`. While the app is in testing, only listed test users can sign in.
 - **Microsoft**: in Microsoft Entra, register an app with a *Web* redirect URI `https://<your host>/api/oauth/callback`, add the delegated permissions `IMAP.AccessAsUser.All`, `SMTP.Send`, `offline_access`, `openid`, `email`, create a client secret and set `LOWMAIL_OAUTH=microsoft` with its client ID and secret. Mailboxes need IMAP and authenticated SMTP turned on.
 
-The sign-in is the authorization-code flow with PKCE (S256), a random `state` and an OpenID `nonce`, all bound to a pre-session cookie (`HttpOnly`, `SameSite=Lax` so it comes back with the provider's redirect) that works once, within ten minutes. **The refresh token lives only in the memory of the user's session**, like a password: it is never written to disk, put in a cookie or a URL, or logged, and it is gone when the session ends or the server restarts (the user then signs in at the provider again). The session itself is the same as with a password (`SameSite=Strict` cookie, CSRF header, idle timeout). SMTP uses XOAUTH2 only (the mail library offers no OAUTHBEARER); IMAP and ManageSieve prefer OAUTHBEARER.
+The sign-in is the authorization-code flow with PKCE (S256), a random `state` and an OpenID `nonce`, all bound to a pre-session cookie (`HttpOnly`, `SameSite=Lax` so it comes back with the provider's redirect) that works once, within ten minutes. **The refresh token lives only in the memory of the user's session**, like a password: it is never written to disk, put in a cookie or a URL, or logged, and it is gone when the session ends or the server restarts (the user then signs in at the provider again). The session itself is the same as with a password (`SameSite=Strict` cookie, CSRF header, idle timeout). SMTP uses XOAUTH2 only; IMAP and ManageSieve prefer OAUTHBEARER.
 
 `lowmail demo` with `LOWMAIL_DEMO_OAUTH=1` adds a stub provider for the demo accounts.
 
@@ -159,7 +159,7 @@ The sign-in is the authorization-code flow with PKCE (S256), a random `state` an
 - Session cookies are random, `HttpOnly` and `SameSite=Strict`; state-changing requests also need a custom header, so other sites cannot forge requests.
 - Failed sign-ins are rate limited per address and per IP.
 - Sign-in with a provider (`LOWMAIL_OAUTH`) uses PKCE, `state` and `nonce`; the refresh token is kept in the session's memory only, never in a cookie, URL, log or on disk. Client secrets come from the environment.
-- Message HTML is cleaned with [ammonia](https://crates.io/crates/ammonia) (no scripts, forms, event handlers or remote styles) and then shown in a sandboxed frame without script permission and with a Content-Security-Policy that blocks remote content unless the reader allows it.
+- Message HTML is rebuilt from an allowlist of elements, attributes and styles (no scripts, forms, event handlers or remote styles) and then shown in a sandboxed frame without script permission and with a Content-Security-Policy that blocks remote content unless the reader allows it.
 - Web Push only sends while the user has a session (the server needs the password to watch the inbox): closing the tab keeps them coming until the session expires (`LOWMAIL_SESSION_MINUTES` after the last activity); signing out stops them on that browser. Pushes are encrypted for the browser (RFC 8291) and signed with a VAPID key the server creates in `lowmail.db`; subscriptions only reach public HTTPS push services.
 - The AI assistant sends mail to the provider only when the user presses an AI action. Users' API keys are kept in `lowmail.db` (the desktop: the system credential store), never returned to the page or logged, and only sent to the provider and address they were saved for; by default only public HTTPS addresses are reached, without proxies or redirects. Mail is given to the model as fenced, untrusted data, and its answers are shown as text for the user to review.
 - With `LOWMAIL_CACHE` off (the default) no mail is written to the server's disk. With it on, message summaries, the messages users opened and an index of their text are stored unencrypted in the data folder: protect it like the mail server's own storage, or use `session` so copies only exist while users are signed in. Users can turn their copy off or clear it.
@@ -169,13 +169,17 @@ The sign-in is the authorization-code flow with PKCE (S256), a random `state` an
 
 ## Desktop and Android apps
 
-The apps are Tauri 2 builds of the same interface:
+The apps are Wails 3 builds of the same interface, shown by the system's own webview:
 
 ```sh
-bun install
-bun run tauri build                 # desktop
-bun run tauri android build --apk   # Android (needs the Android SDK and NDK)
+bun install && bun run build
+go build -tags production -ldflags="-s -w -H windowsgui" .   # Windows
+go build -tags production .                                  # macOS (needs Xcode's command line tools)
+go build -tags production,gtk3 .                             # Linux (needs GTK 3 and WebKitGTK 4.1)
+bash .github/scripts/android_build.sh release                # Android (needs JDK 17, the SDK and the NDK)
 ```
+
+The scripts in `packaging/` make the release files from those: the Windows setup, the macOS app and disk image, the Linux packages.
 
 The first start asks for the e-mail address and password; LowMail tries the usual host names (`imap.`, `mail.`, `smtp.`, the domain and its MX hosts) and ports, keeps the first server whose certificate is valid, checks the sign-in on IMAP and SMTP, and lets you adjust everything under **Server settings**. Passwords go to the Windows Credential Manager, the macOS Keychain or the Secret Service on Linux; on Android, to the app's private storage.
 
@@ -186,38 +190,52 @@ Installed desktop copies (Windows installers, the macOS app, AppImage, .deb and 
 ## How it works
 
 ```
-crates/lowmail-core        IMAP (async-imap: pool, SORT/SEARCH, IDLE), MIME (mail-parser),
-                           sanitizing (ammonia), composing (mail-builder), SMTP (lettre),
-                           ManageSieve, SQLite store, vCard, discovery and the RPC dispatcher
-crates/lowmail-server      axum web server: sessions, CSRF, uploads, downloads, SSE, embedded UI
-crates/lowmail-testserver  in-memory IMAP/SMTP/ManageSieve/CalDAV/CardDAV server for tests and demos
-src-tauri                  desktop shell: Tauri commands, credential store, native dialogs
-src                        Svelte 5 interface (both shells)
+main.go                  the desktop and Android app
+cmd/lowmail              the webmail server: serve, check, healthcheck, demo
+cmd/lowmail-testserver   the test mail server as a program
+
+internal/service         the mail client both shells run: accounts, methods the interface calls,
+                         synchronization, timers, outbox, screener, labels, calendars
+internal/imap, smtp,     the protocols: IMAP (pool, SORT / SEARCH, IDLE, CONDSTORE), submission,
+  sieve, dav, oauth      ManageSieve, CalDAV / CardDAV, OAuth 2.0
+internal/mailparse,      reading and writing messages, cleaning their HTML, OpenPGP
+  compose, sanitize, pgp
+internal/store, cache    SQLite: preferences and contacts; the local copy of the mail
+internal/server          web server: sessions, CSRF, uploads, downloads, SSE, Web Push
+internal/desktop         window, tray, credential store, native dialogs, links
+internal/updater         signed updates of the installed apps
+internal/testserver      in-memory IMAP / SMTP / ManageSieve / CalDAV / CardDAV server
+internal/webui           the built interface, embedded in both programs
+src                      Svelte 5 interface (both shells)
+packaging                installers, packages and the Android project
 ```
 
-The interface calls one function, `lowmail_core::rpc::dispatch(method, params)`, as `POST /api/rpc/<method>` on the web and through the `rpc` command on the desktop, so both run exactly the same code. More in [docs/architecture.md](docs/architecture.md).
+The interface calls one function, `Client.Dispatch(method, params)`, as `POST /api/rpc/<method>` on the web and through the `rpc` command on the desktop, so both run exactly the same code. More in [docs/architecture.md](docs/architecture.md).
 
 ## Development
 
-Requirements: Rust 1.95 or later, [Bun](https://bun.sh) 1.4, and on Linux the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+Requirements: [Go](https://go.dev/dl/) (the version in `go.mod`), [Bun](https://bun.sh) 1.4 or later, and on Linux the GTK 3 and WebKitGTK 4.1 development packages (`libgtk-3-dev libwebkit2gtk-4.1-dev` on Debian and Ubuntu).
 
 ```sh
 bun install
+bun run build      # the interface; the Go programs embed it
 bun run server     # demo webmail with a built-in test mail server on http://127.0.0.1:8480
 bun run dev        # interface with hot reload on http://127.0.0.1:1430 (proxies /api to :8480)
-bun run tauri dev  # desktop app
+bun run app        # desktop app, with hot reload of the interface
 ```
 
-Demo accounts: `alice@lowmail.test` / `alice` and `bob@lowmail.test` / `bob` (the demo server listens on IMAP 1143, SMTP 1025 and ManageSieve 4190 without TLS, plus CalDAV / CardDAV on `http://127.0.0.1:5232/`, so the desktop app can use it too; `LOWMAIL_DEMO_IMAP_PORT`, `LOWMAIL_DEMO_SMTP_PORT`, `LOWMAIL_DEMO_SIEVE_PORT` and `LOWMAIL_DEMO_DAV_PORT` change them, `0` picks a free port). The demo inbox of alice has OpenPGP messages from bob (encrypted, signed, a tampered signature, an inline block and his public key): import alice's demo key `crates/lowmail-testserver/src/pgp_demo/alice.sec.asc` in Settings › OpenPGP with the demo passphrase `lowmail-demo`.
+Demo accounts: `alice@lowmail.test` / `alice` and `bob@lowmail.test` / `bob` (the demo server listens on IMAP 1143, SMTP 1025 and ManageSieve 4190 without TLS, plus CalDAV / CardDAV on `http://127.0.0.1:5232/`, so the desktop app can use it too; `LOWMAIL_DEMO_IMAP_PORT`, `LOWMAIL_DEMO_SMTP_PORT`, `LOWMAIL_DEMO_SIEVE_PORT` and `LOWMAIL_DEMO_DAV_PORT` change them, `0` picks a free port). The demo inbox of alice has OpenPGP messages from bob (encrypted, signed, a tampered signature, an inline block and his public key): import alice's demo key `internal/testserver/pgpdemo/alice.sec.asc` in Settings › OpenPGP with the demo passphrase `lowmail-demo`.
+
+`bun run app` opens the accounts of an installed LowMail. To keep a test copy apart, set `LOWMAIL_DATA_DIR` (its folder), `LOWMAIL_WEBVIEW_DATA` (the webview's, on Windows) and `LOWMAIL_KEYRING_SERVICE` (the name its passwords are kept under). With `LOWMAIL_LINKS_FILE`, links are written to that file instead of opened in the browser.
 
 Checks:
 
 ```sh
-cargo test --workspace     # engine against the test mail server, web server over HTTP
-cargo clippy --workspace --all-targets
-bun run check              # svelte-check
-bun run lint:ui            # design system guard (@codeatlasdev/ui tokens, no raw colors or sizes)
-bun test src               # translations complete in both languages
+go test ./...      # engine against the test mail server, web server over HTTP, desktop app
+go vet ./...
+bun run check      # svelte-check
+bun run lint:ui    # design system guard (@codeatlasdev/ui tokens, no raw colors or sizes)
+bun run test       # interface units; translations complete in both languages
 ```
 
 Browser tests (Playwright, in `e2e/`) sign in, read, reply, send with attachments, search, move, flag, change settings, add contacts and filter rules in the webmail, against a fresh `lowmail demo` on port 18480 (mail server on 11143, 11025 and 14190, CalDAV / CardDAV on 15232):
@@ -225,7 +243,7 @@ Browser tests (Playwright, in `e2e/`) sign in, read, reply, send with attachment
 ```sh
 bun run build
 bunx playwright install chromium   # once; or E2E_CHANNEL=chrome / msedge to use an installed browser
-bun run e2e                        # builds the server with --features demo first
+bun run e2e                        # builds the demo server first
 ```
 
 ## License

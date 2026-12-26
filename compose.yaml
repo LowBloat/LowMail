@@ -9,8 +9,9 @@ name: lowmail
 
 services:
   lowmail:
+    # Or without `build`, the released image: ghcr.io/lowbloat/lowmail:latest
     build: .
-    image: lowmail:0.1.0
+    image: lowmail
     container_name: lowmail
     restart: unless-stopped
     # Time to send the messages held for "undo send" before the container stops.
