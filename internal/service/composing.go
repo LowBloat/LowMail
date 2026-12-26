@@ -236,7 +236,9 @@ func (c *Client) appendUnique(ctx context.Context, folder string, flags []string
 // the same messageID, the newest with the UID last.
 func (c *Client) appendAfter(ctx context.Context, folder string, flags []string, raw []byte, messageID string, last uint32) (uid uint32, err error) {
 	for again := false; ; again = true {
+		connected := false
 		uid, err = c.withConn(ctx, once, func(ctx context.Context, conn *imap.Conn) (uint32, error) {
+			connected = true
 			find := func() (uint32, error) {
 				if _, err := conn.Select(ctx, folder); err != nil {
 					return 0, err
@@ -258,7 +260,7 @@ func (c *Client) appendAfter(ctx context.Context, folder string, flags []string,
 			}
 			return find()
 		})
-		if again || !apperr.IsConnection(err) || ctx.Err() != nil {
+		if again || !connected || !apperr.IsConnection(err) || ctx.Err() != nil {
 			return uid, err
 		}
 	}
@@ -351,8 +353,9 @@ const (
 )
 
 // sendResolved is send with the files at hand, in the order of the draft's
-// attachments. From SMTP on it goes on even when ctx ends (mustFinish), and
-// what fails after that is a warning, not an error: the message is out.
+// attachments. Nothing goes out when ctx ended before; from SMTP on it goes on
+// even when ctx ends (mustFinish), and what fails after that is a warning, not
+// an error: the message is out.
 func (c *Client) sendResolved(ctx context.Context, draft model.Draft, files []model.ResolvedAttachment, saveCopy bool) (model.SendResult, error) {
 	fail := func(err error) (model.SendResult, error) { return model.SendResult{}, err }
 	from, recipients, err := c.envelope(&draft)
@@ -380,6 +383,9 @@ func (c *Client) sendResolved(ctx context.Context, draft model.Draft, files []mo
 		}
 	}
 
+	if ctx.Err() != nil {
+		return fail(apperr.From(ctx.Err()))
+	}
 	ctx, done := c.mustFinish(ctx)
 	defer done()
 	if err := c.handOver(ctx, from.Email, recipients, outgoing.Raw); err != nil {
@@ -493,6 +499,9 @@ func (c *Client) sendReceipt(ctx context.Context, folder string, uid uint32) err
 	if err != nil {
 		return err
 	}
+	if ctx.Err() != nil {
+		return apperr.From(ctx.Err())
+	}
 	ctx, done := c.mustFinish(ctx)
 	defer done()
 	receipt := compose.BuildReceipt(m, from, *m.ReceiptTo)
@@ -534,6 +543,9 @@ func (c *Client) unsubscribe(ctx context.Context, folder string, uid uint32, met
 		return result, nil
 	}
 
+	if ctx.Err() != nil {
+		return fail(apperr.From(ctx.Err()))
+	}
 	ctx, done := c.mustFinish(ctx)
 	defer done()
 	if plan.Method == model.UnsubscribeOneClick {

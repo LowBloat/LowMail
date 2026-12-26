@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"net"
 	"net/netip"
 	"regexp"
@@ -122,6 +123,47 @@ func unreachable(t *testing.T) model.Endpoint {
 				return
 			}
 			conn.Close()
+		}
+	}()
+	return endpoint(l.Addr().(*net.TCPAddr).AddrPort())
+}
+
+// between is a way to a server that shows heard what the client and the server
+// say, before it arrives, and hangs up where heard says so.
+func between(t *testing.T, to model.Endpoint, heard func(client bool, text string) (hangUp bool)) model.Endpoint {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	pass := func(from, to net.Conn, client bool) {
+		defer from.Close()
+		defer to.Close()
+		b := make([]byte, 32<<10)
+		for {
+			n, err := from.Read(b)
+			if err != nil || heard(client, string(b[:n])) {
+				return
+			}
+			if _, err := to.Write(b[:n]); err != nil {
+				return
+			}
+		}
+	}
+	go func() {
+		for {
+			client, err := l.Accept()
+			if err != nil {
+				return
+			}
+			server, err := net.Dial("tcp", net.JoinHostPort(to.Host, fmt.Sprint(to.Port)))
+			if err != nil {
+				client.Close()
+				continue
+			}
+			go pass(client, server, true)
+			go pass(server, client, false)
 		}
 	}()
 	return endpoint(l.Addr().(*net.TCPAddr).AddrPort())

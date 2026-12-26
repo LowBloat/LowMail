@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/LowBloat/LowMail/internal/apperr"
@@ -397,5 +398,25 @@ func TestSourceOfAMessage(t *testing.T) {
 	got := rpc[map[string]string](t, c, "messages.source", fmt.Sprintf(`{"folder":"INBOX","uid":%d}`, uid))["source"]
 	if got != "Subject: x\r\n\r\nManuten\uFFFD\uFFFDo\r\n" {
 		t.Errorf("%q", got)
+	}
+}
+
+// The connection breaks while a message is deleted for good.
+func TestDeleteGoesOn(t *testing.T) {
+	server := startServer(t)
+	var armed atomic.Bool
+	c := open(t, options(t, server, alice, func(o *Options) {
+		o.Account.IMAP = between(t, o.Account.IMAP, func(client bool, text string) bool {
+			return client && strings.Contains(text, "UID EXPUNGE") && armed.CompareAndSwap(true, false)
+		})
+	}))
+	before := mailPage(t, c, "INBOX", 2)
+	armed.Store(true)
+	if _, err := c.deleteMessages(t.Context(), "INBOX", before.UIDs[:1], true); err != nil {
+		t.Fatal(describe(err))
+	}
+	after := mailPage(t, c, "INBOX", 2)
+	if armed.Load() || after.Total != before.Total-1 || after.UIDs[0] != before.UIDs[1] {
+		t.Errorf("%d of %d left", after.Total, before.Total)
 	}
 }

@@ -218,7 +218,8 @@ func TestContextEndingWithTheCommand(t *testing.T) {
 			cancel()
 		}()
 		if err := c.Noop(ctx); err != nil {
-			if !c.closed {
+			// Unless it ended before there was a command.
+			if c.tags > 0 && !c.closed {
 				t.Fatal("interrupted, but still open")
 			}
 			continue

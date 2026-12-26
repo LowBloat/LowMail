@@ -5,17 +5,60 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/LowBloat/LowMail/internal/apperr"
 	"github.com/LowBloat/LowMail/internal/imap"
 	"github.com/LowBloat/LowMail/internal/model"
 )
 
+// lastFolders is the folder list as last seen. The zero value is ready to use.
+type lastFolders struct {
+	mu   sync.Mutex
+	list *imap.FolderList
+	// changes counts the changes made to the folders here.
+	changes int
+}
+
+// Load returns the list, which is shared and must not be changed; nil when it
+// is not known.
+func (l *lastFolders) Load() *imap.FolderList {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.list
+}
+
+// Store keeps list. Whoever changes a folder on the server stores nil.
+func (l *lastFolders) Store(list *imap.FolderList) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.list = list
+	if list == nil {
+		l.changes++
+	}
+}
+
+// asking is for a list that is about to be asked for: keep stores it, unless
+// a folder changed meanwhile, which the answer may not know about.
+func (l *lastFolders) asking() (keep func(list *imap.FolderList)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	before := l.changes
+	return func(list *imap.FolderList) {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.changes == before {
+			l.list = list
+		}
+	}
+}
+
 // listFolders asks for the folders, with their counters when counts is set
 // (slower on servers without LIST-STATUS). It also remembers the list for
 // folderList, and keeps it in the local copy, which answers when the server
 // cannot be reached.
 func (c *Client) listFolders(ctx context.Context, counts bool) ([]model.Folder, error) {
+	keep := c.folders.asking()
 	list, err := c.orCopy(ctx, func() (*imap.FolderList, error) {
 		list, err := c.askFolders(ctx, counts)
 		if err == nil {
@@ -26,7 +69,7 @@ func (c *Client) listFolders(ctx context.Context, counts bool) ([]model.Folder, 
 	if err != nil {
 		return nil, err
 	}
-	c.folders.Store(list)
+	keep(list)
 	return list.Folders, nil
 }
 
@@ -37,17 +80,17 @@ func (c *Client) askFolders(ctx context.Context, counts bool) (*imap.FolderList,
 }
 
 // folderList is the folder list as last seen (c.folders), else asked for,
-// without counters. It is shared: it must not be changed. Whoever changes a
-// folder on the server stores nil in c.folders.
+// without counters. It is shared: it must not be changed.
 func (c *Client) folderList(ctx context.Context) (*imap.FolderList, error) {
 	if list := c.folders.Load(); list != nil {
 		return list, nil
 	}
+	keep := c.folders.asking()
 	list, err := c.askFolders(ctx, false)
 	if err != nil {
 		return nil, err
 	}
-	c.folders.Store(list)
+	keep(list)
 	return list, nil
 }
 

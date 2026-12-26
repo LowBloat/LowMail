@@ -299,6 +299,29 @@ func TestOfflineStart(t *testing.T) {
 	wantError(t, err, apperr.Network, "")
 }
 
+// A call that Close gives some time to end begins to send in that time.
+func TestCloseWaitsForALateSend(t *testing.T) {
+	c, _ := signIn(t)
+	began, sent := make(chan struct{}), false
+	go c.call(t.Context(), func(ctx context.Context) (int, error) {
+		close(began)
+		<-c.timers.Done()
+		// By now Close has seen that nothing is being sent.
+		time.Sleep(100 * time.Millisecond)
+		_, done := c.mustFinish(ctx)
+		time.AfterFunc(100*time.Millisecond, func() {
+			sent = true
+			done()
+		})
+		return 0, nil
+	})
+	<-began
+	c.Close()
+	if !sent {
+		t.Error("Close did not wait")
+	}
+}
+
 func TestCopySettings(t *testing.T) {
 	server := startServer(t)
 	dir := t.TempDir()

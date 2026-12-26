@@ -97,18 +97,24 @@ func (g *generator) vacation(v *Vacation) {
 	}
 }
 
-// Check refuses a rule whose conditions all test nothing (see test). Without
-// them it would be for every message, and could discard them all.
+// Check refuses rules that would be for more messages than was asked for, and
+// could discard them, because a condition tests nothing (see test) and is left
+// out: any condition of a rule that needs them all, or all of them.
 func (f *Filters) Check() error {
+	const detail = "a size must be a number of KB, a header needs its name"
 	useful := func(c Condition) bool {
 		_, ok := new(generator).test(c)
 		return ok
 	}
+	useless := func(c Condition) bool { return !useful(c) }
 	for i := range f.Rules {
 		r := &f.Rules[i]
-		if r.Enabled && len(r.Conditions) > 0 && !slices.ContainsFunc(r.Conditions, useful) {
-			return apperr.NewInvalid("The filter \"" + r.Name + "\" has no condition that can be tested.").
-				WithDetail("a size must be a number of KB, a header needs its name")
+		switch {
+		case !r.Enabled || !slices.ContainsFunc(r.Conditions, useless):
+		case !slices.ContainsFunc(r.Conditions, useful):
+			return apperr.NewInvalid("The filter \"" + r.Name + "\" has no condition that can be tested.").WithDetail(detail)
+		case r.MatchAll:
+			return apperr.NewInvalid("The filter \"" + r.Name + "\" has a condition that cannot be tested.").WithDetail(detail)
 		}
 	}
 	return nil

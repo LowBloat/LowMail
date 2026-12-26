@@ -173,3 +173,67 @@ func TestContactsOverRPC(t *testing.T) {
 		t.Errorf("contacts %+v", got)
 	}
 }
+
+// The methods for folders and messages, as the interface sees their answers.
+func TestMailOverRPC(t *testing.T) {
+	c, server := signIn(t)
+	for _, step := range []struct{ method, params, want string }{
+		{"folders.create", `{"name":"Notas"}`, `{"path":"Notas"}`},
+		{"folders.create", `{"name":"2026","parent":"Notas"}`, `{"path":"Notas/2026"}`},
+		{"folders.rename", `{"path":"Notas/2026","name":"2027"}`, `{"path":"Notas/2027"}`},
+		{"folders.rename", `{"path":"Notas/2027","name":"2027","parent":null}`, `{"path":"2027"}`},
+		{"folders.rename", `{"path":"2027","name":"2027","parent":"Notas"}`, `{"path":"Notas/2027"}`},
+		{"folders.subscribe", `{"path":"Notas","subscribed":false}`, `null`},
+		{"folders.counts", `{"paths":["Notas","Nowhere"]}`, `[{"path":"Notas","total":0,"unread":0}]`},
+		{"messages.summaries", `{"folder":"INBOX","uids":[]}`, `[]`},
+		{"messages.summaries", `{"folder":"INBOX","uids":[4000000]}`, `[]`},
+	} {
+		if got := rpc[jsontext.Value](t, c, step.method, step.params); string(got) != step.want {
+			t.Errorf("%s %s: %s", step.method, step.params, got)
+		}
+	}
+
+	if got := rpc[jsontext.Value](t, c, "messages.list", `{"folder":"Notas"}`); !strings.HasSuffix(string(got), `,"total":0,"offset":0,"items":[],"uids":[]}`) {
+		t.Errorf("an empty page: %s", got)
+	}
+
+	// U+FFFD once for each sequence that breaks off, as browsers do it.
+	uid := server.Deliver(alice, "Notas", []byte("Subject: x\r\n\r\n\xe2\x82 \xf0\x9f\x98\xc0\xaf \xed\xa0\x80 é\r\n"))
+	at := func(folder string, uids ...uint32) string {
+		return `{"folder":"` + folder + `","uids":` + jsonText(t, uids) + `,`
+	}
+	source := rpc[map[string]string](t, c, "messages.source", `{"folder":"Notas","uid":`+jsonText(t, uid)+`}`)
+	if want := "Subject: x\r\n\r\n\uFFFD \uFFFD\uFFFD\uFFFD \uFFFD\uFFFD\uFFFD é\r\n"; source["source"] != want {
+		t.Errorf("source %q, want %q", source["source"], want)
+	}
+	copied := rpc[moved](t, c, "messages.copy", at("Notas", uid)+`"dest":"Notas/2027"}`)
+	junk := rpc[moved](t, c, "messages.junk", at("Notas/2027", copied.UIDs...)+`"junk":true}`)
+	back := rpc[moved](t, c, "messages.junk", at("Junk", junk.UIDs...)+`"junk":false}`)
+	if copied.Folder != "Notas/2027" || junk.Folder != "Junk" || back.Folder != "INBOX" || len(back.UIDs) != 1 {
+		t.Fatalf("%+v, %+v, %+v", copied, junk, back)
+	}
+	rpc[any](t, c, "messages.flags", at("INBOX", back.UIDs...)+`"change":{"flagged":true}}`)
+	archived := rpc[moved](t, c, "messages.archive", at("INBOX", back.UIDs...)+`"x":0}`)
+	if got := rpc[[]model.MessageSummary](t, c, "messages.summaries", at("Archive", archived.UIDs...)+`"x":0}`); len(got) != 1 || !got[0].Flags.Flagged {
+		t.Errorf("archived %+v: %+v", archived, got)
+	}
+	if got := rpc[*moved](t, c, "messages.delete", at("Archive", archived.UIDs...)+`"x":0}`); got == nil || got.Folder != "Trash" {
+		t.Errorf("deleted: %+v", got)
+	} else if gone := rpc[jsontext.Value](t, c, "messages.delete", at("Trash", got.UIDs...)+`"x":0}`); string(gone) != `null` {
+		t.Errorf("deleted for good: %s", gone)
+	}
+	rpc[any](t, c, "folders.markRead", `{"path":"Notas"}`)
+	if got := rpc[[]model.FolderCount](t, c, "folders.counts", `{"paths":["Notas"]}`); got[0].Total != 1 || got[0].Unread != 0 {
+		t.Errorf("read: %+v", got)
+	}
+	rpc[any](t, c, "folders.empty", `{"path":"Notas"}`)
+	if got := rpc[[]model.FolderCount](t, c, "folders.counts", `{"paths":["Notas"]}`); got[0].Total != 0 {
+		t.Errorf("emptied: %+v", got)
+	}
+	rpc[any](t, c, "folders.delete", `{"path":"Notas"}`)
+	for _, f := range rpc[[]model.Folder](t, c, "folders.list", `{"counts":false}`) {
+		if strings.HasPrefix(f.Path, "Notas") {
+			t.Errorf("%q is still there", f.Path)
+		}
+	}
+}

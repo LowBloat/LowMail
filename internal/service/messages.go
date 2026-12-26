@@ -412,7 +412,9 @@ func (c *Client) deleteMessages(ctx context.Context, folder string, uids []uint3
 			return &done, err
 		}
 	}
-	err := c.inFolder(ctx, once, folder, func(ctx context.Context, conn *imap.Conn) error { return conn.DeleteUIDs(ctx, uids) })
+	// Twice does no harm, for a UID never becomes another message's, and a
+	// draft left behind looks like one that still has to be sent.
+	err := c.inFolder(ctx, twice, folder, func(ctx context.Context, conn *imap.Conn) error { return conn.DeleteUIDs(ctx, uids) })
 	if err == nil {
 		c.copyRemoved(folder, uids)
 	}

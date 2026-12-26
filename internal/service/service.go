@@ -15,7 +15,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -95,9 +94,7 @@ type Client struct {
 	pool  *imap.Pool
 	bus   *events.Bus[model.MailEvent]
 
-	// folders is the folder list as last seen; nil: not known. A list is
-	// never changed once it is here, only replaced.
-	folders atomic.Pointer[imap.FolderList]
+	folders lastFolders
 	// threads are the conversations of the folders listed grouped.
 	threads threads.Cache
 	// noServerThreads: group conversations here even when the server offers
@@ -251,6 +248,8 @@ func (c *Client) close() {
 	defer cancel()
 	c.calls.wait(grace)
 	c.cancel(errClosed)
+	// Nothing is sent any more, but a call may have begun to meanwhile.
+	c.sending.wait(limit)
 	c.running.Wait()
 	c.pool.Close()
 	c.closeCopy()

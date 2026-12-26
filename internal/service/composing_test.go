@@ -8,6 +8,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -261,55 +262,17 @@ func TestSavesSurviveDroppedConnections(t *testing.T) {
 // losing is a way to the mail server that loses the answer to the next APPEND
 // after armed is set, and the connection with it.
 func losing(t *testing.T, to model.Endpoint, armed <-chan struct{}) model.Endpoint {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
-	go func() {
-		for {
-			client, err := l.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer client.Close()
-				server, err := net.Dial("tcp", net.JoinHostPort(to.Host, fmt.Sprint(to.Port)))
-				if err != nil {
-					return
-				}
-				defer server.Close()
-				go func() {
-					defer server.Close()
-					b := make([]byte, 32<<10)
-					for {
-						n, err := client.Read(b)
-						if err != nil {
-							return
-						}
-						server.Write(b[:n])
-					}
-				}()
-				b := make([]byte, 32<<10)
-				for {
-					n, err := server.Read(b)
-					if err != nil {
-						return
-					}
-					if strings.Contains(string(b[:n]), "APPENDUID") {
-						select {
-						case <-armed:
-							return
-						default:
-						}
-					}
-					client.Write(b[:n])
-				}
-			}()
+	return between(t, to, func(client bool, text string) bool {
+		if client || !strings.Contains(text, "APPENDUID") {
+			return false
 		}
-	}()
-	return endpoint(l.Addr().(*net.TCPAddr).AddrPort())
+		select {
+		case <-armed:
+			return true
+		default:
+			return false
+		}
+	})
 }
 
 // The server stored the message, but its answer was lost.
@@ -570,14 +533,56 @@ func TestFailedSend(t *testing.T) {
 // What was sent is out: the page that asked and went away changes nothing
 // about the copy in Sent.
 func TestSendGoesOnWithoutTheCaller(t *testing.T) {
-	c, _ := signIn(t)
-	draft := letter(t, c, "Fechou a aba")
+	server := startServer(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	files := must(c.resolveAttachments(ctx, nil))(t)
-	must(c.folderList(ctx))(t)
-	cancel()
-	if result := must(c.sendResolved(ctx, draft, files, true))(t); !result.Saved {
+	c := open(t, options(t, server, alice, func(o *Options) {
+		o.Account.SMTP = between(t, o.Account.SMTP, func(client bool, text string) bool {
+			if client && strings.HasPrefix(text, "MAIL FROM") {
+				cancel()
+			}
+			return false
+		})
+	}))
+	before := len(server.Outbound())
+	result := must(c.send(ctx, letter(t, c, "Fechou a aba"), true))(t)
+	if ctx.Err() == nil || !result.Saved || len(server.Outbound()) != before+1 {
 		t.Errorf("sent: %+v", result)
+	}
+
+	// Who left before that gave up: the message is still a draft.
+	draft := letter(t, c, "Desistiu")
+	_, err := c.sendResolved(ctx, draft, nil, true)
+	wantError(t, err, apperr.Network, "")
+	if errors.Is(err, scheduled.ErrInDoubt) || len(server.Outbound()) != before+1 {
+		t.Errorf("sent for nobody: %v", err)
+	}
+}
+
+// An APPEND is tried again only when it may have arrived.
+func TestAppendWithoutAServer(t *testing.T) {
+	server := startServer(t)
+	var down atomic.Bool
+	var refused atomic.Int32
+	c := open(t, options(t, server, alice, func(o *Options) {
+		o.PoolSize = 1
+		o.Account.IMAP = between(t, o.Account.IMAP, func(client bool, text string) bool {
+			if down.Load() && strings.HasPrefix(text, "* OK") {
+				refused.Add(1)
+			}
+			return down.Load()
+		})
+	}))
+	folderNames(t, c)
+	down.Store(true)
+	// The connection of the sign-in ends here.
+	if _, err := c.quota(t.Context()); err == nil {
+		t.Fatal("the server is still there")
+	}
+	refused.Store(0)
+	_, err := c.appendUnique(t.Context(), "Drafts", nil, []byte("Subject: x\r\n\r\nx\r\n"), "x@example.com")
+	wantError(t, err, apperr.Network, "")
+	if n := refused.Load(); n != 1 {
+		t.Errorf("connected %d times", n)
 	}
 }
 

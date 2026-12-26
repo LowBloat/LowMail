@@ -103,6 +103,18 @@ func TestFolderManagement(t *testing.T) {
 // errorOf is the error of a call that also returns something.
 func errorOf[T any](_ T, err error) error { return err }
 
+// A list asked for before a folder was made, which arrives after it.
+func TestFolderListFromBeforeAChange(t *testing.T) {
+	c, _ := signIn(t)
+	keep := c.folders.asking()
+	old := must(c.askFolders(t.Context(), false))(t)
+	path := must(c.createFolder(t.Context(), nil, "Notas"))(t)
+	keep(old)
+	if _, err := c.renameFolder(t.Context(), path, "Faturas", nil); err != nil {
+		t.Error(describe(err))
+	}
+}
+
 func TestSubscribe(t *testing.T) {
 	c, _ := signIn(t)
 	subscribed := func() bool {
