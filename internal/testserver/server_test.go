@@ -3,6 +3,7 @@ package testserver_test
 import (
 	"net"
 	"net/netip"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -109,4 +110,42 @@ func TestShutdown(t *testing.T) {
 			t.Errorf("%s still answers", addr)
 		}
 	}
+}
+
+// A test may start hundreds of servers: whatever the clients of one were
+// doing, nothing of it may stay behind.
+func TestShutdownLeavesNothingRunning(t *testing.T) {
+	before := runtime.NumGoroutine()
+	for range 20 {
+		server := start(t, func(c *testserver.Config) {
+			oauth := testserver.DefaultOAuthConfig()
+			c.OAuth = &oauth
+		})
+		oauth := netip.MustParseAddrPort(strings.TrimPrefix(server.OAuthIssuer(), "http://"))
+		const login = "a LOGIN alice@lowmail.test alice\r\nb SELECT INBOX\r\n"
+		clients := []*rawClient{connect(t, server.IMAPAddr()), connect(t, server.SMTPAddr()), connect(t, server.SieveAddr()), connect(t, server.DAVAddr()), connect(t, oauth)}
+		clients[0].send(login + "c IDLE\r\n")
+		clients[1].send("AUTH LOGIN\r\n")
+		clients[2].send("PUTSCRIPT \"a\" {100+}\r\nx")
+		clients[3].send("PUT /dav/x HTTP/1.1\r\nContent-Length: 100\r\n\r\nx")
+		clients[4].send("POST /token HTTP/1.1\r\nContent-Le")
+		// This one never reads, until the server cannot write any more.
+		deaf := connect(t, server.IMAPAddr())
+		deaf.send(login + strings.Repeat("c FETCH 1:* BODY[]\r\n", 200))
+		for !strings.HasPrefix(clients[0].line(), "+ ") {
+		}
+		begin := time.Now()
+		server.Shutdown()
+		if took := time.Since(begin); took > 2*time.Second {
+			t.Errorf("Shutdown took %s", took)
+		}
+	}
+	// The clients are still there.
+	for range 200 {
+		if runtime.NumGoroutine() <= before {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Errorf("%d goroutines, %d before", runtime.NumGoroutine(), before)
 }

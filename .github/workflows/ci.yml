@@ -75,6 +75,9 @@ jobs:
       # shown to people and start with a capital letter.
       - name: staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 -checks "SA*,S1*,U1000" ./...
+      - name: No test server in the released programs
+        run: |
+          if go list -deps . ./cmd/lowmail | grep /internal/testserver; then exit 1; fi
       - name: Unit and integration tests
         run: go test -race -count=1 ./...
 
