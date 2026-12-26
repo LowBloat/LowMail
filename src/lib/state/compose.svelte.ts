@@ -3,7 +3,7 @@
  * signature of the chosen identity, attachments, autosave and sending.
  */
 import { toast } from "@codeatlasdev/ui";
-import { callAs, currentAccountId, isDesktop, upload as uploadFiles } from "../api";
+import { callAs, currentAccountId, isDesktop, upload } from "../api";
 import { errorText, i18n, t } from "../i18n/index.svelte";
 import { escapeHtml, htmlToText, whenText } from "../format";
 import { SIGNATURE_CLASS, plainToHtml, signatureBlock } from "../editor/html";
@@ -256,19 +256,21 @@ class ComposeState {
 		const entries = files.map((f) => ({ id: ++this.uploadSeq, name: f.name, size: f.size }));
 		this.uploading = [...this.uploading, ...entries];
 		const account = this.account ?? currentAccountId();
-		try {
-			const uploads = await uploadFiles(files, account, (index, sent) => {
-				const entry = this.uploading.find((u) => u.id === entries[index].id);
-				if (entry) entry.sent = sent;
-			});
-			// The message may have been closed or replaced while uploading.
-			if (this.draft === d) for (const u of uploads) this.attach(u);
-			else for (const u of uploads) void callAs(account, "uploads.delete", { id: u.id }).catch(() => {});
-		} catch (e) {
-			toast.error(errorText(e));
-		} finally {
-			const ids = new Set(entries.map((e) => e.id));
-			this.uploading = this.uploading.filter((u) => !ids.has(u.id));
+		for (const [i, { id }] of entries.entries()) {
+			try {
+				// The message may be closed or replaced while uploading.
+				if (this.draft !== d) continue;
+				const u = await upload(files[i], account, (sent) => {
+					const entry = this.uploading.find((e) => e.id === id);
+					if (entry) entry.sent = sent;
+				});
+				if (this.draft === d) this.attach(u);
+				else void callAs(account, "uploads.delete", { id: u.id }).catch(() => {});
+			} catch (e) {
+				toast.error(files[i].name, { description: errorText(e) });
+			} finally {
+				this.uploading = this.uploading.filter((e) => e.id !== id);
+			}
 		}
 	}
 

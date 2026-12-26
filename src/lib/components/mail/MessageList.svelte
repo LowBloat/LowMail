@@ -9,7 +9,7 @@
 	import { compose } from "../../state/compose.svelte";
 	import { filterActive, keyOf, mail, parseKey, type RowKey } from "../../state/mail.svelte";
 	import { searches } from "../../state/searches.svelte";
-	import { saveMessage } from "../../api";
+	import { saveMessage } from "../../message-files";
 	import { i18n, t } from "../../i18n/index.svelte";
 	import { displayName, folderLabel, listDate, size as fmtSize } from "../../format";
 	import { toPanel, withPanel } from "../../search-query";

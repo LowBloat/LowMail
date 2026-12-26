@@ -18,7 +18,12 @@
 	import OfflineScreen from "./lib/components/OfflineScreen.svelte";
 
 	onMount(() => {
-		void app.init().then(() => requestAnimationFrame(() => windowFrame.painted()));
+		void app.init().then(() => {
+			// The window waits for the first frame to be shown, and some webviews
+			// draw no frame until it is.
+			if (document.hidden) windowFrame.painted();
+			else requestAnimationFrame(() => windowFrame.painted());
+		});
 		updates.start();
 		void push.start();
 	});

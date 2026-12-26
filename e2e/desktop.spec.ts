@@ -223,6 +223,45 @@ test("a file is handed over in base64", async ({ page }) => {
 	await expect.poll(() => backend.called("upload")).toEqual([{ accountId: "a1", filename: "olá.txt", contentType: "text/plain", data: "b2khCg==" }]);
 });
 
+test("files can be dropped anywhere on the message, and one that is refused keeps none of the others out", async ({ page }) => {
+	backend.answers.upload = ({ filename }) => {
+		if (filename === "b.txt") throw { kind: "tooLarge", message: "Files can have at most 50 MB." };
+		return { id: `u-${filename}`, filename, contentType: "text/plain", size: 3 };
+	};
+	await page.keyboard.press("c");
+	const subject = page.getByRole("textbox", { name: "Subject" });
+	await expect(subject).toBeVisible();
+	// The runtime of Wails listens on the window and refuses files there.
+	const refused = await subject.evaluate((el) => {
+		let refused = false;
+		document.documentElement.addEventListener("dragover", () => (refused = true));
+		const files = new DataTransfer();
+		for (const name of ["a.txt", "b.txt", "c.txt"]) files.items.add(new File(["oi!"], name, { type: "text/plain" }));
+		const fire = (type: string) => el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: files }));
+		fire("dragenter");
+		refused = fire("dragover") || refused;
+		fire("drop");
+		return refused;
+	});
+	expect(refused).toBe(false);
+	await expect(page.getByRole("button", { name: "Remove a.txt" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Remove c.txt" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Remove b.txt" })).toHaveCount(0);
+	await expect(page.getByRole("status").or(page.getByRole("alert")).filter({ hasText: "b.txt" })).toContainText("at most 50 MB");
+});
+
+test("an attachment that is not opened says why", async ({ page }) => {
+	backend.answers.attachment_open = () => {
+		throw { kind: "invalid", message: "It can run programs.", code: "fileRuns" };
+	};
+	const subject = "Contrato revisado em anexo";
+	await findMessage(page, "Inbox", subject);
+	await openMessage(page, "Inbox", subject);
+	await page.getByRole("listitem").filter({ hasText: "contrato-revisado.pdf" }).getByRole("button", { name: "Open" }).click();
+	await expect(page.getByText("This kind of file can run programs on the computer")).toBeVisible();
+	expect(backend.called("attachment_open")).toHaveLength(1);
+});
+
 test("a large file is handed over in pieces", async ({ page }) => {
 	const size = 9 * 1024 * 1024;
 	backend.answers.upload = ({ more }) => (more ? null : { id: "u2", filename: "big.bin", contentType: "application/octet-stream", size });

@@ -50,7 +50,7 @@ test("a reminder set in the editor waits in Follow up until cancelled", async ({
 	await expect(page.getByRole("note").filter({ hasText: "while you are signed in" })).toBeVisible();
 	const item = followUpRow(page, subject);
 	await expect(item).toBeVisible();
-	await expect(item).toContainText(`To ${bob.email}`);
+	await expect(item).toContainText(/To (Bob <)?bob@lowmail\.test/);
 	await expect(page.getByRole("list", { name: "Waiting" }).getByTestId("followup-row").filter({ hasText: subject })).toBeVisible();
 
 	await item.click();

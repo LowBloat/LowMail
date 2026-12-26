@@ -8,7 +8,7 @@
  */
 import { desktop, isDesktop, isMobile } from "../api";
 import { getVersion, listen } from "../host";
-import { errorText, t } from "../i18n/index.svelte";
+import { errorDetail, errorText, t } from "../i18n/index.svelte";
 import { openLink } from "../open-link";
 
 export interface UpdatePolicy {
@@ -194,7 +194,8 @@ class Updates {
 				throw e;
 			}
 		} catch (e) {
-			this.error = errorText(e);
+			const detail = errorDetail(e);
+			this.error = errorText(e) + (detail ? ` (${detail})` : "");
 			this.installing = false;
 		}
 	}

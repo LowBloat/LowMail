@@ -63,7 +63,7 @@ test("an encrypted message opens once the key is unlocked, and a signed one veri
 	const to = page.getByRole("combobox", { name: "To" });
 	await to.fill(bob.email);
 	await to.press("Enter");
-	await expect(page.getByRole("button", { name: `Remove ${bob.email}` })).toBeVisible();
+	await expect(page.getByRole("button", { name: /^Remove (Bob|bob@lowmail\.test)$/ })).toBeVisible();
 	await page.getByRole("textbox", { name: "Subject" }).fill(subject);
 	await typeBody(page, text);
 	await page.getByRole("switch", { name: "Sign" }).check();

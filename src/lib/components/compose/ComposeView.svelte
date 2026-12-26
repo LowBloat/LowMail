@@ -108,6 +108,14 @@
 		e.preventDefault();
 		void compose.addFiles(files);
 	}
+
+	/** Files may be dropped anywhere on the message. The native app's runtime,
+	 * which hears this event further out, would refuse them. */
+	function onDragOver(e: DragEvent) {
+		if (!e.dataTransfer?.types.includes("Files")) return;
+		e.preventDefault();
+		e.stopPropagation();
+	}
 </script>
 
 <svelte:window onkeydown={onKeydown} />
@@ -119,7 +127,7 @@
 		aria-label={title}
 		ondragenter={onDragEnter}
 		ondragleave={onDragLeave}
-		ondragover={(e) => e.dataTransfer?.types.includes("Files") && e.preventDefault()}
+		ondragover={onDragOver}
 		ondrop={onDrop}
 	>
 		<div class="lm-bar" data-ca-audit-ignore="text-zoom: the subject is under it">

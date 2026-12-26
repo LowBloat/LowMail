@@ -159,6 +159,55 @@ func TestInlineImages(t *testing.T) {
 	}
 }
 
+// What a phone sends in the middle of the text can be opened and saved, and
+// goes along when the message is forwarded.
+func TestMediaInTheText(t *testing.T) {
+	media := func(contentType, more string) string {
+		return "--b\r\nContent-Type: " + contentType + "\r\nContent-Disposition: inline; filename=IMG_1\r\n" + more + "Content-Transfer-Encoding: base64\r\n\r\nYWJj\r\n"
+	}
+	const text = "--b\r\nContent-Type: text/plain\r\n\r\nHi\r\n"
+	head := func(kind string) string { return "Content-Type: multipart/" + kind + "; boundary=b\r\n\r\n" }
+	for name, c := range map[string]struct {
+		raw    string
+		files  int
+		inline int
+		images int
+	}{
+		"photo":            {head("mixed") + text + media("image/jpeg", "") + text + "--b--\r\n", 0, 0, 1},
+		"film":             {head("mixed") + text + media("video/quicktime", "") + text + "--b--\r\n", 1, 0, 0},
+		"sound and a file": {head("mixed") + text + media("audio/x-m4a", "") + media("application/pdf", "") + "--b--\r\n", 2, 0, 0},
+		"new photo format": {head("mixed") + text + media("image/heic", "") + "--b--\r\n", 1, 0, 1},
+		"in the HTML": {head("related") + "--b\r\nContent-Type: text/html\r\n\r\n<img src=cid:a><img src=cid:h>\r\n" +
+			media("image/png", "Content-ID: <a>\r\n") + media("image/heic", "Content-ID: <h>\r\n") + "--b--\r\n", 1, 1, 2},
+		"nothing else": {"Content-Type: video/mp4\r\nContent-Transfer-Encoding: base64\r\n\r\nYWJj", 1, 0, 0},
+	} {
+		m := parse(t, c.raw)
+		files, inline := 0, 0
+		last := -1
+		for _, a := range m.Attachments {
+			if a.Inline {
+				inline++
+			} else {
+				files++
+			}
+			id, _ := strconv.Atoi(a.Part)
+			if id <= last {
+				t.Errorf("%s: %+v out of order", name, m.Attachments)
+			}
+			last = id
+			if f, err := ExtractPart([]byte(c.raw), a.Part); err != nil || string(f.Data) != "abc" || f.Name != a.Filename {
+				t.Errorf("%s: %+v, %v", name, f, err)
+			}
+		}
+		if files != c.files || inline != c.inline || m.HasAttachments != (files > 0) {
+			t.Errorf("%s: %+v", name, m.Attachments)
+		}
+		if images := strings.Count(model.Str(m.HTML), "data:image/"); images != c.images {
+			t.Errorf("%s: %d images", name, images)
+		}
+	}
+}
+
 // A small message cannot become a huge page.
 func TestRepeatedImage(t *testing.T) {
 	image := make([]byte, 4<<20)

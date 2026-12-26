@@ -1159,6 +1159,7 @@ export const en: Dict = {
 	"oauth.again": "Sign in again to {email}",
 	"oauth.againWhy": "{name} needs you to sign in again to keep reading and sending mail.",
 	"error.code.linkRefused": "This is not an address LowMail opens.",
+	"error.code.fileRuns": "This kind of file can run programs on the computer, so LowMail does not open it. Save it and open it yourself only if you trust the sender.",
 	"error.code.openFailed": "No app on this device opened it.",
 	"error.code.updateCheck": "Could not look for updates. Try again later.",
 	"error.code.updateCancelled": "The update was cancelled.",

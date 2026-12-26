@@ -36,7 +36,8 @@
 		Sparkles,
 		KeyRound,
 	} from "@lucide/svelte";
-	import { isDesktop, openAttachment, saveAttachment, saveMessage } from "../../api";
+	import { isDesktop } from "../../api";
+	import { openAttachment, saveAttachment, saveMessage } from "../../message-files";
 	import { app } from "../../state/app.svelte";
 	import { compose } from "../../state/compose.svelte";
 	import { callFor, keyOfMessage, mail } from "../../state/mail.svelte";

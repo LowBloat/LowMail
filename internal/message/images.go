@@ -49,6 +49,16 @@ func (im *images) add(part *mailparse.Part) (string, bool) {
 	return fmt.Sprintf("data:%s;base64,%s%0*d", contentType, im.seed, numberLen, len(im.list)-1), true
 }
 
+// shownEverywhere says that every browser shows images of a type. Phones and
+// scanners also send others (HEIC, TIFF), which only some do.
+func shownEverywhere(contentType string) bool {
+	switch strings.TrimPrefix(contentType, "image/") {
+	case "png", "apng", "jpeg", "jpg", "pjpeg", "gif", "webp", "bmp", "svg+xml", "avif", "x-icon", "vnd.microsoft.icon":
+		return true
+	}
+	return false
+}
+
 // notInType tells the characters that would end an address in HTML or the
 // type in it.
 func notInType(c rune) bool {

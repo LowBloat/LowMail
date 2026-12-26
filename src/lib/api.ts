@@ -233,8 +233,7 @@ function base64(data: Blob, name: string): Promise<string> {
 	});
 }
 
-async function handOver(file: File, account: string | null, sent: (bytes: number) => void): Promise<Upload> {
-	if (file.size > MAX_UPLOAD) throw new ApiError("tooLarge", "Files can have at most 50 MB.");
+async function handOver(file: File, account: string | null, sent?: (bytes: number) => void): Promise<Upload> {
 	const about = { accountId: account ?? accountId, filename: file.name, contentType: file.type };
 	if (file.size <= UPLOAD_PIECE) return desktop.invoke<Upload>("upload", { ...about, data: await base64(file, file.name) });
 	const transfer = crypto.randomUUID();
@@ -242,24 +241,21 @@ async function handOver(file: File, account: string | null, sent: (bytes: number
 		const end = Math.min(start + UPLOAD_PIECE, file.size);
 		const more = end < file.size;
 		const done = await desktop.invoke<Upload | null>("upload", { ...about, transfer, more, data: await base64(file.slice(start, end), file.name) });
-		sent(end);
+		sent?.(end);
 		if (!more) return done as Upload;
 		start = end;
 	}
 }
 
-/** Uploads files for a message being written (desktop: for `account`, else
+/** Uploads a file for a message being written (desktop: for `account`, else
  * the open one). `sent` hears how much of a large file got there (desktop). */
-export async function upload(files: File[], account: string | null = null, sent?: (index: number, bytes: number) => void): Promise<Upload[]> {
-	if (isDesktop) {
-		const out: Upload[] = [];
-		for (const [i, file] of files.entries()) out.push(await handOver(file, account, (bytes) => sent?.(i, bytes)));
-		return out;
-	}
+export async function upload(file: File, account: string | null = null, sent?: (bytes: number) => void): Promise<Upload> {
+	if (file.size > MAX_UPLOAD) throw new ApiError("tooLarge", "Files can have at most 50 MB.");
+	if (isDesktop) return handOver(file, account, sent);
 	const form = new FormData();
-	for (const f of files) form.append("file", f, f.name);
+	form.append("file", file, file.name);
 	const res = await http<{ uploads: Upload[] }>("api/upload", { method: "POST", body: form });
-	return res.uploads;
+	return res.uploads[0];
 }
 
 /** Attachment chosen from disk with the native dialog (desktop only). */

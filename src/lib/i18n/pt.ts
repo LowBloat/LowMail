@@ -1180,6 +1180,7 @@ export const pt: Dict = {
 	"oauth.again": "Entre de novo em {email}",
 	"oauth.againWhy": "{name} pede que você entre de novo para continuar lendo e enviando e-mails.",
 	"error.code.linkRefused": "Este não é um endereço que o LowMail abre.",
+	"error.code.fileRuns": "Este tipo de arquivo pode executar programas no computador, por isso o LowMail não o abre. Salve-o e abra você mesmo só se confiar em quem enviou.",
 	"error.code.openFailed": "Nenhum aplicativo deste dispositivo o abriu.",
 	"error.code.updateCheck": "Não foi possível procurar atualizações. Tente de novo mais tarde.",
 	"error.code.updateCancelled": "A atualização foi cancelada.",

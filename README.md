@@ -134,7 +134,7 @@ docker compose run --rm -it lowmail check user@example.com --send-to user@exampl
 | `LOWMAIL_DAV` | `true` | Offer calendars and contact sync (CalDAV / CardDAV) in Settings › Calendars. `false` hides it. |
 | `LOWMAIL_DAV_URL` | — | The CalDAV / CardDAV server for every user (may be a private address); sync is then on by default. Without it, users give an address or LowMail looks for one from their mail domain. |
 | `LOWMAIL_DAV_PRIVATE_URLS` | `false` | Let users point sync at private addresses and plain `http:`. |
-| `LOWMAIL_LOG` | `info` | Log level (`debug` for protocol problems). |
+| `LOWMAIL_LOG` | `info` | Log level (`debug` for more detail). For problems with the mail servers, run `lowmail check`. |
 | `LOWMAIL_OAUTH` | — | Sign-in providers shown on the sign-in page: `google`, `microsoft` and/or `generic`, comma-separated. Needs `LOWMAIL_PUBLIC_URL`. See below. |
 | `LOWMAIL_PUBLIC_URL` | — | The address users open (`https://mail.example.com`); the providers send them back to `<it>/api/oauth/callback`. |
 | `LOWMAIL_OAUTH_<P>_CLIENT_ID` / `_CLIENT_SECRET` | — | The app registration of provider `<P>` (`GOOGLE`, `MICROSOFT`, `GENERIC`). Keep the secret in the environment or a secrets file, never in the repository. |

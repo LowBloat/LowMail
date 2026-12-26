@@ -57,7 +57,7 @@ func Parse(raw []byte, folder string, uid uint32, flags model.Flags, opts ReadOp
 	}
 	m.UID, m.Folder, m.Size, m.Flags = uid, folder, uint32(len(raw)), flags
 
-	body, hasHTML := htmlOf(msg, opts.AllowRemote)
+	body, hasHTML, files := htmlOf(msg, opts.AllowRemote)
 	m.HTML = visible(body.HTML)
 	m.Text = visible(textOf(msg))
 	if m.HTML == nil && !hasHTML && m.Text != nil {
@@ -65,12 +65,17 @@ func Parse(raw []byte, folder string, uid uint32, flags model.Flags, opts ReadOp
 	}
 	m.RemoteContent = body.Remote
 
-	for i, part := range msg.Attachments() {
+	// Phones send sound, films and photos in the middle of the text. What the
+	// page does not show there is offered as a file.
+	files = slices.DeleteFunc(files, func(p *mailparse.Part) bool { return slices.Contains(msg.Attachments(), p) })
+	files = slices.Concat(msg.Attachments(), files)
+	slices.SortStableFunc(files, func(a, b *mailparse.Part) int { return a.ID() - b.ID() })
+	for _, part := range files {
 		contentType, id := contentTypeOf(part), contentID(part)
-		inline := body.UsedCIDs[id] || part.InHTMLBody() && strings.HasPrefix(contentType, "image/")
+		inline := (body.UsedCIDs[id] || part.InHTMLBody() && strings.HasPrefix(contentType, "image/")) && shownEverywhere(contentType)
 		m.Attachments = append(m.Attachments, model.AttachmentInfo{
 			Part:        strconv.Itoa(part.ID()),
-			Filename:    fileName(part, i),
+			Filename:    fileName(part, numberOf(msg, part)),
 			ContentType: contentType,
 			Size:        uint64(part.DecodedLen()),
 			Inline:      inline,
@@ -134,8 +139,9 @@ func visible(body string) *string {
 
 // htmlOf is the HTML view of a message, clean: its HTML parts as they are,
 // its text parts converted, its images in place. hasHTML says that it has
-// HTML of its own.
-func htmlOf(msg *mailparse.Message, allowRemote bool) (body sanitize.Result, hasHTML bool) {
+// HTML of its own, and files are the parts that belong in it but are not, or
+// not in every browser, to be seen there.
+func htmlOf(msg *mailparse.Message, allowRemote bool) (body sanitize.Result, hasHTML bool, files []*mailparse.Part) {
 	images := newImages()
 	cids := make(map[string]string)
 	for _, part := range msg.AllParts() {
@@ -155,14 +161,18 @@ func htmlOf(msg *mailparse.Message, allowRemote bool) (body sanitize.Result, has
 		case mailparse.KindText:
 			html.WriteString(sanitize.TextToHTML(readText(part, &left)))
 		case mailparse.KindBinary, mailparse.KindInlineBinary:
-			if address, ok := images.add(part); ok {
+			address, ok := images.add(part)
+			if ok {
 				html.WriteString(`<p><img src="` + address + `" style="max-width:100%"></p>`)
+			}
+			if !ok || !shownEverywhere(contentTypeOf(part)) {
+				files = append(files, part)
 			}
 		}
 	}
 	body = sanitize.Sanitize(html.String(), cids, allowRemote)
 	body.HTML = images.place(body.HTML)
-	return body, hasHTML
+	return body, hasHTML, files
 }
 
 // textOf is the plain text view of a message.
@@ -310,6 +320,12 @@ type File struct {
 	Data        []byte
 }
 
+// numberOf is the place of a part among the attachments, for the name of one
+// that has none.
+func numberOf(msg *mailparse.Message, part *mailparse.Part) int {
+	return max(slices.Index(msg.Attachments(), part), 0)
+}
+
 // ExtractPart is a part for download, by the Part of its AttachmentInfo. An
 // attached message is the original .eml. Data may share memory with raw.
 func ExtractPart(raw []byte, id string) (*File, error) {
@@ -325,6 +341,5 @@ func ExtractPart(raw []byte, id string) (*File, error) {
 	if part == nil {
 		return nil, apperr.NewNotFound("The attachment no longer exists.")
 	}
-	index := max(slices.Index(msg.Attachments(), part), 0)
-	return &File{Name: fileName(part, index), ContentType: contentTypeOf(part), Data: part.Decoded()}, nil
+	return &File{Name: fileName(part, numberOf(msg, part)), ContentType: contentTypeOf(part), Data: part.Decoded()}, nil
 }

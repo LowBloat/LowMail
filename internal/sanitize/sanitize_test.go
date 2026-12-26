@@ -217,8 +217,10 @@ func TestAllowlist(t *testing.T) {
 		`<a href="mailto:a@b.example" target=_top rel=opener name=n>a</a>`: `<a href="mailto:a@b.example" name="n"` + link + `>a</a>`,
 		`<a>a</a>`:                                 `<a` + link + `>a</a>`,
 		`<a href="/a">a</a>`:                       `<a` + link + `>a</a>`,
-		`<a href="#a">a</a>`:                       `<a` + link + `>a</a>`,
-		`<a href="//a.example">a</a>`:              `<a` + link + `>a</a>`,
+		`<a href=" #a">a</a>`:                      `<a href="#a"` + link + `>a</a>`,
+		`<a href="//a.example">a</a>`:              `<a href="https://a.example"` + link + `>a</a>`,
+		`<a href="www.a.com.br/x?y#z">a</a>`:       `<a href="https://www.a.com.br/x?y#z"` + link + `>a</a>`,
+		`<img src="//a.example/x.png">`:            `<img>`,
 		`<a href="javascript:alert(1)">a</a>`:      `<a` + link + `>a</a>`,
 		`<a href=" java&#10;script&colon;x">a</a>`: `<a` + link + `>a</a>`,
 		`<a href="&#1;javascript:x">a</a>`:         `<a` + link + `>a</a>`,
@@ -236,6 +238,62 @@ func TestAllowlist(t *testing.T) {
 		if got := Sanitize(input, nil, false).HTML; got != want {
 			t.Errorf("%q\ngot  %q\nwant %q", input, got, want)
 		}
+	}
+}
+
+func TestLinkAddress(t *testing.T) {
+	for href, want := range map[string]string{
+		"https://a.example/x":       "https://a.example/x",
+		"mailto:ana@example.com":    "mailto:ana@example.com",
+		"javascript:alert(1)":       "javascript:alert(1)",
+		"java\nscript:x.com":        "java\nscript:x.com",
+		"a.com:javascript:alert(1)": "a.com:javascript:alert(1)",
+		"":                          "",
+		"#":                         "#",
+		"#top":                      "#top",
+		" #to\np ":                  "#top",
+		"//example.com/x":           "https://example.com/x",
+		`\\example.com\x`:           `https:\\example.com\x`,
+		"//":                        "//",
+		"/x":                        "/x",
+		"www.example.com":           "https://www.example.com",
+		"WWW.Example.COM/A?b":       "https://WWW.Example.COM/A?b",
+		"\n empresa.com.br \n":      "https://empresa.com.br",
+		"example.com:8080/x":        "https://example.com:8080/x",
+		"example.com?x=ana@b.com":   "https://example.com?x=ana@b.com",
+		"lojas.exemplo.com.br#x":    "https://lojas.exemplo.com.br#x",
+		"ação.com.br":               "https://ação.com.br",
+		"lowbloat.github.io":        "https://lowbloat.github.io",
+		"ana@example.com":           "mailto:ana@example.com",
+		"ana@example.com/x":         "ana@example.com/x",
+		"@example.com":              "@example.com",
+		"ana@localhost":             "ana@localhost",
+		// Files, and what is no site.
+		"page.html":      "page.html",
+		"img/a.png":      "img/a.png",
+		"../a.com":       "../a.com",
+		"com.br":         "com.br",
+		".com":           ".com",
+		"a b.com":        "a b.com",
+		"click here":     "click here",
+		"[link]":         "[link]",
+		"{{url}}":        "{{url}}",
+		"192.168.0.1/x":  "192.168.0.1/x",
+		"a.com%2Fx.com":  "a.com%2Fx.com",
+		"%7B%7Burl%7D.a": "%7B%7Burl%7D.a",
+	} {
+		got := linkAddress(href)
+		if got != want {
+			t.Errorf("%q: got %q, want %q", href, got, want)
+		}
+		if again := linkAddress(got); again != got {
+			t.Errorf("%q: %q becomes %q", href, got, again)
+		}
+	}
+	// The warning about another site sees the address completed here.
+	r := Sanitize(`<a href="www.evil.com/x">www.bank.com</a>`, nil, false)
+	if r.LinkMismatches != 1 || !strings.Contains(r.HTML, `data-lm-link-host="www.bank.com"`) {
+		t.Errorf("%+v", r)
 	}
 }
 

@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { Badge, Button, TextArea, toast } from "@codeatlasdev/ui";
 	import { CalendarCheck, CalendarDays, CalendarPlus, CalendarX, Check, CircleQuestionMark, Clock, Download, MapPin, MessageSquareText, Repeat, User, Users, X } from "@lucide/svelte";
-	import { callAs, currentAccountId, saveAttachment } from "../../api";
+	import { callAs, currentAccountId } from "../../api";
+	import { saveAttachment } from "../../message-files";
 	import { app } from "../../state/app.svelte";
 	import { dav } from "../../state/dav.svelte";
 	import type { CalendarOutcome } from "../../dav";

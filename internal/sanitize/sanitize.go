@@ -88,7 +88,8 @@ var tagAttributes = map[string]map[string]bool{
 }
 
 // urlSchemes are the addresses links and images may have; whatever has no
-// scheme is refused, for a message has no address of its own.
+// scheme is refused, for a message has no address of its own. (Links have
+// been through linkAddress.)
 var urlSchemes = set(`bitcoin cid data ftp ftps geo http https im irc ircs magnet mailto mms mx news nntp openpgp4fpr
 	sip sms smsto ssh tel url webcal wtai xmpp`)
 
@@ -233,6 +234,9 @@ func (c *cleaner) attributes(n *html.Node, allowed bool, blocked func(address st
 	var kept []html.Attribute
 	for _, a := range n.Attr {
 		value := strings.ReplaceAll(a.Val, "\x00", "\ufffd")
+		if n.Data == "a" && a.Key == "href" {
+			value = linkAddress(value)
+		}
 		if allowed && !attributeAllowed(n.Data, a.Key, value) {
 			continue
 		}
@@ -253,7 +257,7 @@ func attributeAllowed(tag, name, value string) bool {
 	if !anyTagAttributes[name] && !tagAttributes[tag][name] {
 		return false
 	}
-	if name != "href" && name != "src" {
+	if name != "href" && name != "src" || name == "href" && strings.HasPrefix(value, "#") {
 		return true
 	}
 	u, err := weburl.Parse(value)
