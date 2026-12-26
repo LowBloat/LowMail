@@ -442,7 +442,7 @@ func TestIMAPChangesMessagesAndMailboxes(t *testing.T) {
 	if updated := c.fetch(fmt.Sprintf("UID STORE %d -FLAGS.SILENT ($Forwarded)", first)); len(updated) != 0 {
 		t.Errorf("%v", updated)
 	}
-	if flags := c.fetch(fmt.Sprintf(`STORE 1 FLAGS \Seen $One`)); fmt.Sprint(flags) != `[map[FLAGS:[\Seen $One]]]` {
+	if flags := c.fetch(`STORE 1 FLAGS \Seen $One`); fmt.Sprint(flags) != `[map[FLAGS:[\Seen $One]]]` {
 		t.Errorf("%v", flags)
 	}
 

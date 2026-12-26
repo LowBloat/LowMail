@@ -101,10 +101,20 @@ if [ -n "$old" ]; then
 	# run-as works for a debug build, in the folder of the app. The account
 	# goes in from here because the old release cannot be driven.
 	data="$(mktemp -d)"
-	for file in lowmail.db lowmail.db-wal; do
-		adb exec-out run-as "$package" sh -c "'cat $file 2>/dev/null || true'" > "$data/$file"
+	# Android takes a moment to know that the app is a debug build now.
+	for _ in $(seq 1 30); do
+		if adb shell run-as "$package" true; then break; fi
+		sleep 1
 	done
-	[ -s "$data/lowmail.db" ] || { echo "The old release made no database where it should" >&2; exit 1; }
+	for file in lowmail.db lowmail.db-wal; do
+		adb shell -T "run-as $package sh -c 'if [ -f $file ]; then cat $file; fi'" > "$data/$file"
+	done
+	if [ "$(head -c 15 "$data/lowmail.db")" != "SQLite format 3" ]; then
+		echo "The old release made no database where it should:" >&2
+		adb shell run-as "$package" ls -la >&2
+		head -c 300 "$data/lowmail.db" >&2
+		exit 1
+	fi
 	[ -s "$data/lowmail.db-wal" ] || rm "$data/lowmail.db-wal"
 	id="$(step seed "$data/lowmail.db")"
 	adb shell run-as "$package" rm -f lowmail.db-wal lowmail.db-shm
