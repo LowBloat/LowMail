@@ -7,7 +7,8 @@ build
 data
 docs
 e2e
-packaging
+packaging/*
+!packaging/icons
 target
 playwright-report
 test-results

@@ -3,10 +3,10 @@
 #   build/release/LowMail-<v>-linux-x64.deb               (updater file)
 #   build/release/LowMail-<v>-linux-x64.rpm               (updater file)
 #   build/release/LowMail-<v>-linux-x64.AppImage          (updater file)
-#   build/release/LowMail-<v>-linux-x64-portable.tar.gz   LowMail, README, LICENSE
+#   build/release/LowMail-<v>-linux-x64-portable.tar.gz   LowMail, README, licences
 # and build/linux/lowmail-desktop, which packaging/arch/build.sh packages for
-# pacman. Needs the interface (bun run build), Go, a C compiler, libgtk-3-dev and
-# libwebkit2gtk-4.1-dev. Build on the oldest distro the AppImage should run on
+# pacman. Needs the interface (bun install, bun run build), Go, a C compiler,
+# libgtk-3-dev and libwebkit2gtk-4.1-dev. Build on the oldest distro the AppImage should run on
 # (the release uses Ubuntu 22.04, as the Tauri builds did).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -27,6 +27,8 @@ mkdir -p "$work" "$RELEASE_DIR"
 CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -tags production,gtk3 -trimpath \
 	-ldflags "$(app_ldflags)" -o "$work/lowmail-desktop" .
 
+add_notices "$work/notices"
+
 # .deb and .rpm (package low-mail, /usr/bin/lowmail-desktop, as Tauri's).
 export VERSION="$version"
 for format in deb rpm; do
@@ -37,12 +39,23 @@ done
 
 # AppImage: wails3 copies the WebKit helper processes in and runs linuxdeploy
 # with its GTK plugin. linuxdeploy is pinned here; wails3 would otherwise
-# download the "continuous" build.
+# download the "continuous" build. What wails3 finds under that name is a
+# script that adds the notices to the folder wails3 made before linuxdeploy
+# packs it.
 appimage="$work/appimage"
 mkdir -p "$appimage"
-curl -fsSL -o "$appimage/linuxdeploy-x86_64.AppImage" \
+curl -fsSL -o "$appimage/linuxdeploy.AppImage" \
 	"https://github.com/linuxdeploy/linuxdeploy/releases/download/$LINUXDEPLOY_TAG/linuxdeploy-x86_64.AppImage"
-echo "$LINUXDEPLOY_SHA256  $appimage/linuxdeploy-x86_64.AppImage" | sha256sum -c -
+echo "$LINUXDEPLOY_SHA256  $appimage/linuxdeploy.AppImage" | sha256sum -c -
+chmod 755 "$appimage/linuxdeploy.AppImage"
+doc="$PWD/$appimage/lowmail-desktop-x86_64.AppDir/usr/share/doc/low-mail"
+cat > "$appimage/linuxdeploy-x86_64.AppImage" <<EOF
+#!/bin/sh
+set -e
+mkdir -p "$doc"
+cp "$PWD/$work/notices"/* "$doc/"
+exec "$PWD/$appimage/linuxdeploy.AppImage" "\$@"
+EOF
 # Named as Icon= in the desktop file.
 cp packaging/icons/128x128@2x.png "$work/lowmail-desktop.png"
 wails3 generate appimage -binary "$work/lowmail-desktop" -icon "$work/lowmail-desktop.png" \
@@ -54,7 +67,7 @@ portable="$work/portable"
 mkdir -p "$portable"
 cp "$work/lowmail-desktop" "$portable/LowMail"
 chmod 755 "$portable/LowMail"
-cp README.md LICENSE "$portable/"
-tar -czf "$RELEASE_DIR/LowMail-$version-linux-x64-portable.tar.gz" -C "$portable" .
+cp README.md LICENSE "$work/notices"/* "$portable/"
+pack "$RELEASE_DIR/LowMail-$version-linux-x64-portable.tar.gz" "$portable"
 
 ls -l "$RELEASE_DIR"

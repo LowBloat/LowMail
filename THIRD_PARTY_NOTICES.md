@@ -1,6 +1,6 @@
 # Third-party notices
 
-LowMail is licensed under the [GNU Affero General Public License, version 3 only](LICENSE). It contains the work of others listed here, which stays under the licence it was published with.
+LowMail is licensed under the [GNU Affero General Public License, version 3 only](LICENSE). It contains the work of others listed here, which stays under the licence it was published with. The packages also carry `THIRD_PARTY_LICENSES.txt`, with the licence texts of the Go modules and npm packages in them, written by `tools/licenses` when they are built.
 
 ## Code translated into LowMail
 

@@ -1,7 +1,8 @@
 # .deb and .rpm of LowMail, built by packaging/linux/build.sh with nfpm from
 # the repository root. VERSION comes from the environment.
 #
-# Same package name and files as the Tauri packages (up to 0.3.0), so `dpkg -i`
+# Same package name and files as the Tauri packages (up to 0.3.0), and the
+# notices, so `dpkg -i`
 # and `rpm -U` (what their updater runs) upgrade a Tauri install in place.
 # Neither fetches dependencies: a package the Tauri ones did not need would
 # break that update. The tray icon speaks D-Bus, without libappindicator.
@@ -40,6 +41,18 @@ contents:
   # The Tauri packages put the 256 px icon here.
   - src: packaging/icons/128x128@2x.png
     dst: /usr/share/icons/hicolor/256x256@2/apps/lowmail-desktop.png
+    file_info:
+      mode: 0644
+  - dst: /usr/share/doc/low-mail
+    type: dir
+    file_info:
+      mode: 0755
+  - src: build/linux/notices/THIRD_PARTY_NOTICES.md
+    dst: /usr/share/doc/low-mail/THIRD_PARTY_NOTICES.md
+    file_info:
+      mode: 0644
+  - src: build/linux/notices/THIRD_PARTY_LICENSES.txt
+    dst: /usr/share/doc/low-mail/THIRD_PARTY_LICENSES.txt
     file_info:
       mode: 0644
 

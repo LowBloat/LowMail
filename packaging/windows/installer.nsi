@@ -4,7 +4,7 @@
 ; copies update to this one through their own updater. It keeps the Tauri
 ; layout:
 ;   - per-user install in %LOCALAPPDATA%\LowMail, no administrator rights;
-;   - lowmail-desktop.exe and uninstall.exe;
+;   - lowmail-desktop.exe and uninstall.exe, now with the two files of notices;
 ;   - HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LowMail with the
 ;     same values, and HKCU\Software\LowBloat\LowMail = install folder;
 ;   - HKCU\Software\Classes\mailto, so mailto: links can open in LowMail;
@@ -20,8 +20,9 @@
 ;   /D=<dir>    install folder (last argument)
 ; The Tauri updater runs the setup with "/P /UPDATE /R /ARGS <args>".
 ;
-; Defined by the build: VERSION (X.Y.Z), APPEXE (the built lowmail-desktop.exe)
-; and OUTFILE (the setup to write).
+; Defined by the build: VERSION (X.Y.Z), APPEXE (the built lowmail-desktop.exe),
+; NOTICES (the folder with the licences of the work of others) and OUTFILE (the
+; setup to write).
 
 Unicode true
 ManifestDPIAware true
@@ -29,10 +30,13 @@ ManifestDPIAwareness PerMonitorV2
 SetCompressor /SOLID lzma
 
 !ifndef VERSION
-  !error "Build with -DVERSION=X.Y.Z -DAPPEXE=<lowmail-desktop.exe> -DOUTFILE=<setup.exe>"
+  !error "Build with -DVERSION=X.Y.Z -DAPPEXE=<lowmail-desktop.exe> -DNOTICES=<folder> -DOUTFILE=<setup.exe>"
 !endif
 !ifndef APPEXE
   !error "Build with -DAPPEXE=<lowmail-desktop.exe>"
+!endif
+!ifndef NOTICES
+  !error "Build with -DNOTICES=<folder of THIRD_PARTY_NOTICES.md and THIRD_PARTY_LICENSES.txt>"
 !endif
 !ifndef OUTFILE
   !error "Build with -DOUTFILE=<setup.exe>"
@@ -398,6 +402,8 @@ Section "-Install"
   !insertmacro CloseRunningApp
 
   File "/oname=${MAINBINARYNAME}.exe" "${APPEXE}"
+  File "${NOTICES}\THIRD_PARTY_NOTICES.md"
+  File "${NOTICES}\THIRD_PARTY_LICENSES.txt"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   ; mailto: links, written on updates too: it is how Windows finds the app when
@@ -533,6 +539,8 @@ Section Uninstall
   !insertmacro CloseRunningApp
 
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
+  Delete "$INSTDIR\THIRD_PARTY_NOTICES.md"
+  Delete "$INSTDIR\THIRD_PARTY_LICENSES.txt"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
 

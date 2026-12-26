@@ -4,7 +4,8 @@
 #   build/release/LowMail-<v>-macos-universal.dmg         (skipped with MACOS_DMG=0)
 # LowMail.app is universal (arm64 + x86_64) and ad-hoc signed; the Tauri
 # updater swaps it in for the installed bundle.
-# Needs the interface (bun run build), Go and the Xcode command line tools.
+# Needs the interface (bun install, bun run build), Go and the Xcode command line
+# tools.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source packaging/common.sh
@@ -28,6 +29,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create -output "$app/Contents/MacOS/lowmail-desktop" "$work/lowmail-desktop-arm64" "$work/lowmail-desktop-amd64"
 chmod 755 "$app/Contents/MacOS/lowmail-desktop"
 cp packaging/icons/icon.icns "$app/Contents/Resources/icon.icns"
+add_notices "$app/Contents/Resources"
 render packaging/macos/Info.plist "$version" "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 

@@ -6,11 +6,12 @@
 #   .github/scripts/android_build.sh debug x86_64    signed with the debug key,
 #                                                    for one kind of processor
 #
-# Needs the built interface (`bun run build`), Go, a JDK 17, the Android SDK in
-# ANDROID_HOME and its NDK in ANDROID_NDK_LATEST_HOME or ANDROID_NDK_HOME. The
-# APK is left in packaging/android/app/build/outputs/apk/.
+# Needs the built interface (`bun install`, `bun run build`), Go, a JDK 17, the
+# Android SDK in ANDROID_HOME and its NDK in ANDROID_NDK_LATEST_HOME or
+# ANDROID_NDK_HOME. The APK is left in packaging/android/app/build/outputs/apk/.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+source packaging/common.sh
 
 variant="${1:-}"
 case "$variant" in
@@ -102,5 +103,6 @@ rm -rf "$libraries"
 for abi in "$@"; do
 	build_library "$abi"
 done
+add_notices "$project/app/src/main/assets"
 gradle --project-dir "$project" --no-daemon --console=plain ":app:$task"
 ls -l "$project/app/build/outputs/apk/$variant"/*.apk

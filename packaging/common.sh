@@ -52,6 +52,21 @@ require_interface() {
 	fi
 }
 
+# add_notices <folder>: the notices and licences of the work of others that is
+# in LowMail. Every package carries both files. Needs node_modules.
+add_notices() {
+	mkdir -p "$1"
+	cp THIRD_PARTY_NOTICES.md "$1/"
+	go run ./tools/licenses > "$1/THIRD_PARTY_LICENSES.txt"
+}
+
+# pack <file.tar.gz> <folder>: the files of a folder, as root's. An administrator
+# who unpacks them as root would otherwise give the program to whoever has the
+# build machine's user number.
+pack() {
+	tar --owner=0 --group=0 --numeric-owner -czf "$1" -C "$2" .
+}
+
 # Linker flags of the desktop app: no symbols, plus the app registrations for
 # "Sign in with Google / Microsoft" when the environment names them (they can
 # also be given when the app starts; none is in the source).

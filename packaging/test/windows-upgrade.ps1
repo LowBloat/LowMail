@@ -146,7 +146,8 @@ try {
 	}
 	Assert ((Get-FileHash $exe).Hash -eq (Get-FileHash $BuiltExe).Hash) 'lowmail-desktop.exe is the Go build'
 	Assert (Test-Path $uninstaller) 'uninstall.exe present'
-	Assert (@(Get-ChildItem $dir).Count -eq 2) 'install folder holds lowmail-desktop.exe and uninstall.exe only'
+	$files = @(Get-ChildItem $dir | ForEach-Object Name | Sort-Object) -join ', '
+	Assert ($files -eq 'lowmail-desktop.exe, THIRD_PARTY_LICENSES.txt, THIRD_PARTY_NOTICES.md, uninstall.exe') "install folder holds the app, its notices and uninstall.exe only ($files)"
 	$values = Get-Values
 	Write-Host ($values | Out-String)
 	Assert ($values.DisplayVersion -eq $Version) "DisplayVersion is $Version"

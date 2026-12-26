@@ -193,6 +193,8 @@ jobs:
           path: internal/webui/dist
       - run: go vet ./...
       - run: go test -count=1 ./...
+      # The packages carry the licences of the npm packages in the interface.
+      - run: bun install --frozen-lockfile
       - name: Build the setup and the portable zip
         shell: bash
         run: bash packaging/windows/build.sh
@@ -246,6 +248,8 @@ jobs:
         with:
           name: dist
           path: internal/webui/dist
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - run: bun install --frozen-lockfile
       - run: desktop-file-validate packaging/linux/LowMail.desktop packaging/arch/lowmail.desktop
       - name: Build the .deb, .rpm, AppImage and portable tarball
         run: bash packaging/linux/build.sh
@@ -267,7 +271,10 @@ jobs:
           # Regular files and links only: the Tauri .deb also lists every
           # directory, without the trailing slash dpkg-deb usually prints.
           files() { dpkg-deb -c "$1" | awk '$1 !~ /^d/ {print $6}' | sed -E 's|^\.?/?|/|' | sort; }
-          diff <(files "$old") <(files "$new")
+          # New are only the licences of the work of others.
+          notices=/usr/share/doc/low-mail/THIRD_PARTY_
+          diff <(files "$old") <(files "$new" | grep -v "^$notices")
+          test "$(files "$new" | grep -c "^$notices")" = 2
           dpkg-deb -I "$new"
       - name: dpkg -i upgrades the Tauri .deb
         run: |
@@ -298,6 +305,8 @@ jobs:
       - name: AppImage starts
         run: |
           file "build/release/LowMail-${VERSION}-linux-x64.AppImage"
+          "build/release/LowMail-${VERSION}-linux-x64.AppImage" --appimage-extract 'usr/share/doc/low-mail/*'
+          test -s squashfs-root/usr/share/doc/low-mail/THIRD_PARTY_LICENSES.txt
           # No FUSE on the runner: the AppImage runtime extracts itself instead.
           APPIMAGE_EXTRACT_AND_RUN=1 bash packaging/test/app-starts.sh \
             "build/release/LowMail-${VERSION}-linux-x64.AppImage" build/screens/appimage.png
@@ -345,6 +354,8 @@ jobs:
           path: internal/webui/dist
       # How the installed app is swapped for a new one is code of macOS alone.
       - run: go test -count=1 ./internal/updater
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - run: bun install --frozen-lockfile
       - name: Build LowMail.app and the updater bundle
         run: bash packaging/macos/build.sh
       - name: Bundle matches the Tauri one
@@ -403,6 +414,8 @@ jobs:
         with:
           name: dist
           path: internal/webui/dist
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - run: bun install --frozen-lockfile
       - run: bash packaging/linux/build.sh
       - name: makepkg in an Arch container
         run: bash packaging/arch/build.sh

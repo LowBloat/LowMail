@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Builds the Windows release files from the Go app, in Git Bash:
 #   build/release/LowMail-<v>-windows-x64-setup.exe     NSIS setup (updater file)
-#   build/release/LowMail-<v>-windows-x64-portable.zip  LowMail.exe, README, LICENSE
-# Needs the interface (bun run build), Go and makensis (MAKENSIS overrides the path).
+#   build/release/LowMail-<v>-windows-x64-portable.zip  LowMail.exe, README, licences
+# Needs the interface (bun install, bun run build), Go and makensis (MAKENSIS
+# overrides the path).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source packaging/common.sh
@@ -27,6 +28,9 @@ GOOS=windows GOARCH=amd64 go build -tags production -trimpath \
 	-ldflags "$(app_ldflags) -H windowsgui" -o "$work/lowmail-desktop.exe" .
 rm -f "$syso"
 
+portable="$work/portable"
+add_notices "$portable"
+
 makensis="${MAKENSIS:-}"
 if [ -z "$makensis" ]; then
 	for candidate in makensis "/c/Program Files (x86)/NSIS/makensis.exe" "/c/Program Files/NSIS/makensis.exe"; do
@@ -44,11 +48,10 @@ setup="$RELEASE_DIR/LowMail-$version-windows-x64-setup.exe"
 MSYS_NO_PATHCONV=1 "$makensis" -V3 -WX -INPUTCHARSET UTF8 \
 	"-DVERSION=$version" \
 	"-DAPPEXE=$(cygpath -w "$PWD/$work/lowmail-desktop.exe")" \
+	"-DNOTICES=$(cygpath -w "$PWD/$portable")" \
 	"-DOUTFILE=$(cygpath -w "$PWD/$setup")" \
 	"$(cygpath -w "$PWD/packaging/windows/installer.nsi")"
 
-portable="$work/portable"
-mkdir -p "$portable"
 cp "$work/lowmail-desktop.exe" "$portable/LowMail.exe"
 cp README.md LICENSE "$portable/"
 zip="$RELEASE_DIR/LowMail-$version-windows-x64-portable.zip"

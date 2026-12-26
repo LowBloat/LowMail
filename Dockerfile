@@ -24,6 +24,12 @@ FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
 WORKDIR /src
 COPY . .
 COPY --from=web /src/internal/webui/dist internal/webui/dist
+COPY --from=web /src/node_modules node_modules
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    mkdir -p /out/notices \
+    && cp LICENSE THIRD_PARTY_NOTICES.md /out/notices/ \
+    && go run ./tools/licenses > /out/notices/THIRD_PARTY_LICENSES.txt
 ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
@@ -43,6 +49,7 @@ COPY --from=files /etc/passwd /etc/group /etc/
 # The same user id as the images up to 0.3.0: existing volumes belong to it.
 COPY --from=files --chown=10001:10001 /data /data
 COPY --from=build /out/lowmail /usr/local/bin/lowmail
+COPY --from=build /out/notices /usr/share/licenses/lowmail
 USER lowmail
 ENV LOWMAIL_DATA_DIR=/data \
     LOWMAIL_LISTEN=0.0.0.0:8480

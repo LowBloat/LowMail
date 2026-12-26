@@ -11,12 +11,14 @@ license=('AGPL-3.0-only')
 depends=('webkit2gtk-4.1' 'gtk3' 'dbus' 'libsecret')
 provides=('lowmail')
 conflicts=('lowmail')
-options=('!strip')
-source=('lowmail-desktop' 'lowmail.desktop' 'lowmail.png')
-sha256sums=('__SHA256_BIN__' '__SHA256_DESKTOP__' '__SHA256_ICON__')
+options=('!strip' '!debug')
+source=('lowmail-desktop' 'lowmail.desktop' 'lowmail.png' 'THIRD_PARTY_NOTICES.md' 'THIRD_PARTY_LICENSES.txt')
+sha256sums=('__SHA256_BIN__' '__SHA256_DESKTOP__' '__SHA256_ICON__' '__SHA256_NOTICES__' '__SHA256_LICENSES__')
 
 package() {
     install -Dm755 "${srcdir}/lowmail-desktop" "${pkgdir}/usr/bin/lowmail-desktop"
     install -Dm644 "${srcdir}/lowmail.desktop" "${pkgdir}/usr/share/applications/lowmail.desktop"
     install -Dm644 "${srcdir}/lowmail.png" "${pkgdir}/usr/share/icons/hicolor/128x128/apps/lowmail.png"
+    install -Dm644 "${srcdir}/THIRD_PARTY_NOTICES.md" "${pkgdir}/usr/share/licenses/${pkgname}/THIRD_PARTY_NOTICES.md"
+    install -Dm644 "${srcdir}/THIRD_PARTY_LICENSES.txt" "${pkgdir}/usr/share/licenses/${pkgname}/THIRD_PARTY_LICENSES.txt"
 }

@@ -19,6 +19,7 @@ mkdir -p "$arch_build" "$RELEASE_DIR"
 cp build/linux/lowmail-desktop "$arch_build/lowmail-desktop"
 cp packaging/icons/128x128.png "$arch_build/lowmail.png"
 cp packaging/arch/lowmail.desktop "$arch_build/lowmail.desktop"
+cp build/linux/notices/* "$arch_build/"
 python3 .github/scripts/render_pkgbuild.py local "$version" "$arch_build"
 docker run --rm -v "$arch_build":/workspace -w /workspace archlinux:base-devel bash -c "
 	useradd -m builder && chown -R builder:builder /workspace &&
