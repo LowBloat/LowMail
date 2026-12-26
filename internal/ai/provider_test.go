@@ -3,7 +3,6 @@ package ai
 import (
 	"context"
 	"encoding/json/v2"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -375,7 +374,11 @@ func TestAddresses(t *testing.T) {
 		{"ftp://example.com", true, bad}, {"localhost:11434/v1", true, bad}, {"", true, bad}, {"https://", true, bad}, {"example.com", true, bad},
 	} {
 		u, err := CheckURL(c.text, c.private)
-		if got := fmt.Sprint(u); err != nil && err.Error() != c.want || err == nil && got != c.want {
+		got := ""
+		if u != nil {
+			got = u.String()
+		}
+		if err != nil && err.Error() != c.want || err == nil && got != c.want {
 			t.Errorf("%q: %s, %v, want %s", c.text, got, err, c.want)
 		}
 	}

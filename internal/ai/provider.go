@@ -76,7 +76,11 @@ type Endpoint struct {
 
 // String hides the key.
 func (e Endpoint) String() string {
-	return fmt.Sprintf("Endpoint{%s %v %q APIKey:%s}", e.Kind, e.BaseURL, e.Model, hidden(e.APIKey))
+	var base string
+	if e.BaseURL != nil {
+		base = e.BaseURL.String()
+	}
+	return fmt.Sprintf("Endpoint{%s %q %q APIKey:%s}", e.Kind, base, e.Model, hidden(e.APIKey))
 }
 
 func (e Endpoint) GoString() string { return e.String() }
