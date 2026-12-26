@@ -54,3 +54,21 @@ func TestCleanOutsideAnAppImage(t *testing.T) {
 		}
 	}
 }
+
+func TestFile(t *testing.T) {
+	const image, mount = "/home/u/Apps/LowMail.AppImage", "/tmp/.mount_LowMaiAbCd"
+	for _, c := range []struct{ appimage, appdir, exe, want string }{
+		{image, mount, mount + "/usr/bin/lowmail-desktop", image},
+		// Unpacked instead of mounted: the runtime names no folder.
+		{image, "", "/tmp/appimage_extracted_1/usr/bin/lowmail-desktop", image},
+		// The variables of the program that started this one.
+		{image, mount, "/usr/bin/lowmail-desktop", ""},
+		{image, mount, mount + "2/usr/bin/lowmail-desktop", ""},
+		{"", "", "/usr/bin/lowmail-desktop", ""},
+	} {
+		vars := map[string]string{"APPIMAGE": c.appimage, "APPDIR": c.appdir}
+		if got := File(func(name string) string { return vars[name] }, c.exe); got != c.want {
+			t.Errorf("%+v: got %q", c, got)
+		}
+	}
+}

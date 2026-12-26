@@ -239,9 +239,11 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+  # Whoever runs the `latest` image gets this version as soon as it is pushed,
+  # so it waits until everything else of the release was built.
   image:
     name: Webmail image
-    needs: [verify, checks]
+    needs: [verify, checks, android-check, windows, linux, webmail, macos, android]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

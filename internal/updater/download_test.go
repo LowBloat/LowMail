@@ -25,6 +25,7 @@ type releaseServer struct {
 	asset    []byte
 	sig      string
 	tamper   bool
+	cut      bool          // the connection breaks in the middle of the package
 	stall    chan struct{} // the server waits for it in the middle of the package
 	requests int
 }
@@ -66,6 +67,11 @@ func newReleaseServer(t *testing.T, version string) *releaseServer {
 			body[len(body)/2] ^= 0xff
 		}
 		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		if rs.cut {
+			_, _ = w.Write(body[:len(body)/2])
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		}
 		rs.mu.Lock()
 		stall := rs.stall
 		rs.mu.Unlock()
@@ -159,6 +165,7 @@ func TestDownload(t *testing.T) {
 func TestDownloadRejects(t *testing.T) {
 	for name, change := range map[string]func(*releaseServer, *download){
 		"a changed package": func(rs *releaseServer, _ *download) { rs.tamper = true },
+		"half a package":    func(rs *releaseServer, _ *download) { rs.cut = true },
 		// The key every release is checked with.
 		"another key": func(_ *releaseServer, d *download) { d.publicKey = PublicKey },
 		// A manifest that pairs a new number with an old package.

@@ -19,9 +19,10 @@ const (
 	// laptop) would otherwise keep every later check waiting.
 	checkTimeout = 30 * time.Second
 	// A download stops when nothing arrives for this long, or when it has
-	// not finished after the second limit.
+	// not finished after the second limit, long enough for the largest package
+	// (100 MB) on a line of 64 kbit/s.
 	stallTimeout    = 60 * time.Second
-	downloadTimeout = 30 * time.Minute
+	downloadTimeout = 6 * time.Hour
 )
 
 // Codes of the errors the interface has its own text for.

@@ -31,7 +31,10 @@ func install(pkg *verified, policy Policy) error {
 
 func pkexec(program, flag, file string) error {
 	out, err := exec.Command("pkexec", program, flag, file).CombinedOutput()
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok && (exit.ExitCode() == 126 || exit.ExitCode() == 127) {
+	// Its codes: 126 for a dialog the user closed; 127 when it could not ask
+	// (no polkit agent in the session) or the user may not install, which its
+	// output tells.
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 126 {
 		return errors.New("the update needs the administrator password, which was not given")
 	}
 	if err != nil {

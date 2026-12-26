@@ -51,4 +51,7 @@ func install(pkg *verified, policy Policy) error {
 	return nil
 }
 
+// movable: a folder goes to another parent only with write access to itself.
+func movable(bundle string) bool { return unix.Access(bundle, unix.W_OK) == nil }
+
 func restartCommand(policy Policy) []string { return []string{"/usr/bin/open", "-n", policy.path} }

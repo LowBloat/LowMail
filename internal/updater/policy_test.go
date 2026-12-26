@@ -3,7 +3,9 @@ package updater
 import (
 	"encoding/json/v2"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -54,15 +56,44 @@ func TestDetectWindows(t *testing.T) {
 	}
 }
 
+// The path of the running program has its links resolved, the one the setup
+// registered does not: a profile moved to another disk is reached through one.
+func TestDetectWindowsThroughALink(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "disk", "LowMail")
+	exe := filepath.Join(dir, "lowmail-desktop.exe")
+	touch(t, exe)
+	touch(t, filepath.Join(dir, "uninstall.exe"))
+	link := filepath.Join(root, "profile")
+	if runtime.GOOS == "windows" {
+		// A junction, which needs no privilege.
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, filepath.Join(root, "disk")).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	} else if err := os.Symlink(filepath.Join(root, "disk"), link); err != nil {
+		t.Fatal(err)
+	}
+	registered := filepath.Join(link, "LowMail")
+	p := detect(environment{goos: "windows", goarch: "amd64", exe: exe, installLocations: func() []string { return []string{registered} }})
+	if p.Channel != "installer" || !p.CanInstall {
+		t.Fatalf("registered at %s: %+v", registered, p)
+	}
+}
+
 func TestDetectMac(t *testing.T) {
 	apps := t.TempDir()
 	exe := filepath.Join(apps, "LowMail.app", "Contents", "MacOS", "lowmail-desktop")
-	writable := true
+	writable, movable := true, true
 	env := environment{goos: "darwin", goarch: "arm64", exe: exe, writable: func(dir string) bool {
 		if dir != apps {
 			t.Errorf("probed %s, want %s", dir, apps)
 		}
 		return writable
+	}, movable: func(bundle string) bool {
+		if bundle != filepath.Join(apps, "LowMail.app") {
+			t.Errorf("asked about %s", bundle)
+		}
+		return movable
 	}}
 	if p := detect(env); p.Channel != "installer" || !p.CanInstall || p.path != filepath.Join(apps, "LowMail.app") || p.Target != nil {
 		t.Fatalf("writable: %+v", p)
@@ -70,6 +101,11 @@ func TestDetectMac(t *testing.T) {
 	writable = false
 	if p := detect(env); p.Channel != "installer" || p.CanInstall {
 		t.Fatalf("read-only folder: %+v", p)
+	}
+	// Installed by another administrator of the Mac.
+	writable, movable = true, false
+	if p := detect(env); p.Channel != "installer" || p.CanInstall {
+		t.Fatalf("bundle of another user: %+v", p)
 	}
 	env.exe = filepath.Join(apps, "lowmail-desktop")
 	if p := detect(env); p.Channel != "portable" || p.CanInstall {
@@ -100,9 +136,16 @@ func TestDetectLinux(t *testing.T) {
 	if p := detect(env); p.Channel != "appimage" || p.CanInstall {
 		t.Fatalf("read-only appimage: %+v", p)
 	}
-	delete(vars, "APPIMAGE")
+	writable = true
 
 	owner = "dpkg-query -S"
+	// Started by a program that runs from an AppImage of its own: an update
+	// must not write over that one.
+	vars["APPIMAGE"], vars["APPDIR"] = "/home/u/Apps/Editor.AppImage", "/tmp/.mount_EditorAbCd"
+	if p := detect(env); p.Channel != "deb" || p.path != env.exe {
+		t.Fatalf("deb with the variables of another AppImage: %+v", p)
+	}
+	clear(vars)
 	if p := detect(env); p.Channel != "deb" || !p.CanInstall || target(p) != "linux-x86_64-deb" {
 		t.Fatalf("deb: %+v", p)
 	}
@@ -110,9 +153,10 @@ func TestDetectLinux(t *testing.T) {
 	if p := detect(env); p.Channel != "rpm" || !p.CanInstall || target(p) != "linux-x86_64-rpm" {
 		t.Fatalf("rpm: %+v", p)
 	}
-	// Without polkit there is no way to ask for the password.
+	// Without polkit there is no way to ask for the password: the user installs
+	// the package.
 	pkexec = false
-	if p := detect(env); p.Channel != "rpm" || p.CanInstall {
+	if p := detect(env); p.Channel != "package" || p.CanInstall || p.Target != nil {
 		t.Fatalf("rpm without pkexec: %+v", p)
 	}
 	pkexec = true

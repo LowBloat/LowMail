@@ -136,12 +136,18 @@ func TestLookupFailures(t *testing.T) {
 		t.Error("garbage accepted")
 	}
 	// A resolver that does not come back does not hold the caller.
-	stop := make(chan struct{})
+	started, stop := make(chan struct{}, 1), make(chan struct{})
 	defer close(stop)
-	systemQuery = func(context.Context, string, uint16) ([]byte, error) { <-stop; return nil, broken }
+	systemQuery = func(context.Context, string, uint16) ([]byte, error) {
+		started <- struct{}{}
+		<-stop
+		return nil, broken
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	if _, err := LookupTXT(ctx, "example.com"); err != context.DeadlineExceeded {
 		t.Error(err)
 	}
+	// The lookup is past reading systemQuery, which is put back now.
+	<-started
 }

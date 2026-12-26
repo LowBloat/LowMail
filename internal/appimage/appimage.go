@@ -11,6 +11,7 @@ package appimage
 import (
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 )
 
@@ -64,6 +65,21 @@ func Clean(environ []string) []string {
 		}
 	}
 	return out
+}
+
+// File is the AppImage that the program exe runs from, or "". The variables
+// alone do not tell: a program that was installed in another way inherits them
+// from one that runs from an AppImage.
+func File(getenv func(string) string, exe string) string {
+	if dir := getenv("APPDIR"); dir != "" {
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = resolved
+		}
+		if !within(path.Clean(dir), exe) {
+			return ""
+		}
+	}
+	return getenv("APPIMAGE")
 }
 
 // within reports whether the path p is dir or lies inside it.

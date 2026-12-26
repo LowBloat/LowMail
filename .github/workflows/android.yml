@@ -39,8 +39,8 @@ jobs:
           go test -count=1 -tags sqlite3_flock ./internal/store/... ./internal/cache/...
       - name: Build the debug APK (x86_64, for the emulator)
         run: bash .github/scripts/android_build.sh debug x86_64
-      - name: Build it as released too
-        run: bash .github/scripts/android_build.sh release x86_64
+      - name: Build it as released too, for every kind of processor
+        run: bash .github/scripts/android_build.sh release
       # Android installs an update only when both have the same key.
       - name: The last Tauri release, signed with the debug key
         env:

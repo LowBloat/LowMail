@@ -326,11 +326,12 @@ jobs:
     name: macOS universal app
     needs: frontend
     runs-on: macos-15
-    # macOS runners can queue for long: build and check the bundle, no DMG.
+    # macOS runners can queue for long: build and check the bundle, and the DMG
+    # only when asked (the release makes its own).
     timeout-minutes: 30
     env:
       VERSION: "99.0.0"
-      MACOS_DMG: "0"
+      MACOS_DMG: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -366,6 +367,16 @@ jobs:
           tar -tzf "build/release/LowMail-${VERSION}-macos-universal.app.tar.gz" > entries.txt
           head -n 5 entries.txt
           if grep -v '^LowMail\.app/' entries.txt; then exit 1; fi
+      - name: DMG holds the app
+        if: env.MACOS_DMG == '1'
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/dmg"
+          hdiutil attach "build/release/LowMail-${VERSION}-macos-universal.dmg" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg"
+          ls -l "$RUNNER_TEMP/dmg"
+          test "$(readlink "$RUNNER_TEMP/dmg/Applications")" = /Applications
+          codesign --verify --deep --strict "$RUNNER_TEMP/dmg/LowMail.app"
+          hdiutil detach "$RUNNER_TEMP/dmg"
       - name: App starts
         run: bash packaging/test/app-starts.sh build/macos/LowMail.app/Contents/MacOS/lowmail-desktop
 

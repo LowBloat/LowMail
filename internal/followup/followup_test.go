@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,26 +18,40 @@ import (
 )
 
 // checker is a Checker with one answer for every message, which counts how
-// often it is asked. Tests change it only while no check runs.
+// often it is asked.
 type checker struct {
 	replied bool
-	err     error
 	during  func(ctx context.Context) error
-	checks  int
+
+	mu     sync.Mutex
+	err    error
+	checks int
 }
 
 func (c *checker) HasReply(ctx context.Context, _ *store.FollowUpRecord) (bool, error) {
+	c.mu.Lock()
 	c.checks++
+	c.mu.Unlock()
 	if c.during != nil {
 		if err := c.during(ctx); err != nil {
 			return false, err
 		}
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return c.replied, c.err
+}
+
+func (c *checker) fail(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.err = err
 }
 
 func (c *checker) want(t *testing.T, checks int) {
 	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.checks != checks {
 		t.Errorf("checked %d times, want %d", c.checks, checks)
 	}
@@ -223,7 +238,7 @@ func TestAnUnreachableServerTriesAgainLater(t *testing.T) {
 		if must(c.List())[0].Due {
 			t.Error("shown, but unknown yet")
 		}
-		asked.err = nil
+		asked.fail(nil)
 		sleep(CheckRetry - time.Millisecond)
 		asked.want(t, 1)
 		sleep(time.Millisecond)
