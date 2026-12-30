@@ -75,6 +75,33 @@ func TestSessionsKeepTheRecentOnes(t *testing.T) {
 	})
 }
 
+// The clock moves in steps (it stands still here), so sessions can be seen
+// at the same time: the least recently used one goes all the same.
+func TestSessionsSeenAtTheSameTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := &webmail{t: t}
+		s := newSessions()
+		var ids []string
+		for range maxSessionsPerUser {
+			id, _ := s.create(e.openFor("alice"), "alice")
+			ids = append(ids, id)
+		}
+		// The first two are used again, so they go last.
+		s.get(ids[0], time.Hour)
+		s.touch(ids[1])
+		for i, next := range append(ids[2:], ids[:2]...) {
+			s.create(e.openFor("alice"), "alice")
+			if s.byID[next] != nil {
+				t.Fatalf("sign-in %d: another session went", i+1)
+			}
+		}
+		if n := s.count(); n != maxSessionsPerUser {
+			t.Errorf("%d sessions", n)
+		}
+		s.closeAll()
+	})
+}
+
 func TestLimiterForgets(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newLoginLimiter()
