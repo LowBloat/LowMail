@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -18,8 +19,11 @@ import (
 type session struct {
 	client mailClient
 	email  string
-	// lastSeen is guarded by sessions.mu.
+	// lastSeen and lastUse are guarded by sessions.mu. lastUse orders the
+	// sessions by use: a clock moves in steps, so several can have the same
+	// lastSeen.
 	lastSeen time.Time
+	lastUse  uint64
 }
 
 // maxSessionsPerUser signed-in browsers; one more signs the least recently
@@ -29,6 +33,7 @@ const maxSessionsPerUser = 10
 type sessions struct {
 	mu     sync.Mutex
 	byID   map[string]*session
+	uses   uint64
 	closed bool
 	// closing are the mail clients being closed, which may take a while:
 	// each first sends the messages it holds for "undo send".
@@ -48,23 +53,26 @@ func (s *sessions) create(client mailClient, email string) (id string, ok bool) 
 	if s.closed {
 		return "", false
 	}
-	type entry struct {
-		id string
-		at time.Time
-	}
-	var mine []entry
+	var mine []string
 	for id, other := range s.byID {
 		if other.email == email {
-			mine = append(mine, entry{id, other.lastSeen})
+			mine = append(mine, id)
 		}
 	}
-	slices.SortFunc(mine, func(a, b entry) int { return a.at.Compare(b.at) })
+	slices.SortFunc(mine, func(a, b string) int { return cmp.Compare(s.byID[a].lastUse, s.byID[b].lastUse) })
 	for len(mine) >= maxSessionsPerUser {
-		s.end(mine[0].id)
+		s.end(mine[0])
 		mine = mine[1:]
 	}
-	s.byID[id] = &session{client: client, email: email, lastSeen: time.Now()}
+	s.byID[id] = &session{client: client, email: email}
+	s.used(s.byID[id])
 	return id, true
+}
+
+// used notes that a session is in use now. Called with s.mu held.
+func (s *sessions) used(one *session) {
+	s.uses++
+	one.lastSeen, one.lastUse = time.Now(), s.uses
 }
 
 // end takes a session out and closes its client; done closes after that.
@@ -88,7 +96,7 @@ func (s *sessions) get(id string, idle time.Duration) *session {
 	if found == nil || time.Since(found.lastSeen) > idle {
 		return nil
 	}
-	found.lastSeen = time.Now()
+	s.used(found)
 	return found
 }
 
@@ -97,7 +105,7 @@ func (s *sessions) touch(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if found := s.byID[id]; found != nil {
-		found.lastSeen = time.Now()
+		s.used(found)
 	}
 }
 
